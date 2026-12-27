@@ -2678,13 +2678,13 @@ export default function ImperiumRomanum() {
 
               {mpSubTab === "online" && <>
               <div style={card}>
-                <h2 style={{ margin: "0 0 8px", fontSize: 18 }}>👤 Votre pseudo</h2>
+                <h2 style={{ margin: "0 0 8px", fontSize: 18 }}>👤 {t(lang, "your_name")}</h2>
                 <input
                   data-testid="mp-name-input"
                   type="text"
                   value={mpPlayerName}
                   maxLength={24}
-                  placeholder="Ex. Aurélien"
+                  placeholder={lang === "en" ? "e.g. Marcus" : "Ex. Aurélien"}
                   onChange={(e: ChangeEvent<HTMLInputElement>) => setMpPlayerName(e.currentTarget.value)}
                   style={{ width: "100%", boxSizing: "border-box", padding: "11px 12px", minHeight: 44, fontSize: 15, borderRadius: theme.radius.md, border: "1px solid " + theme.border.default, background: theme.bg.base, color: theme.text.primary, fontFamily: theme.font.family }}
                 />
@@ -2701,7 +2701,7 @@ export default function ImperiumRomanum() {
                       <button key={cid} type="button" onClick={() => setMpCreateCiv(cid)}
                         style={{ padding: "8px", borderRadius: theme.radius.md, cursor: "pointer", background: sel ? theme.bg.elevated : theme.bg.base, border: "2px solid " + (sel ? c.color : theme.border.default), color: theme.text.primary, fontWeight: sel ? 700 : 500, fontSize: 13, fontFamily: theme.font.family }}>
                         <span style={{ display: "inline-block", width: 9, height: 9, borderRadius: 99, background: c.color, marginRight: 5 }} />
-                        {c.name}
+                        {tCiv(lang, cid)}
                       </button>
                     );
                   })}
@@ -3524,7 +3524,7 @@ export default function ImperiumRomanum() {
                   {selUnit.type === "great_person" && selUnit.greatPersonId && (
                     <>
                       {game.cities.filter((c) => c.owner === game.playerCiv && hexDist(c.q, c.r, selUnit.q, selUnit.r) <= 1).map((c) => (
-                        <button key={c.id} type="button" onClick={() => doFusion(selUnit.id, "city", c.id)} style={{ ...compactBtn, background: theme.fill.primary, color: theme.text.onPrimary }}>✨ Fusionner avec {c.name}</button>
+                        <button key={c.id} type="button" onClick={() => doFusion(selUnit.id, "city", c.id)} style={{ ...compactBtn, background: theme.fill.primary, color: theme.text.onPrimary }}>{lang === "en" ? `✨ Merge with ${c.name}` : `✨ Fusionner avec ${c.name}`}</button>
                       ))}
                       {GREAT_PEOPLE[selUnit.greatPersonId].canMergeArmy && game.units.filter((a) => a.owner === game.playerCiv && isMilitary(a) && hexDist(a.q, a.r, selUnit.q, selUnit.r) <= 1).map((a) => (
                         <button key={a.id} type="button" onClick={() => doFusion(selUnit.id, "army", a.id)} style={{ ...compactBtn, background: theme.fill.primary, color: theme.text.onPrimary }}>⚔ Fusionner avec {tUnit(lang, a.type)}</button>
@@ -3535,7 +3535,7 @@ export default function ImperiumRomanum() {
                     <button key={gp.id} type="button" onClick={() => doFusion(gp.id, "army", selUnit.id)} style={compactBtn}>⚔ Fusionner {tGreatPerson(lang, gp.greatPersonId!)}</button>
                   ))}
                   {game.cities.filter((c) => c.owner === game.playerCiv && c.q === selUnit.q && c.r === selUnit.r).map((c) => (
-                    <button key={c.id} type="button" onClick={() => openCity(c)} style={compactBtn}>🏛 Ouvrir {c.name}</button>
+                    <button key={c.id} type="button" onClick={() => openCity(c)} style={compactBtn}>{lang === "en" ? `🏛 Open ${c.name}` : `🏛 Ouvrir ${c.name}`}</button>
                   ))}
                   {!UNITS[selUnit.type].civil && !selUnit.fortified && selUnit.moves > 0 && (
                     <button type="button" onClick={doFortifyUnit} style={compactBtn}>{t(lang, "fortify")}</button>
