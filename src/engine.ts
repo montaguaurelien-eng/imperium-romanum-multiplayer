@@ -3538,7 +3538,8 @@ export function resolveChoiceEvent(prev: GameState, choiceIndex: number): GameSt
   const pending = prev.choiceEvents?.pending;
   if (!pending || !prev.choiceEvents) return prev;
   const ev = CHOICE_EVENT_MAP[pending.id];
-  if (!ev || !ev.choices[choiceIndex]) return prev;
+  if (!ev) return { ...prev, choiceEvents: { ...cloneChoiceEvents(prev.choiceEvents), pending: null } };
+  if (!ev.choices[choiceIndex]) return prev;
   const originalCity = eventCity(prev, pending.cityId);
   if (!originalCity) {
     return { ...prev, choiceEvents: { ...cloneChoiceEvents(prev.choiceEvents), pending: null } };
@@ -3736,7 +3737,7 @@ export function spawnDarkAgeInvasion(g: GameState): number {
 }
 
 export function updateDarkAge(g: GameState, wasActive: boolean): void {
-  const da: DarkAgeState = g.darkAge ? { ...g.darkAge, triggered: [...g.darkAge.triggered] } : initialDarkAge();
+  const da: DarkAgeState = g.darkAge ? { ...g.darkAge, triggered: [...g.darkAge.triggered], notice: null } : initialDarkAge();
   g.darkAge = da;
   let era = da.era;
   for (const cid of ALL_CIVS) {
@@ -3858,7 +3859,7 @@ export function updateInvasions(g: GameState, darkEndedNow: boolean): void {
   let worldEra = g.darkAge?.era ?? 1;
   for (const cid of ALL_CIVS) if (g.civs[cid].alive) worldEra = Math.max(worldEra, getCivEra(g.civs[cid]));
   if (!g.invasions && worldEra < 4) return;
-  const inv: InvasionState = g.invasions ? { ...g.invasions } : initialInvasions();
+  const inv: InvasionState = g.invasions ? { ...g.invasions, notice: null } : initialInvasions();
   g.invasions = inv;
 
   if (inv.status === "active") {
@@ -4496,16 +4497,17 @@ export function runEndTurn(prev: GameState): GameState {
     firstDiscovererByTech: { ...prev.firstDiscovererByTech },
     worldWondersBuilt: { ...prev.worldWondersBuilt },
     attackAlerts: [],
+    cityRebellionAlerts: [],
     warAlert: null,
     loyaltyAlert: null,
     log: prev.log.slice(0, 30),
     discovery: null,
   };
   g.darkAge = prev.darkAge
-    ? { ...prev.darkAge, triggered: [...prev.darkAge.triggered] }
+    ? { ...prev.darkAge, triggered: [...prev.darkAge.triggered], notice: null }
     : initialDarkAge();
   const darkTurn = isDarkAge(g);
-  if (prev.invasions) g.invasions = { ...prev.invasions, notice: prev.invasions.notice ? { ...prev.invasions.notice } : null };
+  if (prev.invasions) g.invasions = { ...prev.invasions, notice: null };
   syncCapitals(g);
   syncEconomy(g);
 
@@ -5374,9 +5376,19 @@ export function mergePlayerTurn(
     const subPending = (submitted.catastrophes?.pending ?? []).map((p) => ({ ...p, civ: p.civ ?? cid }));
     mc.pending = [...othersPending, ...subPending];
     if (submitted.catastrophes?.history?.length) {
-      mc.history = submitted.catastrophes.history;
+      const seen = new Set(mc.history.map((h) => `${h.civ}:${h.id}:${h.turn}:${h.cityId}`));
+      for (const h of submitted.catastrophes.history) {
+        const k = `${h.civ}:${h.id}:${h.turn}:${h.cityId}`;
+        if (!seen.has(k)) { seen.add(k); mc.history.push({ ...h }); }
+      }
+      if (mc.history.length > 60) mc.history = mc.history.slice(-60);
     }
     g.catastrophes = mc;
+  }
+
+  // 5b. Merge choiceEvents for the host player so resolved events never reappear on subsequent turns
+  if (cid === master.playerCiv && submitted.choiceEvents) {
+    g.choiceEvents = cloneChoiceEvents(submitted.choiceEvents);
   }
 
   // 6. Merge log (prepend new lines from submitted that aren't already in master.log)

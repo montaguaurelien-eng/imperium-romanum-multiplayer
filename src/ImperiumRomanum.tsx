@@ -2489,7 +2489,7 @@ export default function ImperiumRomanum() {
           <div style={{ marginBottom: 14, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div style={{ minWidth: 0 }}>
               <div data-testid="version-badge" style={{ fontSize: 12, color: theme.text.secondary, letterSpacing: 1.1, textTransform: "uppercase" }}>
-                {lang === "en" ? "753 BC · Ancient 4X · v12.2" : "753 av. J.-C. · 4X Antique · v12.2"}
+                {lang === "en" ? "753 BC · Ancient 4X · v12.3" : "753 av. J.-C. · 4X Antique · v12.3"}
               </div>
               <h1 style={{ margin: "4px 0 0", fontSize: 26, fontWeight: 700 }}>Imperium Romanum</h1>
             </div>
