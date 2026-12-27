@@ -310,7 +310,7 @@ import {
   saveRoomToken,
   clearRoomToken,
   getUrlRoomCode,
-  isHostAliveInOtherTab,
+  normalizeRoomCode,
   setUrlRoomCode,
 } from "./mp-client";
 import type {
@@ -831,11 +831,8 @@ export default function ImperiumRomanum() {
     const savedTok = getSavedToken(urlCode);
     const savedHost = loadHostRoomFromStorage(urlCode);
     if (savedHost || savedTok) {
-      isHostAliveInOtherTab(urlCode).then((aliveElsewhere) => {
-        if (aliveElsewhere) return; // stay on join menu so a 2nd tab on same device can join as guest!
-        const client = ensureMpClient();
-        client.send({ type: "join_room", code: urlCode, token: savedTok || undefined });
-      });
+      const client = ensureMpClient();
+      client.send({ type: "join_room", code: urlCode, token: savedTok || undefined });
     }
     return () => {
       // keep socket alive while mounted
@@ -871,8 +868,9 @@ export default function ImperiumRomanum() {
   };
 
   const mpJoinRoom = () => {
-    const code = mpJoinCode.trim().toUpperCase();
-    if (!code) { setMpError("Entrez un code de salon (ex. ROMA-4821)."); return; }
+    const code = normalizeRoomCode(mpJoinCode);
+    if (!code) { setMpError("Entrez un code de salon (ex. ROMA-4821) ou collez le lien d'invitation."); return; }
+    setMpJoinCode(code);
     setMpError(null);
     mpCenteredRef.current = false;
     const client = ensureMpClient();
@@ -2439,7 +2437,7 @@ export default function ImperiumRomanum() {
       <div style={{ minHeight: "100vh", background: theme.bg.base, color: theme.text.primary, fontFamily: theme.font.family, padding: "16px 12px 28px", boxSizing: "border-box", overflowX: "hidden" }}>
         <div style={{ maxWidth: 720, margin: "0 auto" }}>
           <div style={{ marginBottom: 14 }}>
-            <div style={{ fontSize: 12, color: theme.text.secondary, letterSpacing: 1.2, textTransform: "uppercase" }}>753 av. J.-C. · 4X Méditerranéen</div>
+            <div style={{ fontSize: 12, color: theme.text.secondary, letterSpacing: 1.2, textTransform: "uppercase" }}>753 av. J.-C. · 4X Méditerranéen · v11.2</div>
             <h1 style={{ margin: "4px 0", fontSize: 26, fontWeight: 700 }}>Imperium Romanum</h1>
           </div>
           {/* MODE SWITCHER: SOLO / MULTIJOUEUR EN LIGNE */}
@@ -2487,7 +2485,7 @@ export default function ImperiumRomanum() {
             <div data-testid="mp-menu">
               <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6, marginBottom: 12 }}>
                 {([
-                  ["online", "🌐 En ligne (P2P)"],
+                  ["online", "🌐 En ligne"],
                   ["hotseat", "👥 Hotseat local"],
                   ["share", "📨 Tour partagé"],
                 ] as const).map(([id, label]) => (
@@ -2650,9 +2648,9 @@ export default function ImperiumRomanum() {
                     data-testid="mp-code-input"
                     type="text"
                     value={mpJoinCode}
-                    maxLength={16}
-                    placeholder="ROMA-4821"
-                    onChange={(e: ChangeEvent<HTMLInputElement>) => setMpJoinCode(e.currentTarget.value.toUpperCase())}
+                    maxLength={160}
+                    placeholder="ROMA-4821 ou lien"
+                    onChange={(e: ChangeEvent<HTMLInputElement>) => setMpJoinCode(e.currentTarget.value)}
                     onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => { if (e.key === "Enter") mpJoinRoom(); }}
                     style={{ flex: "1 1 160px", minHeight: 44, padding: "10px 12px", fontSize: 16, fontWeight: 700, letterSpacing: 1, textTransform: "uppercase", borderRadius: theme.radius.md, border: "1px solid " + theme.border.default, background: theme.bg.base, color: theme.text.primary, fontFamily: theme.font.mono }}
                   />

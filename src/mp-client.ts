@@ -1,21 +1,33 @@
-import Peer, { type DataConnection } from "peerjs";
-import type { ClientMessage, ServerMessage } from "./mp-types";
+import type { MqttClient } from "mqtt";
+import type { ChatMessage, ClientMessage, ServerMessage } from "./mp-types";
 import {
-  BrowserP2PHost,
-  ICE_SERVERS,
+  BrowserMqttHost,
   createNewHostRoom,
   loadHostRoomFromStorage,
-  peerIdForRoom,
   type HostRoom,
+  type RetainedLobbyMeta,
 } from "./p2p-host";
+import {
+  connectMqttWithFallback,
+  decodeMqttPayload,
+  encodeMqttPayload,
+  normalizeRoomCode,
+  topicChat,
+  topicLobby,
+  topicPlayerState,
+  topicToClient,
+  topicToHost,
+} from "./mqtt-transport";
 import type { CivId, FounderProfile } from "./engine";
+
+export { normalizeRoomCode };
 
 const TOKEN_PREFIX = "imperium_mp_token_";
 const LAST_ROOM_KEY = "imperium_mp_last_room";
 
 export function getSavedToken(code: string): string | null {
   try {
-    return window.localStorage.getItem(TOKEN_PREFIX + code.trim().toUpperCase());
+    return window.localStorage.getItem(TOKEN_PREFIX + normalizeRoomCode(code));
   } catch {
     return null;
   }
@@ -23,7 +35,7 @@ export function getSavedToken(code: string): string | null {
 
 export function saveRoomToken(code: string, token: string): void {
   try {
-    const c = code.trim().toUpperCase();
+    const c = normalizeRoomCode(code);
     window.localStorage.setItem(TOKEN_PREFIX + c, token);
     window.localStorage.setItem(LAST_ROOM_KEY, c);
   } catch {
@@ -33,7 +45,7 @@ export function saveRoomToken(code: string, token: string): void {
 
 export function clearRoomToken(code: string): void {
   try {
-    const c = code.trim().toUpperCase();
+    const c = normalizeRoomCode(code);
     window.localStorage.removeItem(TOKEN_PREFIX + c);
     if (window.localStorage.getItem(LAST_ROOM_KEY) === c) {
       window.localStorage.removeItem(LAST_ROOM_KEY);
@@ -43,44 +55,11 @@ export function clearRoomToken(code: string): void {
   }
 }
 
-export function getLastRoomCode(): string | null {
-  try {
-    return window.localStorage.getItem(LAST_ROOM_KEY);
-  } catch {
-    return null;
-  }
-}
-
-export function isHostAliveInOtherTab(code: string): Promise<boolean> {
-  if (typeof BroadcastChannel === "undefined") return Promise.resolve(false);
-  return new Promise((resolve) => {
-    try {
-      const bc = new BroadcastChannel(peerIdForRoom(code));
-      const probeId = Math.random().toString(36).slice(2);
-      const timer = window.setTimeout(() => {
-        try { bc.close(); } catch {}
-        resolve(false);
-      }, 180);
-      bc.onmessage = (ev: MessageEvent) => {
-        const d = ev.data as { probe?: string; to?: string } | null;
-        if (d?.probe === "host_pong" && d.to === probeId) {
-          window.clearTimeout(timer);
-          try { bc.close(); } catch {}
-          resolve(true);
-        }
-      };
-      bc.postMessage({ from: probeId, probe: "host_ping" });
-    } catch {
-      resolve(false);
-    }
-  });
-}
-
 export function getUrlRoomCode(): string | null {
   try {
     const params = new URLSearchParams(window.location.search);
     const code = params.get("room");
-    return code ? code.trim().toUpperCase() : null;
+    return code ? normalizeRoomCode(code) : null;
   } catch {
     return null;
   }
@@ -89,7 +68,7 @@ export function getUrlRoomCode(): string | null {
 export function setUrlRoomCode(code: string | null): void {
   try {
     const url = new URL(window.location.href);
-    if (code) url.searchParams.set("room", code.trim().toUpperCase());
+    if (code) url.searchParams.set("room", normalizeRoomCode(code));
     else url.searchParams.delete("room");
     window.history.replaceState({}, "", url.toString());
   } catch {
@@ -98,20 +77,13 @@ export function setUrlRoomCode(code: string | null): void {
 }
 
 export class MultiplayerClient {
-  private host: BrowserP2PHost | null = null;
-  private peer: Peer | null = null;
-  private conn: DataConnection | null = null;
-  private bc: BroadcastChannel | null = null;
-  private bcClientId = Math.random().toString(36).slice(2);
-  private bcActive = false;
-  private bcFallbackTimer: number | null = null;
-  private queue: ClientMessage[] = [];
-  private pingTimer: number | null = null;
-  private reconnectTimer: number | null = null;
-  private closedManually = false;
-  private reconnectAttempt = 0;
+  private host: BrowserMqttHost | null = null;
+  private client: MqttClient | null = null;
+  private guestClientId = "g_" + Math.random().toString(36).slice(2, 10);
   private targetRoomCode: string | null = null;
-  private lastJoinPayload: Extract<ClientMessage, { type: "join_room" }> | null = null;
+  private myToken: string | null = null;
+  private joinTimeout: number | null = null;
+  private closedManually = false;
 
   private onMessage: (msg: ServerMessage) => void;
   private onStatus: (status: "connecting" | "connected" | "disconnected") => void;
@@ -133,7 +105,7 @@ export class MultiplayerClient {
     this.cleanupTransport();
     this.closedManually = false;
     const room = createNewHostRoom(name, civ, founder);
-    this.host = new BrowserP2PHost({
+    this.host = new BrowserMqttHost({
       room,
       onHostMessage: this.onMessage,
       onStatus: this.onStatus,
@@ -142,11 +114,12 @@ export class MultiplayerClient {
   }
 
   public hostResumeRoom(code: string): boolean {
-    const saved = loadHostRoomFromStorage(code);
+    const c = normalizeRoomCode(code);
+    const saved = loadHostRoomFromStorage(c);
     if (!saved) return false;
     this.cleanupTransport();
     this.closedManually = false;
-    this.host = new BrowserP2PHost({
+    this.host = new BrowserMqttHost({
       room: saved,
       onHostMessage: this.onMessage,
       onStatus: this.onStatus,
@@ -156,8 +129,13 @@ export class MultiplayerClient {
   }
 
   public joinRoom(payload: Extract<ClientMessage, { type: "join_room" }>): void {
-    const code = payload.code.trim().toUpperCase();
-    // Only resume hosting if this is an auto-reconnect (no explicit guest name) AND no other tab is already hosting!
+    const code = normalizeRoomCode(payload.code);
+    if (!code) {
+      this.onMessage({ type: "error", message: "Code de salon invalide." });
+      return;
+    }
+
+    // Resume hosting seamlessly if this browser is the saved host and no explicit guest name was passed (reload)
     if (loadHostRoomFromStorage(code) && !payload.name) {
       this.hostResumeRoom(code);
       return;
@@ -166,127 +144,139 @@ export class MultiplayerClient {
     this.cleanupTransport();
     this.closedManually = false;
     this.targetRoomCode = code;
-    this.lastJoinPayload = { ...payload, code };
-    this.reconnectAttempt = 0;
-    this.connectAsGuest();
-  }
+    this.myToken = payload.token || null;
 
-  private connectAsGuest(): void {
-    if (this.closedManually || !this.targetRoomCode || !this.lastJoinPayload) return;
-    this.onStatus("connecting");
+    let joined = false;
+    let sawLobbyMeta = false;
+    let hostWasOffline = false;
 
-    const peer = new Peer({
-      config: { iceServers: ICE_SERVERS },
-    });
-    this.peer = peer;
-    const hostPeerId = peerIdForRoom(this.targetRoomCode);
-
-    // Also prepare local BroadcastChannel fallback after 1.8s in case both tabs are on the same device & UDP is blocked
-    if (typeof BroadcastChannel !== "undefined") {
-      if (this.bcFallbackTimer) window.clearTimeout(this.bcFallbackTimer);
-      this.bcFallbackTimer = window.setTimeout(() => {
-        if (this.closedManually || (this.conn && this.conn.open) || !this.targetRoomCode || !this.lastJoinPayload) return;
-        try {
-          const bc = new BroadcastChannel(hostPeerId);
-          this.bc = bc;
-          bc.onmessage = (ev: MessageEvent) => {
-            const data = ev.data as { from?: string; to?: string; msg?: ServerMessage } | null;
-            if (!data || data.from !== "host" || data.to !== this.bcClientId || !data.msg) return;
-            if (!this.bcActive) {
-              this.bcActive = true;
-              this.onStatus("connected");
-              while (this.queue.length > 0) bc.postMessage({ from: this.bcClientId, to: "host", msg: this.queue.shift() });
-            }
-            this.onMessage(data.msg);
-          };
-          const savedTok = this.lastJoinPayload.name ? undefined : getSavedToken(this.targetRoomCode);
-          bc.postMessage({
-            from: this.bcClientId,
-            to: "host",
-            msg: { ...this.lastJoinPayload, token: this.lastJoinPayload.token || savedTok || undefined },
-          });
-        } catch {}
-      }, 1800);
-    }
-
-    peer.on("open", () => {
-      if (this.closedManually) return;
-      const conn = peer.connect(hostPeerId, { reliable: true, serialization: "json" });
-      this.conn = conn;
-
-      conn.on("open", () => {
-        if (this.closedManually || this.bcActive) return;
-        if (this.bcFallbackTimer) { window.clearTimeout(this.bcFallbackTimer); this.bcFallbackTimer = null; }
-        this.reconnectAttempt = 0;
-        this.onStatus("connected");
-        // Send join_room with latest saved token if available
-        const savedTok = this.lastJoinPayload!.name ? undefined : getSavedToken(this.targetRoomCode!);
-        const joinMsg: ClientMessage = {
-          ...this.lastJoinPayload!,
-          token: this.lastJoinPayload!.token || savedTok || undefined,
-        };
-        conn.send(joinMsg);
-        while (this.queue.length > 0 && conn.open) {
-          conn.send(this.queue.shift());
-        }
-        if (this.pingTimer) window.clearInterval(this.pingTimer);
-        this.pingTimer = window.setInterval(() => {
-          if (conn.open) conn.send({ type: "ping" });
-        }, 20000);
-      });
-
-      conn.on("data", (raw: unknown) => {
-        try {
-          const msg = (typeof raw === "string" ? JSON.parse(raw) : raw) as ServerMessage;
-          this.onMessage(msg);
-        } catch {
-          // ignore malformed
-        }
-      });
-
-      conn.on("close", () => {
-        if (this.pingTimer) {
-          window.clearInterval(this.pingTimer);
-          this.pingTimer = null;
-        }
-        this.conn = null;
+    connectMqttWithFallback(`imp_guest_${code}`, this.onStatus)
+      .then(({ client }) => {
         if (this.closedManually) {
-          this.onStatus("disconnected");
+          try { client.end(true); } catch {}
           return;
         }
-        this.scheduleGuestReconnect();
-      });
+        this.client = client;
 
-      conn.on("error", () => {
-        if (!this.closedManually) this.scheduleGuestReconnect();
-      });
-    });
+        const lobbyT = topicLobby(code);
+        const directT = topicToClient(code, this.guestClientId);
+        const chatT = topicChat(code);
+        const subs = [lobbyT, directT, chatT];
+        if (this.myToken) subs.push(topicPlayerState(code, this.myToken));
 
-    peer.on("error", (err: { type?: string; message?: string }) => {
-      if (this.closedManually) return;
-      if (err?.type === "peer-unavailable") {
+        client.subscribe(subs, { qos: 1 }, () => {
+          if (this.closedManually) return;
+          // Send join_room to host right away
+          this.publishToHost({ ...payload, code });
+        });
+
+        client.on("connect", () => {
+          if (this.closedManually) return;
+          const resub = [lobbyT, directT, chatT];
+          if (this.myToken) resub.push(topicPlayerState(code, this.myToken));
+          client.subscribe(resub, { qos: 1 });
+        });
+
+        client.on("message", async (topic, raw) => {
+          if (this.closedManually) return;
+
+          if (topic === lobbyT) {
+            const meta = await decodeMqttPayload<RetainedLobbyMeta>(raw);
+            if (meta) {
+              sawLobbyMeta = true;
+              hostWasOffline = !meta.hostOnline;
+              if (hostWasOffline && !joined && this.myToken) {
+                // Still wait briefly for retained state/<token> so guest can inspect their state
+              }
+            }
+            return;
+          }
+
+          if (topic === chatT) {
+            const chatMsg = await decodeMqttPayload<ChatMessage>(raw);
+            if (chatMsg) this.onMessage({ type: "chat_message", message: chatMsg });
+            return;
+          }
+
+          if (topic === directT) {
+            const msg = await decodeMqttPayload<ServerMessage>(raw);
+            if (!msg) return;
+            if (msg.type === "room_joined") {
+              joined = true;
+              this.clearJoinTimeout();
+              this.myToken = msg.token;
+              client.subscribe(topicPlayerState(code, msg.token), { qos: 1 });
+            } else if (msg.type === "error") {
+              this.clearJoinTimeout();
+            }
+            this.onMessage(msg);
+            return;
+          }
+
+          if (this.myToken && topic === topicPlayerState(code, this.myToken)) {
+            const msg = await decodeMqttPayload<ServerMessage>(raw);
+            if (!msg) return;
+            if (!joined) {
+              joined = true;
+              this.clearJoinTimeout();
+            }
+            this.onMessage(msg);
+          }
+        });
+
+        this.clearJoinTimeout();
+        this.joinTimeout = window.setTimeout(() => {
+          if (joined || this.closedManually) return;
+          if (sawLobbyMeta && hostWasOffline) {
+            this.onMessage({
+              type: "error",
+              code: "HOST_OFFLINE",
+              message: `L'hôte du salon "${code}" a fermé sa page. Demandez-lui de rouvrir le salon, puis réessayez.`,
+            });
+          } else if (sawLobbyMeta) {
+            this.onMessage({
+              type: "error",
+              code: "HOST_UNREACHABLE",
+              message: `L'hôte du salon "${code}" ne répond pas (téléphone en veille ou page fermée). Demandez-lui de rafraîchir le salon.`,
+            });
+          } else {
+            this.onMessage({
+              type: "error",
+              code: "ROOM_NOT_FOUND",
+              message: `Salon "${code}" introuvable. Vérifiez le code ou demandez à l'hôte de créer le salon.`,
+            });
+          }
+        }, 6500);
+      })
+      .catch((err) => {
+        if (this.closedManually) return;
         this.onStatus("disconnected");
         this.onMessage({
           type: "error",
-          code: "HOST_OFFLINE",
-          message: `L'hôte du salon "${this.targetRoomCode}" n'est pas encore en ligne. Demandez-lui d'ouvrir le salon sur son appareil, puis réessayez.`,
+          message: err instanceof Error ? err.message : "Connexion au serveur relais impossible.",
         });
-        return;
-      }
-      this.scheduleGuestReconnect();
-    });
+      });
   }
 
-  private scheduleGuestReconnect(): void {
-    if (this.closedManually) return;
-    this.onStatus("connecting");
-    try { this.peer?.destroy(); } catch {}
-    this.peer = null;
-    this.conn = null;
-    const delay = Math.min(8000, 1200 * Math.pow(1.5, this.reconnectAttempt));
-    this.reconnectAttempt++;
-    if (this.reconnectTimer) window.clearTimeout(this.reconnectTimer);
-    this.reconnectTimer = window.setTimeout(() => this.connectAsGuest(), delay);
+  private clearJoinTimeout(): void {
+    if (this.joinTimeout) {
+      window.clearTimeout(this.joinTimeout);
+      this.joinTimeout = null;
+    }
+  }
+
+  private publishToHost(msg: ClientMessage): void {
+    if (!this.client || !this.targetRoomCode) return;
+    const envelope = {
+      from: this.guestClientId,
+      token: this.myToken || undefined,
+      msg,
+    };
+    encodeMqttPayload(envelope).then((encoded) => {
+      if (this.client && this.client.connected && this.targetRoomCode) {
+        this.client.publish(topicToHost(this.targetRoomCode), encoded, { qos: 1, retain: false });
+      }
+    });
   }
 
   public send(msg: ClientMessage): void {
@@ -302,46 +292,19 @@ export class MultiplayerClient {
       this.host.handleHostLocalMessage(msg);
       return;
     }
-    if (this.bcActive && this.bc) {
-      this.bc.postMessage({ from: this.bcClientId, to: "host", msg });
-    } else if (this.conn && this.conn.open) {
-      this.conn.send(msg);
-    } else {
-      this.queue.push(msg);
-    }
+    this.publishToHost(msg);
   }
 
   private cleanupTransport(): void {
-    if (this.reconnectTimer) {
-      window.clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-    if (this.pingTimer) {
-      window.clearInterval(this.pingTimer);
-      this.pingTimer = null;
-    }
+    this.clearJoinTimeout();
     if (this.host) {
       this.host.destroy();
       this.host = null;
     }
-    if (this.conn) {
-      try { this.conn.close(); } catch {}
-      this.conn = null;
+    if (this.client) {
+      try { this.client.end(true); } catch {}
+      this.client = null;
     }
-    if (this.bcFallbackTimer) {
-      window.clearTimeout(this.bcFallbackTimer);
-      this.bcFallbackTimer = null;
-    }
-    if (this.bc) {
-      try { this.bc.close(); } catch {}
-      this.bc = null;
-    }
-    this.bcActive = false;
-    if (this.peer) {
-      try { this.peer.destroy(); } catch {}
-      this.peer = null;
-    }
-    this.queue = [];
   }
 
   public disconnect(): void {

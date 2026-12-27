@@ -1,4 +1,4 @@
-import Peer, { type DataConnection } from "peerjs";
+import type { MqttClient } from "mqtt";
 import {
   CIV_IDS,
   CIVS,
@@ -21,20 +21,19 @@ import type {
   RoomStatePayload,
   ServerMessage,
 } from "./mp-types";
-
-export const ICE_SERVERS = [
-  { urls: "stun:stun.l.google.com:19302" },
-  { urls: "stun:stun1.l.google.com:19302" },
-  { urls: "stun:stun2.l.google.com:19302" },
-  { urls: "stun:global.stun.twilio.com:3478" },
-];
+import {
+  connectMqttWithFallback,
+  decodeMqttPayload,
+  encodeMqttPayload,
+  topicChat,
+  topicLobby,
+  topicPlayerState,
+  topicToClient,
+  topicToHost,
+} from "./mqtt-transport";
 
 const HOST_ROOM_PREFIX = "imperium_host_room_";
 const CODE_PREFIXES = ["ROMA", "SPQR", "MARE", "CAES", "PAX", "LEG", "AURE", "CONS"];
-
-export function peerIdForRoom(code: string): string {
-  return "imperium-4x-" + code.trim().toLowerCase().replace(/[^a-z0-9-]/g, "");
-}
 
 export function generateRoomCode(): string {
   const pre = CODE_PREFIXES[Math.floor(Math.random() * CODE_PREFIXES.length)];
@@ -78,6 +77,15 @@ export interface SerializedHostRoom {
 export interface HostRoom extends Omit<SerializedHostRoom, "activeVisibleUnitIds" | "activeVisibleCityIds"> {
   activeVisibleUnitIds: Set<string>;
   activeVisibleCityIds: Set<string>;
+}
+
+export interface RetainedLobbyMeta {
+  code: string;
+  status: "lobby" | "playing" | "finished";
+  hostOnline: boolean;
+  playerCount: number;
+  turn: number;
+  updatedAt: number;
 }
 
 export function saveHostRoomToStorage(room: HostRoom): void {
@@ -323,17 +331,20 @@ export async function decodeTurnShare(input: string): Promise<HostRoom> {
   return room;
 }
 
-// ─── BROWSER PEERJS HOST ────────────────────────────────────────────────────
-export class BrowserP2PHost {
+// ─── BROWSER MQTT-OVER-WSS HOST ─────────────────────────────────────────────
+interface GuestEnvelope {
+  from: string;
+  token?: string;
+  msg: ClientMessage;
+}
+
+export class BrowserMqttHost {
   public room: HostRoom;
-  private peer: Peer | null = null;
-  private guestConns = new Map<string, DataConnection>(); // playerId -> DataConnection
-  private bc: BroadcastChannel | null = null;
-  private bcGuests = new Map<string, string>(); // playerId -> bcClientId
+  private client: MqttClient | null = null;
   private onHostMessage: (msg: ServerMessage) => void;
   private onStatus: (status: "connecting" | "connected" | "disconnected") => void;
   private destroyed = false;
-  private retryTimer: number | null = null;
+  private heartbeatTimer: number | null = null;
 
   constructor(opts: {
     room: HostRoom;
@@ -345,199 +356,171 @@ export class BrowserP2PHost {
     this.onStatus = opts.onStatus;
   }
 
-  start(): void {
+  public start(): void {
     this.destroyed = false;
-    this.openBroadcastChannel();
-    this.openPeer(0);
     window.addEventListener("beforeunload", this.handleBeforeUnload);
-  }
 
-  private openBroadcastChannel(): void {
-    if (typeof BroadcastChannel === "undefined") return;
-    try {
-      const bc = new BroadcastChannel(peerIdForRoom(this.room.code));
-      this.bc = bc;
-      bc.onmessage = (ev: MessageEvent) => {
-        const raw = ev.data as { from?: string; to?: string; probe?: string; msg?: ClientMessage } | null;
-        if (raw?.probe === "host_ping" && raw.from) {
-          bc.postMessage({ from: "host", to: raw.from, probe: "host_pong" });
+    connectMqttWithFallback(`imp_host_${this.room.code}`, this.onStatus)
+      .then(({ client }) => {
+        if (this.destroyed) {
+          try { client.end(true); } catch {}
           return;
         }
-        const data = raw;
-        if (!data || data.to !== "host" || !data.from || !data.msg) return;
-        const clientId = data.from;
-        const msg = data.msg;
-        if (msg.type === "ping") {
-          bc.postMessage({ from: "host", to: clientId, msg: { type: "pong" } });
-          return;
-        }
-        if (msg.type === "join_room") {
-          const fakeConn = {
-            open: true,
-            send: (m: ServerMessage) => bc.postMessage({ from: "host", to: clientId, msg: m }),
-          } as unknown as DataConnection;
-          const pid = this.handleGuestJoin(fakeConn, msg);
-          if (pid) {
-            this.bcGuests.set(pid, clientId);
-            this.guestConns.set(pid, fakeConn);
+        this.client = client;
+        const toHostTopic = topicToHost(this.room.code);
+        client.subscribe(toHostTopic, { qos: 1 });
+
+        client.on("message", async (topic, payload) => {
+          if (this.destroyed || topic !== toHostTopic) return;
+          const env = await decodeMqttPayload<GuestEnvelope>(payload);
+          if (!env || !env.from || !env.msg) return;
+          this.handleGuestEnvelope(env);
+        });
+
+        client.on("connect", () => {
+          if (!this.destroyed) {
+            client.subscribe(toHostTopic, { qos: 1 });
+            this.publishLobbyMeta(true);
           }
-          return;
+        });
+
+        const hostPlayer = this.room.players.find((p) => p.id === this.room.hostId);
+        if (hostPlayer) {
+          hostPlayer.connected = true;
+          saveHostRoomToStorage(this.room);
+          const game = projectForPlayer(this.room, hostPlayer);
+          this.onHostMessage({
+            type: "room_joined",
+            token: hostPlayer.token,
+            room: buildRoomPayload(this.room, hostPlayer),
+            ...(game ? { game } : {}),
+          });
         }
-        const pid = Array.from(this.bcGuests.entries()).find(([, cid]) => cid === clientId)?.[0];
-        if (pid) this.handleMessage(pid, msg);
-      };
-    } catch {
-      // ignore if BroadcastChannel unavailable
-    }
+
+        this.publishLobbyMeta(true);
+        this.publishAllPlayerStates({ includeGame: this.room.status === "playing" });
+
+        // Periodic heartbeat so guests know the host is still alive
+        this.heartbeatTimer = window.setInterval(() => {
+          if (!this.destroyed) this.publishLobbyMeta(true);
+        }, 15000);
+      })
+      .catch((err) => {
+        if (this.destroyed) return;
+        this.onStatus("disconnected");
+        this.onHostMessage({
+          type: "error",
+          message: err instanceof Error ? err.message : "Connexion au serveur relais impossible.",
+        });
+      });
   }
 
   private handleBeforeUnload = () => {
-    try { this.peer?.destroy(); } catch {}
+    this.publishLobbyMeta(false);
+    try { this.client?.end(true); } catch {}
   };
 
-  private openPeer(attempt: number): void {
-    if (this.destroyed) return;
-    this.onStatus("connecting");
-    const peerId = peerIdForRoom(this.room.code);
-    const peer = new Peer(peerId, {
-      config: { iceServers: ICE_SERVERS },
-    });
-    this.peer = peer;
-
-    peer.on("open", () => {
-      if (this.destroyed) return;
-      this.onStatus("connected");
-      const hostPlayer = this.room.players.find((p) => p.id === this.room.hostId);
-      if (hostPlayer) {
-        hostPlayer.connected = true;
-        saveHostRoomToStorage(this.room);
-        const game = projectForPlayer(this.room, hostPlayer);
-        this.onHostMessage({
-          type: "room_joined",
-          token: hostPlayer.token,
-          room: buildRoomPayload(this.room, hostPlayer),
-          ...(game ? { game } : {}),
-        });
-      }
-    });
-
-    peer.on("connection", (conn) => {
-      this.attachGuestConnection(conn);
-    });
-
-    peer.on("disconnected", () => {
-      if (this.destroyed) return;
-      this.onStatus("connecting");
-      try { peer.reconnect(); } catch {}
-    });
-
-    peer.on("error", (err: { type?: string; message?: string }) => {
-      if (this.destroyed) return;
-      if (err?.type === "unavailable-id" && attempt < 3) {
-        try { peer.destroy(); } catch {}
-        this.retryTimer = window.setTimeout(() => this.openPeer(attempt + 1), 1500);
-        return;
-      }
-      this.onStatus("disconnected");
-      this.onHostMessage({
-        type: "error",
-        message: "Erreur réseau P2P hôte (" + (err?.type || err?.message || "inconnue") + "). Réessayez.",
-      });
-    });
+  private publishLobbyMeta(hostOnline: boolean): void {
+    if (!this.client || !this.client.connected) return;
+    const meta: RetainedLobbyMeta = {
+      code: this.room.code,
+      status: this.room.status,
+      hostOnline,
+      playerCount: this.room.players.length,
+      turn: this.room.masterState?.turn ?? 0,
+      updatedAt: Date.now(),
+    };
+    this.client.publish(topicLobby(this.room.code), JSON.stringify(meta), { qos: 1, retain: true });
   }
 
-  private connQueues = new WeakMap<DataConnection, ServerMessage[]>();
-
-  private attachGuestConnection(conn: DataConnection): void {
-    let boundPlayerId: string | null = null;
-    this.connQueues.set(conn, []);
-
-    conn.on("open", () => {
-      const q = this.connQueues.get(conn);
-      if (q && q.length) {
-        while (q.length > 0 && conn.open) {
-          try { conn.send(q.shift()); } catch {}
-        }
-      }
-    });
-
-    conn.on("data", (raw: unknown) => {
-      const msg = (typeof raw === "string" ? JSON.parse(raw) : raw) as ClientMessage;
-      if (!msg || typeof msg !== "object") return;
-      if (msg.type === "ping") {
-        this.sendToConn(conn, { type: "pong" });
-        return;
-      }
-      if (msg.type === "join_room") {
-        const res = this.handleGuestJoin(conn, msg);
-        if (res) boundPlayerId = res;
-        return;
-      }
-      if (!boundPlayerId) {
-        this.sendToConn(conn, { type: "error", message: "Non authentifié dans ce salon." });
-        return;
-      }
-      this.handleMessage(boundPlayerId, msg);
-    });
-
-    conn.on("close", () => {
-      if (!boundPlayerId) return;
-      if (this.guestConns.get(boundPlayerId) === conn) {
-        this.guestConns.delete(boundPlayerId);
-        const pl = this.room.players.find((p) => p.id === boundPlayerId);
-        if (pl) {
-          pl.connected = false;
-          this.broadcastRoom({ includeGame: false });
-        }
+  private sendDirectToClient(clientId: string, msg: ServerMessage): void {
+    if (!this.client || !this.client.connected) return;
+    encodeMqttPayload(msg).then((encoded) => {
+      if (this.client && this.client.connected) {
+        this.client.publish(topicToClient(this.room.code, clientId), encoded, { qos: 1, retain: false });
       }
     });
   }
 
-  private sendToConn(conn: DataConnection, msg: ServerMessage): void {
-    if (conn.open) {
-      try { conn.send(msg); } catch {}
-    } else {
-      const q = this.connQueues.get(conn);
-      if (q) q.push(msg);
-      else try { conn.send(msg); } catch {}
-    }
-  }
+  private publishPlayerState(player: HostPlayer, opts: { includeGame?: boolean; turnChanged?: boolean; notice?: string }): void {
+    const msg: ServerMessage = {
+      type: "room_update",
+      room: buildRoomPayload(this.room, player),
+      ...(opts.includeGame ? { game: projectForPlayer(this.room, player) } : {}),
+      ...(opts.turnChanged ? { turnChanged: true } : {}),
+      ...(opts.notice ? { notice: opts.notice } : {}),
+    };
 
-  private sendToPlayer(playerId: string, msg: ServerMessage): void {
-    if (playerId === this.room.hostId) {
+    if (player.id === this.room.hostId) {
       this.onHostMessage(msg);
       return;
     }
-    const conn = this.guestConns.get(playerId);
-    if (conn) this.sendToConn(conn, msg);
+
+    if (!this.client || !this.client.connected) return;
+    encodeMqttPayload(msg).then((encoded) => {
+      if (this.client && this.client.connected) {
+        this.client.publish(topicPlayerState(this.room.code, player.token), encoded, { qos: 1, retain: true });
+      }
+    });
   }
 
-  private handleGuestJoin(conn: DataConnection, msg: Extract<ClientMessage, { type: "join_room" }>): string | null {
-    // Reconnect by token
+  private publishAllPlayerStates(opts: { includeGame?: boolean; turnChanged?: boolean; notice?: string }): void {
+    this.publishLobbyMeta(true);
+    for (const p of this.room.players) {
+      this.publishPlayerState(p, opts);
+    }
+  }
+
+  private publishChat(chatMsg: ChatMessage): void {
+    this.onHostMessage({ type: "chat_message", message: chatMsg });
+    if (!this.client || !this.client.connected) return;
+    this.client.publish(topicChat(this.room.code), JSON.stringify(chatMsg), { qos: 1, retain: false });
+  }
+
+  private handleGuestEnvelope(env: GuestEnvelope): void {
+    const { from, token, msg } = env;
+    if (msg.type === "ping") {
+      this.sendDirectToClient(from, { type: "pong" });
+      return;
+    }
+    if (msg.type === "join_room") {
+      this.handleGuestJoin(from, msg);
+      return;
+    }
+    const player = token ? this.room.players.find((p) => p.token === token) : undefined;
+    if (!player) {
+      this.sendDirectToClient(from, { type: "error", message: "Session expirée ou non reconnue. Rejoignez le salon." });
+      return;
+    }
+    player.connected = true;
+    this.handleMessage(player.id, msg, from);
+  }
+
+  private handleGuestJoin(clientId: string, msg: Extract<ClientMessage, { type: "join_room" }>): void {
     if (msg.token) {
       const existing = this.room.players.find((p) => p.token === msg.token);
       if (existing) {
         existing.connected = true;
-        this.guestConns.set(existing.id, conn);
+        saveHostRoomToStorage(this.room);
         const game = projectForPlayer(this.room, existing);
-        this.sendToConn(conn, {
+        this.sendDirectToClient(clientId, {
           type: "room_joined",
           token: existing.token,
           room: buildRoomPayload(this.room, existing),
           ...(game ? { game } : {}),
         });
-        this.broadcastRoom({ includeGame: false });
-        return existing.id;
+        this.publishAllPlayerStates({ includeGame: false });
+        return;
       }
     }
 
     if (this.room.status !== "lobby") {
-      this.sendToConn(conn, { type: "error", code: "ALREADY_STARTED", message: "Cette partie a déjà commencé." });
-      return null;
+      this.sendDirectToClient(clientId, { type: "error", code: "ALREADY_STARTED", message: "Cette partie a déjà commencé." });
+      return;
     }
     if (this.room.players.length >= CIV_IDS.length) {
-      this.sendToConn(conn, { type: "error", code: "ROOM_FULL", message: "Ce salon est complet (5 joueurs max)." });
-      return null;
+      this.sendDirectToClient(clientId, { type: "error", code: "ROOM_FULL", message: "Ce salon est complet (5 joueurs max)." });
+      return;
     }
 
     const taken = new Set(this.room.players.map((p) => p.civ));
@@ -545,8 +528,8 @@ export class BrowserP2PHost {
       ? msg.civ
       : CIV_IDS.find((c) => !taken.has(c));
     if (!requestedCiv) {
-      this.sendToConn(conn, { type: "error", message: "Aucune civilisation disponible." });
-      return null;
+      this.sendDirectToClient(clientId, { type: "error", message: "Aucune civilisation disponible." });
+      return;
     }
 
     const name = String(msg.name || `Joueur ${this.room.players.length + 1}`).trim().slice(0, 24) || `Joueur ${this.room.players.length + 1}`;
@@ -559,31 +542,38 @@ export class BrowserP2PHost {
       connected: true,
     };
     this.room.players.push(player);
-    this.room.chat.push({
+    const joinChat: ChatMessage = {
       id: randomId(),
       senderName: "Système",
       senderCiv: null,
       text: `${name} rejoint le salon avec ${CIVS[requestedCiv].name}.`,
       ts: Date.now(),
       system: true,
-    });
-    this.guestConns.set(player.id, conn);
+    };
+    this.room.chat.push(joinChat);
     saveHostRoomToStorage(this.room);
 
-    this.sendToConn(conn, {
+    this.sendDirectToClient(clientId, {
       type: "room_joined",
       token: player.token,
       room: buildRoomPayload(this.room, player),
     });
-    this.broadcastRoom({ includeGame: false });
-    return player.id;
+    this.publishAllPlayerStates({ includeGame: false });
   }
 
   public handleHostLocalMessage(msg: ClientMessage): void {
     this.handleMessage(this.room.hostId, msg);
   }
 
-  private handleMessage(playerId: string, msg: ClientMessage): void {
+  private sendErrorToPlayer(player: HostPlayer, message: string, directClientId?: string): void {
+    if (player.id === this.room.hostId) {
+      this.onHostMessage({ type: "error", message });
+    } else if (directClientId) {
+      this.sendDirectToClient(directClientId, { type: "error", message });
+    }
+  }
+
+  private handleMessage(playerId: string, msg: ClientMessage, directClientId?: string): void {
     const player = this.room.players.find((p) => p.id === playerId);
     if (!player) return;
 
@@ -596,7 +586,7 @@ export class BrowserP2PHost {
       if (msg.civ && CIV_IDS.includes(msg.civ)) {
         const takenByOther = this.room.players.some((p) => p.id !== player.id && p.civ === msg.civ);
         if (takenByOther) {
-          this.sendToPlayer(player.id, { type: "error", message: `${CIVS[msg.civ].name} est déjà choisie.` });
+          this.sendErrorToPlayer(player, `${CIVS[msg.civ].name} est déjà choisie.`, directClientId);
           return;
         }
         if (player.civ !== msg.civ) {
@@ -607,18 +597,18 @@ export class BrowserP2PHost {
       if (typeof msg.ready === "boolean") player.ready = msg.ready;
       if (msg.founder !== undefined) player.founder = msg.founder || undefined;
       saveHostRoomToStorage(this.room);
-      this.broadcastRoom({ includeGame: false });
+      this.publishAllPlayerStates({ includeGame: false });
       return;
     }
 
     if (msg.type === "start_game") {
       if (player.id !== this.room.hostId) {
-        this.sendToPlayer(player.id, { type: "error", message: "Seul l'hôte peut lancer la partie." });
+        this.sendErrorToPlayer(player, "Seul l'hôte peut lancer la partie.", directClientId);
         return;
       }
       if (this.room.status !== "lobby") return;
       if (this.room.players.length < 2) {
-        this.sendToPlayer(player.id, { type: "error", message: "Il faut au moins 2 joueurs humains pour lancer la partie." });
+        this.sendErrorToPlayer(player, "Il faut au moins 2 joueurs humains pour lancer la partie.", directClientId);
         return;
       }
       const { game, fogByCiv } = initMultiplayerGame(
@@ -640,7 +630,7 @@ export class BrowserP2PHost {
       });
       prepareActiveTurnProjection(this.room);
       saveHostRoomToStorage(this.room);
-      this.broadcastRoom({ includeGame: true, turnChanged: true });
+      this.publishAllPlayerStates({ includeGame: true, turnChanged: true });
       return;
     }
 
@@ -663,12 +653,12 @@ export class BrowserP2PHost {
     if (msg.type === "end_turn") {
       if (this.room.status !== "playing" || !this.room.masterState || !msg.game) return;
       if (activeCivOf(this.room) !== player.civ) {
-        this.sendToPlayer(player.id, { type: "error", message: "Ce n'est pas votre tour." });
+        this.sendErrorToPlayer(player, "Ce n'est pas votre tour.", directClientId);
         return;
       }
       const { notice } = advanceRoomEndTurn(this.room, msg.game, player.civ);
       saveHostRoomToStorage(this.room);
-      this.broadcastRoom({ includeGame: true, turnChanged: true, notice });
+      this.publishAllPlayerStates({ includeGame: true, turnChanged: true, notice });
       return;
     }
 
@@ -685,9 +675,7 @@ export class BrowserP2PHost {
       this.room.chat.push(chatMsg);
       if (this.room.chat.length > 100) this.room.chat = this.room.chat.slice(-100);
       saveHostRoomToStorage(this.room);
-      for (const p of this.room.players) {
-        this.sendToPlayer(p.id, { type: "chat_message", message: chatMsg });
-      }
+      this.publishChat(chatMsg);
       return;
     }
 
@@ -699,7 +687,7 @@ export class BrowserP2PHost {
       if (msg.kind === "war") {
         const res = applyHumanDiploAction(this.room.masterState, player.civ, targetPlayer.civ, "war");
         if (!res.ok) {
-          this.sendToPlayer(player.id, { type: "error", message: res.error || "Action impossible." });
+          this.sendErrorToPlayer(player, res.error || "Action impossible.", directClientId);
           return;
         }
         const sysMsg: ChatMessage = {
@@ -712,21 +700,14 @@ export class BrowserP2PHost {
         };
         this.room.chat.push(sysMsg);
         saveHostRoomToStorage(this.room);
-        for (const p of this.room.players) {
-          this.sendToPlayer(p.id, { type: "chat_message", message: sysMsg });
-          this.sendToPlayer(p.id, {
-            type: "diplo_update",
-            proposals: this.room.proposals,
-            notice: res.message,
-            game: projectForPlayer(this.room, p),
-          });
-        }
+        this.publishChat(sysMsg);
+        this.publishAllPlayerStates({ includeGame: true, notice: res.message });
         return;
       }
 
       const amount = msg.kind === "tribute" ? Math.max(10, Math.min(200, Number(msg.amount) || 30)) : undefined;
       if (msg.kind === "tribute" && this.room.masterState.civs[player.civ].gold < (amount ?? 30)) {
-        this.sendToPlayer(player.id, { type: "error", message: `Or insuffisant (${amount} Or requis).` });
+        this.sendErrorToPlayer(player, `Or insuffisant (${amount} Or requis).`, directClientId);
         return;
       }
       const proposal: DiploProposal = {
@@ -750,9 +731,7 @@ export class BrowserP2PHost {
           ? "un Accord de route commerciale"
           : `un Don de ${amount} Or`;
       const notice = `📜 ${player.name} (${CIVS[player.civ].name}) propose ${label} à ${targetPlayer.name}.`;
-      for (const p of this.room.players) {
-        this.sendToPlayer(p.id, { type: "diplo_update", proposals: this.room.proposals, notice });
-      }
+      this.publishAllPlayerStates({ includeGame: false, notice });
       return;
     }
 
@@ -765,15 +744,13 @@ export class BrowserP2PHost {
         prop.status = "rejected";
         saveHostRoomToStorage(this.room);
         const notice = `❌ ${player.name} (${CIVS[player.civ].name}) a refusé la proposition de ${prop.fromName}.`;
-        for (const p of this.room.players) {
-          this.sendToPlayer(p.id, { type: "diplo_update", proposals: this.room.proposals, notice });
-        }
+        this.publishAllPlayerStates({ includeGame: false, notice });
         return;
       }
 
       const res = applyHumanDiploAction(this.room.masterState, prop.fromCiv, prop.toCiv, prop.kind, prop.amount);
       if (!res.ok) {
-        this.sendToPlayer(player.id, { type: "error", message: res.error || "Impossible d'appliquer l'accord." });
+        this.sendErrorToPlayer(player, res.error || "Impossible d'appliquer l'accord.", directClientId);
         return;
       }
       prop.status = "accepted";
@@ -787,46 +764,21 @@ export class BrowserP2PHost {
       };
       this.room.chat.push(sysMsg);
       saveHostRoomToStorage(this.room);
-      for (const p of this.room.players) {
-        this.sendToPlayer(p.id, { type: "chat_message", message: sysMsg });
-        this.sendToPlayer(p.id, {
-          type: "diplo_update",
-          proposals: this.room.proposals,
-          notice: res.message,
-          game: projectForPlayer(this.room, p),
-        });
-      }
-    }
-  }
-
-  private broadcastRoom(opts: { includeGame?: boolean; turnChanged?: boolean; notice?: string }): void {
-    for (const p of this.room.players) {
-      this.sendToPlayer(p.id, {
-        type: "room_update",
-        room: buildRoomPayload(this.room, p),
-        ...(opts.includeGame ? { game: projectForPlayer(this.room, p) } : {}),
-        ...(opts.turnChanged ? { turnChanged: true } : {}),
-        ...(opts.notice ? { notice: opts.notice } : {}),
-      });
+      this.publishChat(sysMsg);
+      this.publishAllPlayerStates({ includeGame: true, notice: res.message });
     }
   }
 
   public destroy(): void {
     this.destroyed = true;
     window.removeEventListener("beforeunload", this.handleBeforeUnload);
-    if (this.retryTimer) {
-      window.clearTimeout(this.retryTimer);
-      this.retryTimer = null;
+    if (this.heartbeatTimer) {
+      window.clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
     }
-    for (const conn of this.guestConns.values()) {
-      try { conn.close(); } catch {}
-    }
-    this.guestConns.clear();
-    this.bcGuests.clear();
-    try { this.bc?.close(); } catch {}
-    this.bc = null;
-    try { this.peer?.destroy(); } catch {}
-    this.peer = null;
+    this.publishLobbyMeta(false);
+    try { this.client?.end(true); } catch {}
+    this.client = null;
   }
 }
 
@@ -862,7 +814,7 @@ export function createNewHostRoom(name: string, civ: CivId, founder?: FounderPro
         id: randomId(),
         senderName: "Système",
         senderCiv: null,
-        text: `Salon ${code} créé par ${cleanName} (${CIVS[civ].name}). Partagez le lien d'invitation !`,
+        text: `Salon ${code} créé par ${cleanName} (${CIVS[civ].name}). Partagez le code ou le lien d'invitation !`,
         ts: Date.now(),
         system: true,
       },

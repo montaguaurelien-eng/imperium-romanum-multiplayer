@@ -8,6 +8,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "grok/canvas": path.resolve(__dirname, "src/grok-canvas-shim.tsx"),
+      mqtt: path.resolve(__dirname, "node_modules/mqtt/dist/mqtt.esm.js"),
     },
   },
 });
