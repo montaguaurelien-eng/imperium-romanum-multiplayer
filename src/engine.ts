@@ -1,3 +1,5 @@
+import { HANDCRAFTED_MAPS, HANDCRAFTED_MAP_BY_ID, pickRandomHandcraftedMapId, generateHandcraftedMap } from "./handcraftedMaps";
+export { HANDCRAFTED_MAPS, HANDCRAFTED_MAP_BY_ID, pickRandomHandcraftedMapId, generateHandcraftedMap };
 // ─── TYPES ──────────────────────────────────────────────────────────────────
 export type CivId = "rome" | "carthage" | "gaul" | "greece" | "egypt" | "persia" | "vandals";
 export type MapType = "continents" | "mediterranean";
@@ -111,7 +113,7 @@ export interface GameState {
   log: string[]; discovery: { title: string; body: string } | null;
   warAlert: WarAlert | null; victory: "win" | "loss" | null; victoryMsg?: string;
   victoryType?: VictoryId; atlantisDiscovered?: boolean;
-  mapType?: MapType; mapSeed?: number; atlantisTiles?: [number, number][];
+  mapType?: MapType; mapSeed?: number; mapPresetId?: string; atlantisTiles?: [number, number][];
   humanCivs?: CivId[];
 }
 
@@ -1538,480 +1540,32 @@ export interface GeneratedMapResult {
   atlantisTiles: [number, number][];
   starts: Record<CivId, [number, number]>;
   seed: number;
+  presetId: string;
+  nameFr: string;
+  nameEn: string;
 }
 
-export function generateRandomContinentsMap(inputSeed?: number): GeneratedMapResult {
-  const seed = ((inputSeed ?? Math.floor(Math.random() * 0x7fffffff)) >>> 0) || 123456789;
-  let rs = seed;
-  const rng = (): number => { rs = (rs + 0x6D2B79F5) >>> 0; let t = Math.imul(rs ^ (rs >>> 15), 1 | rs); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-
-  const hash2 = (x: number, y: number, salt: number): number => {
-    let h = Math.imul(x + 374761393, 668265263) ^ Math.imul(y + 1274126177, 2246822519) ^ Math.imul(salt ^ seed, 3266489917);
-    h = Math.imul(h ^ (h >>> 13), 1274126177);
-    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-  };
-  const vnoise = (x: number, y: number, scale: number, salt: number): number => {
-    const sx = x / scale, sy = y / scale;
-    const x0 = Math.floor(sx), y0 = Math.floor(sy);
-    const fx = sx - x0, fy = sy - y0;
-    const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
-    const a = hash2(x0, y0, salt), b = hash2(x0 + 1, y0, salt);
-    const c = hash2(x0, y0 + 1, salt), d = hash2(x0 + 1, y0 + 1, salt);
-    return (a + (b - a) * ux) + ((c + (d - c) * ux) - (a + (b - a) * ux)) * uy;
-  };
-  const fbm = (x: number, y: number, salt: number): number =>
-    0.52 * vnoise(x, y, 10.5, salt) + 0.31 * vnoise(x, y, 5.2, salt + 17) + 0.17 * vnoise(x, y, 2.5, salt + 53);
-
-  // Atlantis: 4-tile isolated island hidden in deep ocean (North-Center or South-Center)
-  const atlNorth = rng() < 0.5;
-  const atlQ = 37 + Math.floor(rng() * 5);
-  const atlR = atlNorth ? (5 + Math.floor(rng() * 3)) : (43 + Math.floor(rng() * 3));
-  const atlantisTiles: [number, number][] = [
-    [atlQ, atlR],
-    [atlQ + 1, atlR],
-    [atlQ, atlR + 1],
-    [atlQ + 1, atlR + 1],
-  ];
-  const isAtl = (q: number, r: number) => atlantisTiles.some(([a, b]) => a === q && b === r);
-  const distToAtl = (q: number, r: number) => Math.min(...atlantisTiles.map(([a, b]) => hexDist(q, r, a, b)));
-
-  // Sculpted silhouettes with peninsulas & gulfs for Continent West (A) and Continent East (B)
-  const cAq = 18.5 + rng() * 3.5;
-  const cAr = 23 + rng() * 6;
-  const rxA = 16.5 + rng() * 2.5;
-  const ryA = 18.5 + rng() * 2.5;
-  const tiltA = (rng() - 0.5) * 0.35;
-  const phA1 = rng() * Math.PI * 2, phA2 = rng() * Math.PI * 2;
-
-  const cBq = 58 + rng() * 3.5;
-  const cBr = 23 + rng() * 6;
-  const rxB = 16.5 + rng() * 2.5;
-  const ryB = 18.5 + rng() * 2.5;
-  const tiltB = (rng() - 0.5) * 0.35;
-  const phB1 = rng() * Math.PI * 2, phB2 = rng() * Math.PI * 2;
-
-  // 2 coastal gulfs per continent for realistic Mediterranean-style bays & peninsules
-  const makeGulfs = (cq: number, cr: number) => Array.from({ length: 2 }, () => {
-    const ang = rng() * Math.PI * 2;
-    return { gq: cq + Math.cos(ang) * (12 + rng() * 4), gr: cr + Math.sin(ang) * (13 + rng() * 4), rad: 3.8 + rng() * 2.0 };
-  });
-  const gulfs = [...makeGulfs(cAq, cAr), ...makeGulfs(cBq, cBr)];
-
-  const chanPhase = rng() * Math.PI * 2;
-  const chanAmp = 1.8 + rng() * 1.5;
-  const chanBase = 39.5 + (rng() - 0.5) * 1.8;
-
-  const landMask = new Uint8Array(MAP_W * MAP_H);
-  for (let r = 0; r < MAP_H; r++) {
-    for (let q = 0; q < MAP_W; q++) {
-      if (q <= 1 || q >= MAP_W - 2 || r <= 1 || r >= MAP_H - 2) continue;
-      if (distToAtl(q, r) <= 5) continue;
-      const chanCenter = chanBase + chanAmp * Math.sin(r * 0.14 + chanPhase);
-      if (Math.abs(q - chanCenter) < 3.4) continue;
-      if (gulfs.some((g) => Math.hypot(q - g.gq, r - g.gr) < g.rad)) continue;
-
-      const dxA = (q - cAq) + tiltA * (r - cAr);
-      const dyA = (r - cAr) - tiltA * (q - cAq) * 0.4;
-      const angA = Math.atan2(dyA, dxA);
-      const penA = 0.14 * Math.sin(3 * angA + phA1) + 0.09 * Math.cos(5 * angA + phA2);
-      const dA = Math.hypot(dxA / rxA, dyA / ryA);
-
-      const dxB = (q - cBq) + tiltB * (r - cBr);
-      const dyB = (r - cBr) - tiltB * (q - cBq) * 0.4;
-      const angB = Math.atan2(dyB, dxB);
-      const penB = 0.14 * Math.sin(3 * angB + phB1) + 0.09 * Math.cos(5 * angB + phB2);
-      const dB = Math.hypot(dxB / rxB, dyB / ryB);
-
-      const n = fbm(q, r, 101);
-      const shapeA = 1.0 - dA + penA + (n - 0.47) * 0.68;
-      const shapeB = 1.0 - dB + penB + (n - 0.47) * 0.68;
-      if (shapeA > 0.06 || shapeB > 0.06) landMask[idx(q, r)] = 1;
-    }
-  }
-
-  // Enforce EXACTLY 2 main connected land components (Continent A west, Continent B east)
-  const compId = new Int32Array(MAP_W * MAP_H).fill(-1);
-  const comps: { id: number; cells: number[]; meanQ: number }[] = [];
-  let nextComp = 0;
-  for (let i = 0; i < MAP_W * MAP_H; i++) {
-    if (!landMask[i] || compId[i] !== -1) continue;
-    const cid = nextComp++;
-    const queue = [i];
-    compId[i] = cid;
-    let sumQ = 0;
-    for (let k = 0; k < queue.length; k++) {
-      const cur = queue[k];
-      const cq = cur % MAP_W, cr = Math.floor(cur / MAP_W);
-      sumQ += cq;
-      for (const [nq, nr] of neighbors(cq, cr)) {
-        const ni = idx(nq, nr);
-        if (landMask[ni] && compId[ni] === -1) {
-          compId[ni] = cid;
-          queue.push(ni);
-        }
-      }
-    }
-    comps.push({ id: cid, cells: queue, meanQ: sumQ / queue.length });
-  }
-  const westComps = comps.filter((c) => c.meanQ < 40).sort((a, b) => b.cells.length - a.cells.length);
-  const eastComps = comps.filter((c) => c.meanQ >= 40).sort((a, b) => b.cells.length - a.cells.length);
-  const keepA = westComps[0];
-  const keepB = eastComps[0];
-  const keepSet = new Set<number>([...(keepA?.cells ?? []), ...(keepB?.cells ?? [])]);
-  for (let i = 0; i < MAP_W * MAP_H; i++) landMask[i] = keepSet.has(i) ? 1 : 0;
-
-  // Climate bias per continent (randomize whether desert belt leans south or north/central)
-  const desertSouthA = rng() < 0.7;
-  const desertSouthB = rng() < 0.7;
-
-  // Initial base biomes using calibrated Mediterranean-inspired elevation + moisture + climate model
-  const tiles: Tile[] = [];
-  for (let r = 0; r < MAP_H; r++) {
-    for (let q = 0; q < MAP_W; q++) {
-      const i = idx(q, r);
-      let terrain: TerrainId = "ocean";
-      if (isAtl(q, r)) {
-        const k = atlantisTiles.findIndex(([a, b]) => a === q && b === r);
-        terrain = k === 1 ? "hills" : k === 2 ? "forest" : "plains";
-      } else if (landMask[i]) {
-        const elev = fbm(q, r, 307);
-        const moist = fbm(q, r, 613);
-        const detail = vnoise(q, r, 3.3, 919);
-        const isWest = q < 40;
-        const dSouth = isWest ? desertSouthA : desertSouthB;
-        const aridLat = dSouth ? (r / MAP_H) : (1 - r / MAP_H); // higher in arid zone
-        const aridScore = aridLat * 0.55 + (1 - moist) * 0.65 + (detail - 0.5) * 0.25;
-        const nearWater = neighbors(q, r).some(([nq, nr]) => landMask[idx(nq, nr)] === 0);
-
-        if (elev > 0.62) terrain = "hills";
-        else if (aridScore > 0.72 && elev < 0.58) terrain = "desert";
-        else if (moist > 0.53 && elev < 0.58 && aridScore < 0.62) terrain = "forest";
-        else if (moist > 0.57 && elev < 0.45 && (nearWater || detail > 0.55)) terrain = "marsh";
-        else if (detail > 0.78 && elev > 0.46) terrain = "hills";
-        else terrain = "plains";
-      } else {
-        const nearContinent = neighbors(q, r).some(([nq, nr]) => landMask[idx(nq, nr)] === 1);
-        terrain = nearContinent && distToAtl(q, r) >= 4 ? "coast" : "ocean";
-      }
-      tiles.push({ q, r, terrain, res: undefined, imp: undefined, poi: undefined, owner: undefined, cityId: undefined, road: false });
-    }
-  }
-
-  // Sculpt real tectonic Mountain Chains (with passable hills passes) + surrounding hills foothills
-  const buildMountainChains = (cells: number[], chains: number) => {
-    const interior = cells.filter((ci) => {
-      const cq = ci % MAP_W, cr = Math.floor(ci / MAP_W);
-      return neighbors(cq, cr).every(([nq, nr]) => landMask[idx(nq, nr)] === 1);
-    });
-    for (let c = 0; c < chains && interior.length > 0; c++) {
-      let cur = interior[Math.floor(rng() * interior.length)];
-      let dirAngle = rng() * Math.PI * 2;
-      const len = 9 + Math.floor(rng() * 5);
-      for (let step = 0; step < len; step++) {
-        const cq = cur % MAP_W, cr = Math.floor(cur / MAP_W);
-        // Leave natural mountain pass (hills) every 3rd step so ranges never wall off a civ
-        const isPass = step % 3 === 2;
-        tiles[cur].terrain = isPass ? "hills" : "mountains";
-        // Ring mountain tile with foothills (hills)
-        for (const [nq, nr] of neighbors(cq, cr)) {
-          const ni = idx(nq, nr);
-          if (landMask[ni] && tiles[ni].terrain !== "mountains" && rng() < 0.65) {
-            tiles[ni].terrain = "hills";
-          }
-        }
-        dirAngle += (rng() - 0.5) * 0.65;
-        const nbs = neighbors(cq, cr).filter(([nq, nr]) => landMask[idx(nq, nr)] === 1);
-        if (!nbs.length) break;
-        nbs.sort((a, b) => {
-          const da = Math.abs(Math.atan2(a[1] - cr, a[0] - cq) - dirAngle);
-          const db = Math.abs(Math.atan2(b[1] - cr, b[0] - cq) - dirAngle);
-          return da - db;
-        });
-        cur = idx(nbs[0][0], nbs[0][1]);
-      }
-    }
-  };
-  if (keepA) buildMountainChains(keepA.cells, 3);
-  if (keepB) buildMountainChains(keepB.cells, 3);
-
-  // Add lush forest groves & coastal/delta marshes so every continent has rich variety
-  const enrichBiomes = (cells: number[]) => {
-    const landCount = cells.length;
-    if (!landCount) return;
-    // Ensure healthy marsh patches near water / lowlands (~5-6% of continent)
-    const targetMarsh = Math.round(landCount * 0.055);
-    let marshCount = cells.filter((ci) => tiles[ci].terrain === "marsh").length;
-    const lowCands = cells.filter((ci) => {
-      if (tiles[ci].terrain !== "plains") return false;
-      const cq = ci % MAP_W, cr = Math.floor(ci / MAP_W);
-      return neighbors(cq, cr).some(([nq, nr]) => landMask[idx(nq, nr)] === 0 || tiles[idx(nq, nr)].terrain === "marsh");
-    });
-    for (let guard = 0; marshCount < targetMarsh && lowCands.length > 0 && guard < 120; guard++) {
-      const seedIdx = lowCands[Math.floor(rng() * lowCands.length)];
-      if (tiles[seedIdx].terrain === "plains") {
-        tiles[seedIdx].terrain = "marsh";
-        marshCount++;
-        // Grow small organic marsh cluster (2-4 tiles)
-        const sq = seedIdx % MAP_W, sr = Math.floor(seedIdx / MAP_W);
-        for (const [nq, nr] of neighbors(sq, sr)) {
-          const ni = idx(nq, nr);
-          if (marshCount < targetMarsh && landMask[ni] && tiles[ni].terrain === "plains" && rng() < 0.45) {
-            tiles[ni].terrain = "marsh";
-            marshCount++;
-          }
-        }
-      }
-    }
-    // Ensure rich forest massifs (~19-21% of continent)
-    const targetForest = Math.round(landCount * 0.20);
-    let forestCount = cells.filter((ci) => tiles[ci].terrain === "forest").length;
-    const plainCands = cells.filter((ci) => tiles[ci].terrain === "plains");
-    for (let guard = 0; forestCount < targetForest && plainCands.length > 0 && guard < 200; guard++) {
-      const seedIdx = plainCands[Math.floor(rng() * plainCands.length)];
-      if (tiles[seedIdx].terrain !== "plains") continue;
-      tiles[seedIdx].terrain = "forest";
-      forestCount++;
-      const sq = seedIdx % MAP_W, sr = Math.floor(seedIdx / MAP_W);
-      for (const [nq, nr] of neighbors(sq, sr)) {
-        const ni = idx(nq, nr);
-        if (forestCount < targetForest && landMask[ni] && tiles[ni].terrain === "plains" && rng() < 0.55) {
-          tiles[ni].terrain = "forest";
-          forestCount++;
-        }
-      }
-    }
-    // Ensure meaningful desert regions (~11-12% of continent)
-    const targetDesert = Math.round(landCount * 0.115);
-    let desertCount = cells.filter((ci) => tiles[ci].terrain === "desert").length;
-    const desertSeeds = cells.filter((ci) => tiles[ci].terrain === "desert" || (tiles[ci].terrain === "plains" && Math.floor(ci / MAP_W) > MAP_H * 0.55));
-    for (let guard = 0; desertCount < targetDesert && desertSeeds.length > 0 && guard < 180; guard++) {
-      const seedIdx = desertSeeds[Math.floor(rng() * desertSeeds.length)];
-      const sq = seedIdx % MAP_W, sr = Math.floor(seedIdx / MAP_W);
-      for (const [nq, nr] of [[sq, sr] as [number, number], ...neighbors(sq, sr)]) {
-        const ni = idx(nq, nr);
-        if (desertCount < targetDesert && landMask[ni] && tiles[ni].terrain === "plains" && rng() < 0.6) {
-          tiles[ni].terrain = "desert";
-          desertCount++;
-        }
-      }
-    }
-  };
-  if (keepA) enrichBiomes(keepA.cells);
-  if (keepB) enrichBiomes(keepB.cells);
-
-  // Carve winding Rivers (from hills/foothills to coast) + Desert Oases (river_valley)
-  const carveRiversAndOases = (cells: number[], riverCount: number) => {
-    const sources = cells.filter((ci) => tiles[ci].terrain === "hills" || tiles[ci].terrain === "plains");
-    for (let k = 0; k < riverCount && sources.length > 0; k++) {
-      let cur = sources[Math.floor(rng() * sources.length)];
-      const visited = new Set<number>([cur]);
-      for (let step = 0; step < 11; step++) {
-        const cq = cur % MAP_W, cr = Math.floor(cur / MAP_W);
-        if (tiles[cur].terrain !== "mountains") {
-          tiles[cur].terrain = "river_valley";
-          tiles[cur].river = true;
-        }
-        // Stop cleanly if river reaches the coast (creating a natural delta!)
-        if (neighbors(cq, cr).some(([nq, nr]) => landMask[idx(nq, nr)] === 0)) break;
-        const nbs = neighbors(cq, cr).filter(([nq, nr]) => {
-          const ni = idx(nq, nr);
-          return landMask[ni] === 1 && !visited.has(ni) && tiles[ni].terrain !== "mountains";
-        });
-        if (!nbs.length) break;
-        const pick = nbs[Math.floor(rng() * nbs.length)];
-        cur = idx(pick[0], pick[1]);
-        visited.add(cur);
-      }
-    }
-    // 2 fertile oases (river_valley) inside desert zones
-    const deserts = cells.filter((ci) => tiles[ci].terrain === "desert");
-    for (let o = 0; o < 2 && deserts.length > 0; o++) {
-      const pick = deserts[Math.floor(rng() * deserts.length)];
-      tiles[pick].terrain = "river_valley";
-      tiles[pick].river = true;
-    }
-  };
-  if (keepA) carveRiversAndOases(keepA.cells, 4);
-  if (keepB) carveRiversAndOases(keepB.cells, 4);
-
-  // Paint 2 guaranteed shallow-sea (coast) straits connecting Continent A and Continent B
-  const straitLats = atlNorth ? [21 + Math.floor(rng() * 5), 33 + Math.floor(rng() * 5)] : [14 + Math.floor(rng() * 5), 26 + Math.floor(rng() * 5)];
-  const paintStrait = (targetR: number) => {
-    if (!keepA || !keepB) return;
-    let bestA: [number, number] | null = null, bestAScore = -1e9;
-    for (const ci of keepA.cells) {
-      const cq = ci % MAP_W, cr = Math.floor(ci / MAP_W);
-      const score = cq - Math.abs(cr - targetR) * 1.4;
-      if (score > bestAScore) { bestAScore = score; bestA = [cq, cr]; }
-    }
-    let bestB: [number, number] | null = null, bestBScore = -1e9;
-    for (const ci of keepB.cells) {
-      const cq = ci % MAP_W, cr = Math.floor(ci / MAP_W);
-      const score = -cq - Math.abs(cr - targetR) * 1.4;
-      if (score > bestBScore) { bestBScore = score; bestB = [cq, cr]; }
-    }
-    if (!bestA || !bestB) return;
-    let [cq, cr] = bestA;
-    for (let guard = 0; guard < 40 && (cq !== bestB[0] || cr !== bestB[1]); guard++) {
-      const nbs = neighbors(cq, cr);
-      nbs.sort((a, b) => hexDist(a[0], a[1], bestB![0], bestB![1]) - hexDist(b[0], b[1], bestB![0], bestB![1]));
-      const next = nbs.find(([nq, nr]) => distToAtl(nq, nr) >= 4) ?? nbs[0];
-      [cq, cr] = next;
-      const ti = idx(cq, cr);
-      if (tiles[ti].terrain === "ocean") tiles[ti].terrain = "coast";
-      for (const [wq, wr] of neighbors(cq, cr)) {
-        const wi = idx(wq, wr);
-        if (tiles[wi].terrain === "ocean" && distToAtl(wq, wr) >= 4 && Math.abs(wr - cr) <= 1) {
-          tiles[wi].terrain = "coast";
-          break;
-        }
-      }
-    }
-  };
-  for (const sr of straitLats) paintStrait(sr);
-
-  // Pick 3 well-spaced starting positions on Continent A and 3 on Continent B
-  const pick3Starts = (cells: number[]): [number, number][] => {
-    const valid = cells
-      .map((ci) => [ci % MAP_W, Math.floor(ci / MAP_W)] as [number, number])
-      .filter(([q, r]) => {
-        const t = tiles[idx(q, r)];
-        if (TERRAINS[t.terrain].water || TERRAINS[t.terrain].impassable || t.terrain === "desert") return false;
-        const passableNbs = neighbors(q, r).filter(([nq, nr]) => {
-          const nt = tiles[idx(nq, nr)];
-          return !TERRAINS[nt.terrain].water && !TERRAINS[nt.terrain].impassable;
-        }).length;
-        return passableNbs >= 4;
-      });
-    const picked: [number, number][] = [];
-    if (!valid.length) return picked;
-    picked.push(valid[Math.floor(rng() * valid.length)]);
-    for (let k = 1; k < 3; k++) {
-      let best = valid[0], bestD = -1;
-      for (const cand of valid) {
-        const d = Math.min(...picked.map((p) => hexDist(cand[0], cand[1], p[0], p[1])));
-        const jitter = rng() * 0.5;
-        if (d + jitter > bestD) { bestD = d + jitter; best = cand; }
-      }
-      picked.push(best);
-    }
-    return picked;
-  };
-
-  const startsA = pick3Starts(keepA?.cells ?? []);
-  const startsB = pick3Starts(keepB?.cells ?? []);
-  const all6 = [...startsA, ...startsB];
-  const shuffledCivs = [...CIV_IDS];
-  for (let i = shuffledCivs.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    [shuffledCivs[i], shuffledCivs[j]] = [shuffledCivs[j], shuffledCivs[i]];
-  }
-  const starts = {} as Record<CivId, [number, number]>;
-  for (let i = 0; i < shuffledCivs.length; i++) {
-    starts[shuffledCivs[i]] = all6[i] ?? CIVS[shuffledCivs[i]].start;
-  }
-  starts.vandals = CIVS.vandals.start;
-
-  // Polish starting tiles & immediate neighbors so every civ has a great opening
-  for (const cid of CIV_IDS) {
-    const [sq, sr] = starts[cid];
-    tiles[idx(sq, sr)].terrain = cid === "egypt" || cid === "rome" || cid === "persia" ? "river_valley" : "plains";
-    for (const [nq, nr] of neighbors(sq, sr)) {
-      const nt = tiles[idx(nq, nr)];
-      if (TERRAINS[nt.terrain].impassable) nt.terrain = "hills";
-    }
-  }
-
-  // Biome-coherent Special Resources across all terrain types
-  for (const t of tiles) {
-    const v = rng();
-    if (t.terrain === "coast" && v < 0.10) t.res = "fish";
-    else if (t.terrain === "plains" || t.terrain === "river_valley") {
-      if (v < 0.08) t.res = "wheat";
-      else if (v < 0.125) t.res = "wine";
-      else if (v < 0.165) t.res = "horses";
-    } else if (t.terrain === "hills") {
-      if (v < 0.115) t.res = "iron";
-      else if (v < 0.175) t.res = "marble";
-      else if (v < 0.22) t.res = "gold_ore";
-    } else if (t.terrain === "forest" && v < 0.11) {
-      t.res = "timber";
-    } else if (t.terrain === "desert") {
-      if (v < 0.07) t.res = "gold_ore";
-      else if (v < 0.105) t.res = "marble";
-    } else if (t.terrain === "marsh" && v < 0.06) {
-      t.res = "wheat";
-    }
-  }
-
-  // Atlantis POIs: 3 ruins + 1 Atlantis Great Person tile (preserved intact!)
-  atlantisTiles.forEach(([q, r], k) => { tiles[idx(q, r)].poi = k === 3 ? "atlantis" : "ruin"; });
-
-  const farFromSpawns = (q: number, r: number, minD = 4): boolean =>
-    CIV_IDS.every((cid) => hexDist(q, r, starts[cid][0], starts[cid][1]) >= minD);
-  const place = (cands: Tile[], count: number, kind: "ruin" | "wreck" | "barb_camp") => {
-    for (let k = 0; k < count && cands.length > 0; k++) {
-      const j = Math.floor(rng() * cands.length);
-      const pick = cands[j];
-      cands[j] = cands[cands.length - 1];
-      cands.pop();
-      if (!pick.poi) pick.poi = kind;
-    }
-  };
-  place(tiles.filter((t) => TERRAINS[t.terrain].water && (t.terrain === "coast" || (t.q + t.r) % 3 === 0) && farFromSpawns(t.q, t.r, 4) && distToAtl(t.q, t.r) >= 3), 22, "wreck");
-
-  const land = (t: Tile): boolean => !isAtl(t.q, t.r) && !TERRAINS[t.terrain].water && !TERRAINS[t.terrain].impassable;
-  const camps: Tile[] = [];
-  const campFree = (t: Tile, spacing: number): boolean =>
-    land(t) && !t.poi && farFromSpawns(t.q, t.r, 5) && camps.every((c) => hexDist(c.q, c.r, t.q, t.r) >= spacing);
-  const addCamp = (t: Tile) => { t.poi = "barb_camp"; camps.push(t); };
-
-  // 3 land-reachable barbarian camps around each of the 6 civs
-  for (const cid of CIV_IDS) {
-    const [sq, sr] = starts[cid];
-    const seen = new Set<number>([idx(sq, sr)]);
-    const queue: [number, number][] = [[sq, sr]];
-    const reachable: Tile[] = [];
-    for (let k = 0; k < queue.length; k++) {
-      const [q, r] = queue[k];
-      for (const [nq, nr] of neighbors(q, r)) {
-        const i = idx(nq, nr), d = hexDist(sq, sr, nq, nr);
-        if (seen.has(i) || d > 12 || !land(tiles[i])) continue;
-        seen.add(i);
-        queue.push([nq, nr]);
-        if (d >= 6) reachable.push(tiles[i]);
-      }
-    }
-    let nearby = camps.filter((c) => hexDist(c.q, c.r, sq, sr) >= 6 && hexDist(c.q, c.r, sq, sr) <= 12 && seen.has(idx(c.q, c.r))).length;
-    for (const spacing of [3, 2, 1]) {
-      while (nearby < 3) {
-        const options = reachable.filter((t) => campFree(t, spacing));
-        if (!options.length) break;
-        addCamp(options[Math.floor(rng() * options.length)]);
-        nearby++;
-      }
-    }
-  }
-
-  // 82 mainland ruins + 3 Atlantis ruins = 85 total (divisé par 2 en v12.1)
-  const ruinCands = tiles.filter((t) => land(t) && !t.poi && farFromSpawns(t.q, t.r, 3));
-  place(ruinCands, 82, "ruin");
-
-  return { tiles, atlantisTiles, starts, seed };
+export function generateRandomContinentsMap(inputSeed?: number, presetId?: string): GeneratedMapResult {
+  const chosenPreset = presetId ?? (inputSeed !== undefined ? HANDCRAFTED_MAPS[Math.abs(inputSeed) % HANDCRAFTED_MAPS.length].id : pickRandomHandcraftedMapId());
+  return generateHandcraftedMap(chosenPreset, inputSeed);
 }
-export function initGame(playerCiv: CivId, playerLeader: string, founder?: FounderProfile, options?: { mapType?: MapType; mapSeed?: number }): GameState {
+export function initGame(playerCiv: CivId, playerLeader: string, founder?: FounderProfile, options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string }): GameState {
   uidCounter = 1;
   const mapType: MapType = options?.mapType ?? "continents";
   let tiles: Tile[];
   let atlantisTiles: [number, number][] = ATLANTIS.map(([q, r]) => [q, r] as [number, number]);
   let starts: Record<CivId, [number, number]> = Object.fromEntries(ALL_CIVS.map((c) => [c, CIVS[c].start])) as Record<CivId, [number, number]>;
   let mapSeed = options?.mapSeed;
+  let mapPresetId: string | undefined = options?.mapPresetId;
+  let mapLabelFr = "Méditerranée historique";
   if (mapType === "continents") {
-    const gen = generateRandomContinentsMap(options?.mapSeed);
+    const gen = generateRandomContinentsMap(options?.mapSeed, options?.mapPresetId);
     tiles = gen.tiles;
     atlantisTiles = gen.atlantisTiles;
     starts = gen.starts;
     mapSeed = gen.seed;
+    mapPresetId = gen.presetId;
+    mapLabelFr = gen.nameFr;
   } else {
     tiles = generateMap(options?.mapSeed ?? (753 + Math.floor(Math.random() * 500)));
   }
@@ -2051,8 +1605,9 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
     darkAge: initialDarkAge(),
     log: [`🏛 753 av. J.-C. — Vous guidez ${CIVS[playerCiv].name}. Fondez votre capitale avec votre Colon !`, "🗺 Explorez le brouillard : ruines antiques sur terre et épaves en mer."],
     discovery: null, warAlert: null, victory: null,
-    mapType, mapSeed, atlantisTiles,
+    mapType, mapSeed, mapPresetId, atlantisTiles,
   };
+  g.log.unshift("🗺 Carte : " + mapLabelFr + ".");
   if (founder) g.log.unshift("👑 " + founder.name + ", " + founder.title + ", prend la tête de " + CIVS[playerCiv].name + ".");
   g.fog = recomputeFog(g);
   return g;
@@ -2712,7 +2267,7 @@ export function makeFounder(s: SetupFlow): FounderProfile | null {
   const title = f.titles[s.answers[0]] + " — " + chosen[0].trait + ", " + chosen[1].trait + " et " + chosen[2].trait;
   return { name: s.name.trim().slice(0, 32), title, answers: [...s.answers], effects };
 }
-export function startFounderGame(s: SetupFlow, options?: { mapType?: MapType; mapSeed?: number }): GameState | null {
+export function startFounderGame(s: SetupFlow, options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string }): GameState | null {
   const founder = makeFounder(s);
   return founder ? initGame(s.civ, "founder", founder, options) : null;
 }
@@ -5577,7 +5132,7 @@ export function checkMeetingsForCiv(g: GameState, cid: CivId, fog: FogState[]): 
 
 export function initMultiplayerGame(
   players: { civ: CivId; name: string; founder?: FounderProfile }[],
-  options?: { mapType?: MapType; mapSeed?: number }
+  options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string }
 ): { game: GameState; fogByCiv: Partial<Record<CivId, FogState[]>> } {
   const ordered = [...players].sort((a, b) => CIV_IDS.indexOf(a.civ) - CIV_IDS.indexOf(b.civ));
   const first = ordered[0];

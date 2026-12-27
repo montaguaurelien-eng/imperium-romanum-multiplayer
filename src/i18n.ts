@@ -6,6 +6,7 @@ import {
   FOUNDER_LABELS,
   FOUNDING,
   GREAT_PEOPLE,
+  HANDCRAFTED_MAP_BY_ID,
   IMPROVEMENTS,
   CITY_PROJECTS,
   RESOURCES,
@@ -54,7 +55,7 @@ const UI_FR: Record<string, string> = {
   choose_civ: "Choisissez votre civilisation (6 jouables)",
   choose_map: "Type de carte",
   map_continents: "🗺 2 Continents aléatoires",
-  map_continents_desc: "Nouvelle carte à chaque partie · 2 continents reliés par mer peu profonde · Atlantide cachée en plein océan",
+  map_continents_desc: "10 cartes terrestres faites main tirées au sort · 2 continents & mer peu profonde · Atlantide en plein océan",
   map_mediterranean: "🏛 Méditerranée historique",
   map_mediterranean_desc: "Carte classique du bassin méditerranéen (Perse à l'est)",
   start_solo: "⚔ Fonder ma civilisation",
@@ -133,6 +134,7 @@ const UI_FR: Record<string, string> = {
   menu_save: "Sauvegarder",
   menu_rules: "Règles & Aide",
   menu_home: "Retour à l'accueil",
+  quit_to_menu: "🚪 Quitter vers le menu principal",
   // In-game cards & actions
   found_city: "⛺ Fonder une ville",
   build_road: "🛣 Construire une route",
@@ -196,7 +198,7 @@ const UI_EN: Record<string, string> = {
   choose_civ: "Choose your civilization (6 playable)",
   choose_map: "Map Type",
   map_continents: "🗺 2 Random Continents",
-  map_continents_desc: "New map every game · 2 continents linked by shallow sea · Atlantis hidden in deep ocean",
+  map_continents_desc: "10 handcrafted terrestrial maps drawn randomly · 2 continents & shallow sea · Atlantis in deep ocean",
   map_mediterranean: "🏛 Historical Mediterranean",
   map_mediterranean_desc: "Classic Mediterranean basin map (Persia in the east)",
   start_solo: "⚔ Found My Civilization",
@@ -275,6 +277,7 @@ const UI_EN: Record<string, string> = {
   menu_save: "Save Game",
   menu_rules: "Rules & Help",
   menu_home: "Back to Home",
+  quit_to_menu: "🚪 Quit to Main Menu",
   // In-game cards & actions
   found_city: "⛺ Found City",
   build_road: "🛣 Build Road",
@@ -824,4 +827,11 @@ export function tCatastrophe(lang: Lang, id: string): { title: string; text: str
 
 export function tMapTypeLabel(lang: Lang, mapType: MapType): string {
   return mapType === "continents" ? t(lang, "map_continents") : t(lang, "map_mediterranean");
+}
+
+export function tMapPresetName(lang: Lang, presetId?: string): string {
+  if (!presetId) return "";
+  const p = HANDCRAFTED_MAP_BY_ID[presetId];
+  if (!p) return "";
+  return lang === "en" ? p.nameEn : p.nameFr;
 }

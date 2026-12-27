@@ -305,7 +305,7 @@ import {
   type CatastropheDebuff,
   type CatastropheEffect,
 } from "./engine";
-import { loadSavedLang, saveLang, t, tCiv, tTerrain, tRes, tImp, tUnit, tUnitSpecial, tBldg, tBldgDesc, tProject, tTech, tTechDesc, tSpec, tEra, tGreatPerson, tFounding, tCatastrophe, tMapTypeLabel, type Lang } from "./i18n";
+import { loadSavedLang, saveLang, t, tCiv, tTerrain, tRes, tImp, tUnit, tUnitSpecial, tBldg, tBldgDesc, tProject, tTech, tTechDesc, tSpec, tEra, tGreatPerson, tFounding, tCatastrophe, tMapTypeLabel, tMapPresetName, type Lang } from "./i18n";
 import {
   MultiplayerClient,
   getSavedToken,
@@ -923,6 +923,28 @@ export default function ImperiumRomanum() {
     setMpSageOpen(false);
     setUrlRoomCode(null);
     mpCenteredRef.current = false;
+  };
+
+  const quitSoloToMenu = () => {
+    try {
+      const data = currentSaveData();
+      if (data) {
+        writeSaveText("autosave", encodeSave(data));
+        setSaves(listSaves());
+      }
+    } catch {
+      // ignore autosave errors
+    }
+    setModal("none");
+    setSelUnitId(null);
+    setSelCityId(null);
+    setCityOpen(false);
+    setCitizenMode(false);
+    setEndTurnConfirm(false);
+    setIntroStep(0);
+    setSetup(initialSetup);
+    setMpMode("solo");
+    setGame(null);
   };
 
   const mpInviteUrl = (code: string) =>
@@ -2467,7 +2489,7 @@ export default function ImperiumRomanum() {
           <div style={{ marginBottom: 14, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div style={{ minWidth: 0 }}>
               <div data-testid="version-badge" style={{ fontSize: 12, color: theme.text.secondary, letterSpacing: 1.1, textTransform: "uppercase" }}>
-                {lang === "en" ? "753 BC · Ancient 4X · v12.1" : "753 av. J.-C. · 4X Antique · v12.1"}
+                {lang === "en" ? "753 BC · Ancient 4X · v12.2" : "753 av. J.-C. · 4X Antique · v12.2"}
               </div>
               <h1 style={{ margin: "4px 0 0", fontSize: 26, fontWeight: 700 }}>Imperium Romanum</h1>
             </div>
@@ -4147,15 +4169,21 @@ export default function ImperiumRomanum() {
                 </div>
                 <div style={{ fontSize: 12, color: theme.text.secondary, marginBottom: 10 }}>
                   <strong style={{ color: pDef.color }}>{tCiv(lang, game.playerCiv)}</strong> · {tEra(lang, getCivEra(pCiv))} · {t(lang, "turn_label")} {game.turn} · {formatYear(game.turn)}
-                  {game.mapType && <div>{tMapTypeLabel(lang, game.mapType)}</div>}
+                  {game.mapType && <div>{tMapTypeLabel(lang, game.mapType)}{game.mapPresetId ? ` — ${tMapPresetName(lang, game.mapPresetId)}` : ""}</div>}
                   {pCiv.spec && <div>{lang === "en" ? "Specialization" : "Spécialisation"} : {tSpec(lang, pCiv.spec).name} — {tSpec(lang, pCiv.spec).desc}</div>}
                   {pCiv.raceMod !== 0 && <div>{raceLabel(pCiv)}</div>}
                   {curTech && <div>{lang === "en" ? "Research" : "Recherche"} : {tTech(lang, curTech.id)} ({Math.floor(pCiv.techProgress)}/{curTech.cost})</div>}
                 </div>
-                {isMpPlaying && (
+                {isMpPlaying ? (
                   <div style={{ marginBottom: 10, display: "flex", gap: 6, flexWrap: "wrap" }}>
                     <button type="button" onClick={() => { setModal("none"); mpLeaveRoom(); }} style={{ ...btnStyle(), width: "100%", color: theme.text.danger, borderColor: theme.text.danger }}>
-                      🚪 Quitter le salon multijoueur
+                      {lang === "en" ? "🚪 Leave Multiplayer Room" : "🚪 Quitter le salon multijoueur"}
+                    </button>
+                  </div>
+                ) : (
+                  <div style={{ marginBottom: 10, display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    <button type="button" data-testid="solo-quit-menu-btn" onClick={quitSoloToMenu} style={{ ...btnStyle(), width: "100%", color: theme.text.danger, borderColor: theme.text.danger, fontWeight: 700 }}>
+                      {t(lang, "quit_to_menu")}
                     </button>
                   </div>
                 )}
