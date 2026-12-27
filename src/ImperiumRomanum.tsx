@@ -2656,8 +2656,8 @@ export default function ImperiumRomanum() {
               </div>
 
               <div style={card}>
-                <h2 style={{ margin: "0 0 8px", fontSize: 18 }}>🏛 Créer une partie en ligne</h2>
-                <p style={{ margin: "0 0 10px", fontSize: 13, color: theme.text.secondary }}>2 à 5 joueurs humains au tour par tour synchronisé (le reste est géré par l'IA).</p>
+                <h2 style={{ margin: "0 0 8px", fontSize: 18 }}>{lang === "en" ? "🏛 Create an Online Game" : "🏛 Créer une partie en ligne"}</h2>
+                <p style={{ margin: "0 0 10px", fontSize: 13, color: theme.text.secondary }}>{lang === "en" ? "2 to 6 human players in synchronized turn-based play (rest AI)." : "2 à 6 joueurs humains au tour par tour synchronisé (le reste est géré par l'IA)."}</p>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(92px, 1fr))", gap: 6, marginBottom: 12 }}>
                   {CIV_IDS.map((cid) => {
                     const c = CIVS[cid];
@@ -2672,12 +2672,12 @@ export default function ImperiumRomanum() {
                   })}
                 </div>
                 <button type="button" data-testid="mp-create-btn" onClick={mpCreateRoom} style={{ ...primary, background: CIVS[mpCreateCiv].color }}>
-                  🏛 Créer un salon multijoueur
+                  {lang === "en" ? "🏛 Create Multiplayer Room" : "🏛 Créer un salon multijoueur"}
                 </button>
               </div>
 
               <div style={card}>
-                <h2 style={{ margin: "0 0 8px", fontSize: 18 }}>🚪 Rejoindre une partie</h2>
+                <h2 style={{ margin: "0 0 8px", fontSize: 18 }}>{lang === "en" ? "🚪 Join a Game" : "🚪 Rejoindre une partie"}</h2>
                 <p style={{ margin: "0 0 10px", fontSize: 13, color: theme.text.secondary }}>Saisissez le code envoyé par votre ami (ex. ROMA-4821) ou ouvrez directement son lien d'invitation.</p>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   <input
@@ -2691,7 +2691,7 @@ export default function ImperiumRomanum() {
                     style={{ flex: "1 1 160px", minHeight: 44, padding: "10px 12px", fontSize: 16, fontWeight: 700, letterSpacing: 1, textTransform: "uppercase", borderRadius: theme.radius.md, border: "1px solid " + theme.border.default, background: theme.bg.base, color: theme.text.primary, fontFamily: theme.font.mono }}
                   />
                   <button type="button" data-testid="mp-join-btn" onClick={mpJoinRoom} style={{ padding: "10px 18px", minHeight: 44, borderRadius: theme.radius.md, border: "none", background: "#1d5f8a", color: "#fff", fontWeight: 700, fontSize: 15, cursor: "pointer", fontFamily: theme.font.family }}>
-                    Rejoindre →
+                    {lang === "en" ? "Join →" : "Rejoindre →"}
                   </button>
                 </div>
               </div>
