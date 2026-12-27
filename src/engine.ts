@@ -1,5 +1,6 @@
 // ─── TYPES ──────────────────────────────────────────────────────────────────
-export type CivId = "rome" | "carthage" | "gaul" | "greece" | "egypt" | "vandals";
+export type CivId = "rome" | "carthage" | "gaul" | "greece" | "egypt" | "persia" | "vandals";
+export type MapType = "continents" | "mediterranean";
 export type SpecId = "agri" | "build" | "trade" | "learn" | "war" | "explore";
 export type FactionId = CivId | "barbarian";
 export type TerrainId = "ocean" | "coast" | "plains" | "river_valley" | "forest" | "hills" | "mountains" | "desert" | "marsh";
@@ -110,6 +111,7 @@ export interface GameState {
   log: string[]; discovery: { title: string; body: string } | null;
   warAlert: WarAlert | null; victory: "win" | "loss" | null; victoryMsg?: string;
   victoryType?: VictoryId; atlantisDiscovered?: boolean;
+  mapType?: MapType; mapSeed?: number; atlantisTiles?: [number, number][];
   humanCivs?: CivId[];
 }
 
@@ -117,7 +119,8 @@ export interface GameState {
 export const MAP_W = 80;
 export const MAP_H = 52;
 export const ATLANTIS: [number, number][] = [[2,31],[3,31],[2,32],[3,32]];
-export const isAtlantis = (q: number, r: number): boolean => ATLANTIS.some(([a, b]) => a === q && b === r);
+export const getAtlantisTiles = (g?: { atlantisTiles?: [number, number][] } | null): [number, number][] => (g?.atlantisTiles && g.atlantisTiles.length > 0 ? g.atlantisTiles : ATLANTIS);
+export const isAtlantis = (q: number, r: number, g?: { atlantisTiles?: [number, number][] } | null): boolean => getAtlantisTiles(g).some(([a, b]) => a === q && b === r);
 export const HEX_R = 26;
 
 export const TERRAINS: Record<TerrainId, TerrainDef> = {
@@ -201,6 +204,15 @@ export const CIVS: Record<CivId, CivDef> = {
       { id: "ramses",    name: "Ramsès II", title: "Bâtisseur",    bonus: "+25% Prod bâtiments, +1N vallée fluviale" },
     ],
   },
+  persia: {
+    id: "persia", name: "Perse", color: "#0f766e", accent: "#99f6e4", personality: "expansionist",
+    uniqueUnit: "immortal", uniqueBldg: "royal_garden", start: [73, 21],
+    cities: ["Persépolis", "Suze", "Babylone", "Pasargades", "Ecbatane", "Sardes", "Bactres", "Ctésiphon", "Arbèles", "Nisa"],
+    leaders: [
+      { id: "cyrus", name: "Cyrus le Grand", title: "Roi des Rois", bonus: "Route Royale (+2 Or/route comm.), +1 ATT Immortel & Cavalerie" },
+      { id: "darius", name: "Darius Ier", title: "Grand Roi", bonus: "-20% coût bâtiments, +2 Or par ville, Route Royale" },
+    ],
+  },
   vandals: {
     id: "vandals", name: "Royaume Vandale", color: "#E67E22", accent: "#FAD7A0", personality: "aggressive",
     uniqueUnit: "vandal_raider", uniqueBldg: "oppidum", start: [-20, -20],
@@ -227,6 +239,7 @@ export const UNITS: Record<string, UnitDef> = {
   gallic_warrior: { id: "gallic_warrior", name: "Guerrier gaul. ★", icon: "🪓", atk: 6, def: 2, hp: 14, mov: 2, range: 1, cost: 30, tech: "iron", civ: "gaul", special: "Gaule : +1 ATT en forêt" },
   hoplite:        { id: "hoplite",        name: "Hoplite ★",        icon: "🏛", atk: 4, def: 6, hp: 16, mov: 1, range: 1, cost: 32, tech: "bronze", civ: "greece", special: "Grèce : Phalange imprenable" },
   chariot:        { id: "chariot",        name: "Char de guerre ★", icon: "🛞", atk: 5, def: 2, hp: 13, mov: 3, range: 1, cost: 28, tech: "wheel", civ: "egypt", special: "Égypte : Raid éclair (3 MOUV)" },
+  immortal:       { id: "immortal",       name: "Immortel ★",       icon: "🛡", atk: 6, def: 5, hp: 16, mov: 2, range: 1, cost: 34, tech: "iron", civ: "persia", special: "Perse : Garde d'élite polyvalente (6 ATT, 5 DÉF, 2 MOUV)" },
   vandal_raider:  { id: "vandal_raider",  name: "Pillard vandale ★", icon: "🪓", atk: 5, def: 3, hp: 14, mov: 2, range: 1, cost: 24, civ: "vandals", special: "Royaume Vandale : pillard agressif" },
   great_person:   { id: "great_person",   name: "Personnage illustre", icon: "🌟", atk: 0, def: 1, hp: 10, mov: 3, range: 1, cost: 999, civil: true, special: "Fusion unique avec une ville ou, pour certains, une armée" },
   barb_warrior:   { id: "barb_warrior",   name: "Guerrier barbare", icon: "💀", atk: 3, def: 2, hp: 10, mov: 1, range: 1, cost: 99, special: "Pillard barbare" },
@@ -255,6 +268,7 @@ export const BUILDINGS: Record<string, BldgDef> = {
   oppidum:      { id: "oppidum",      name: "Oppidum ★",     icon: "🛡", cost: 34, tech: "fortification",civ: "gaul",     def: 4, prod: 2, desc: "Gaule : +4 DÉF ville, +2 Prod, +2 ATT recrues" },
   acropolis:    { id: "acropolis",    name: "Acropole ★",    icon: "🏺", cost: 34, tech: "philosophy",  civ: "greece",    sci: 5, def: 2, desc: "Grèce : +5 Science/tour, +2 DÉF ville" },
   nilometer:    { hygiene: 3, id: "nilometer",    name: "Nilomètre ★",   icon: "💧", cost: 30, tech: "calendar",    civ: "egypt",     food: 4, gold: 3, desc: "Égypte : +4 Nourriture, +3 Or/tour" },
+  royal_garden: { hygiene: 4, id: "royal_garden", name: "Jardin royal ★", icon: "🌴", cost: 32, tech: "irrigation",  civ: "persia",    food: 3, gold: 3, desc: "Perse : +3 Nourr., +3 Or/tour, +4 Hygiène (Paradis royal)" },
   // Hygiène
   well: { id: "well", name: "Puits / Fontaine", icon: "⛲", cost: 18, hygiene: 2, era: 1, desc: "+2 Hygiène" },
   public_aqueduct: { id: "public_aqueduct", name: "Aqueduc public", icon: "🌉", cost: 30, tech: "masonry", hygiene: 4, era: 2, desc: "+4 Hygiène" },
@@ -334,6 +348,14 @@ export const BUILDINGS: Record<string, BldgDef> = {
   w_victory_science: { id: "w_victory_science", name: "Grand Observatoire Universel", icon: "🔬", cost: 120, wonder: "victory", food: 0, prod: 0, gold: 0, sci: 0, def: 0, desc: "Merveille Scientifique : débloquée après les 48 technologies. Offre la victoire scientifique." },
   w_victory_trade: { id: "w_victory_trade", name: "Grand Emporium du Monde", icon: "🪙", cost: 120, wonder: "victory", food: 0, prod: 0, gold: 0, sci: 0, def: 0, desc: "Merveille du Commerce : constructible tant que vous générez au moins 80 % du commerce mondial." },
   nat_egypt_4_ill: { id: "nat_egypt_4_ill", name: "Sérapéum", icon: "⭐", cost: 72, civ: "egypt", wonder: "national", era: 4, food: 4, prod: 1, gold: 0, sci: 1, greatPersonId: "gp_egypt_4", desc: "Merveille Illustre Égypte (Ère 4) : +4 Nourr, +1 Prod, +1 Sci + invoque Hypatie" },
+  nat_persia_1:     { id: "nat_persia_1",     name: "Route Royale",              icon: "👑", cost: 34, civ: "persia", wonder: "national", era: 1, prod: 2, gold: 5, desc: "Merveille nat. Perse (Ère 1) : +2 Prod, +5 Or" },
+  nat_persia_2:     { id: "nat_persia_2",     name: "Porte de toutes les Nations", icon: "👑", cost: 48, civ: "persia", wonder: "national", era: 2, sci: 4, gold: 4, desc: "Merveille nat. Perse (Ère 2) : +4 Sci, +4 Or" },
+  nat_persia_3:     { id: "nat_persia_3",     name: "Apadana de Persépolis",     icon: "👑", cost: 64, civ: "persia", wonder: "national", era: 3, prod: 5, gold: 6, desc: "Merveille nat. Perse (Ère 3) : +5 Prod, +6 Or" },
+  nat_persia_4:     { id: "nat_persia_4",     name: "Palais de Ctésiphon",       icon: "👑", cost: 80, civ: "persia", wonder: "national", era: 4, prod: 6, sci: 5, gold: 4, desc: "Merveille nat. Perse (Ère 4) : +6 Prod, +5 Sci, +4 Or" },
+  nat_persia_1_ill: { id: "nat_persia_1_ill", name: "Tombeau de Pasargades",     icon: "⭐", cost: 32, civ: "persia", wonder: "national", era: 1, food: 1, prod: 2, gold: 2, sci: 0, greatPersonId: "gp_persia_1", desc: "Merveille Illustre Perse (Ère 1) : +1 Nourr, +2 Prod, +2 Or + invoque Cyrus le Grand" },
+  nat_persia_2_ill: { id: "nat_persia_2_ill", name: "Inscription de Béhistoun",  icon: "⭐", cost: 44, civ: "persia", wonder: "national", era: 2, food: 1, prod: 2, gold: 3, sci: 1, greatPersonId: "gp_persia_2", desc: "Merveille Illustre Perse (Ère 2) : +1 Nourr, +2 Prod, +3 Or, +1 Sci + invoque Darius Ier" },
+  nat_persia_3_ill: { id: "nat_persia_3_ill", name: "Temple du Feu d'Atar",      icon: "⭐", cost: 58, civ: "persia", wonder: "national", era: 3, food: 2, prod: 1, gold: 2, sci: 2, greatPersonId: "gp_persia_3", desc: "Merveille Illustre Perse (Ère 3) : +2 Nourr, +1 Prod, +2 Or, +2 Sci + invoque Zarathoustra" },
+  nat_persia_4_ill: { id: "nat_persia_4_ill", name: "Amirauté d'Halicarnasse",   icon: "⭐", cost: 72, civ: "persia", wonder: "national", era: 4, food: 1, prod: 2, gold: 3, sci: 2, greatPersonId: "gp_persia_4", desc: "Merveille Illustre Perse (Ère 4) : +1 Nourr, +2 Prod, +3 Or, +2 Sci + invoque Artémise" },
 };
 
 export const TECHS: TechDef[] = [
@@ -424,6 +446,10 @@ export const GREAT_PEOPLE: Record<string, GreatPerson> = {
   gp_egypt_2: { id: "gp_egypt_2", name: "Néfertiti", food: 4, prod: 0, gold: 2, sci: 0, atk: 0, def: 0, trade: 0, canMergeArmy: true, army: { atk: 2, def: 2, mov: 0, hp: 10 } },
   gp_egypt_3: { id: "gp_egypt_3", name: "Manéthon", food: 5, prod: 0, gold: 2, sci: 0, atk: 0, def: 0, trade: 0, hygiene: 3 },
   gp_egypt_4: { id: "gp_egypt_4", name: "Hypatie", food: 6, prod: 0, gold: 3, sci: 0, atk: 0, def: 0, trade: 0, hygiene: 4 },
+  gp_persia_1: { id: "gp_persia_1", name: "Cyrus le Grand", food: 0, prod: 2, gold: 3, sci: 0, atk: 2, def: 1, trade: 2, hygiene: 0, canMergeArmy: true },
+  gp_persia_2: { id: "gp_persia_2", name: "Darius Ier", food: 0, prod: 3, gold: 5, sci: 1, atk: 0, def: 0, trade: 3, hygiene: 1 },
+  gp_persia_3: { id: "gp_persia_3", name: "Zarathoustra", food: 2, prod: 0, gold: 2, sci: 5, atk: 0, def: 0, trade: 0, hygiene: 3 },
+  gp_persia_4: { id: "gp_persia_4", name: "Artémise", food: 0, prod: 2, gold: 3, sci: 2, atk: 2, def: 2, trade: 2, hygiene: 0, canMergeArmy: true },
 };
 
 export const SPECS: Record<SpecId, { name: string; desc: string }> = {
@@ -436,7 +462,7 @@ export const SPECS: Record<SpecId, { name: string; desc: string }> = {
 };
 
 export const TECH_MAP: Record<string, TechDef> = Object.fromEntries(TECHS.map((t) => [t.id, t]));
-export const CIV_IDS: CivId[] = ["rome", "carthage", "gaul", "greece", "egypt"];
+export const CIV_IDS: CivId[] = ["rome", "carthage", "gaul", "greece", "egypt", "persia"];
 export const ALL_CIVS: CivId[] = [...CIV_IDS, "vandals"];
 export const ERA_NAMES: Record<number, string> = { 1: "Ère I — Archaïque", 2: "Ère II — Classique", 3: "Ère III — République", 4: "Ère IV — Empire" };
 
@@ -879,7 +905,7 @@ export function computeTradeRoutes(g: GameState, civId: CivId): { routes: TradeR
           const wealthA = cityWealth(startCity, g.tiles);
           const wealthB = cityWealth(dest, g.tiles);
           const international = dest.owner !== civId;
-          const baseGold = Math.round((2 + wealthA + wealthB) * (international ? 1.5 : 1) * (civ.spec === "trade" ? 1.2 : 1));
+          const baseGold = (civId === "persia" ? 2 : 0) + Math.round((2 + wealthA + wealthB) * (international ? 1.5 : 1) * (civ.spec === "trade" ? 1.2 : 1));
             const gold = fb(civ, "trade") ? baseGold + Math.max(1, Math.round(baseGold * fb(civ, "trade") / 100)) : baseGold;
           routes.push({ a: startCity, b: dest, international, wealthA, wealthB, gold });
         }
@@ -971,7 +997,7 @@ export function cityYields(city: City, tiles: Tile[], civ: CivState): { food: nu
   if (civ.techs.includes("currency")) gold += 2;
   if (civ.techs.includes("fortification")) def += 3;
   // Leader bonuses
-  if (civ.leaderId === "augustus") gold += 2;
+  if (civ.leaderId === "augustus" || civ.leaderId === "darius") gold += 2;
   if (civ.leaderId === "dido") {
     if (isCityCoastal(city, tiles)) gold += 3;
     if (city.buildings.includes("market") || city.buildings.includes("cothon") || city.buildings.includes("harbor")) gold += 2;
@@ -1061,7 +1087,7 @@ export function effectiveProdCost(kind: "unit" | "bldg" | "project", id: string,
   if (kind === "project") return projectCost(id, civ);
   const doubledWonder = kind === "bldg" && !!BUILDINGS[id].wonder;
   let cost = kind === "unit" ? UNITS[id].cost : Math.round((doubledWonder ? BUILDINGS[id].cost / 2 : BUILDINGS[id].cost) * buildingCostFactor(civ));
-  if (kind === "bldg" && civ.leaderId === "augustus") cost = Math.max(8, Math.round(cost * 0.8));
+  if (kind === "bldg" && (civ.leaderId === "augustus" || civ.leaderId === "darius")) cost = Math.max(8, Math.round(cost * 0.8));
   if (kind === "bldg" && civ.leaderId === "ramses") cost = Math.max(8, Math.round(cost * 0.75));
   if (kind === "unit" && civ.leaderId === "brennus") cost = Math.max(8, Math.round(cost * 0.85));
   if (kind === "bldg" && civ.firstTechDiscounts.includes(id)) cost = Math.max(4, Math.round(cost * 0.5));
@@ -1097,6 +1123,7 @@ export function unitStats(u: Unit, g: GameState): { atk: number; def: number } {
     if (civ.leaderId === "caesar" && !def.naval) a += 1;
     if (civ.leaderId === "hannibal" && tile.terrain === "hills") a += 1;
     if (civ.leaderId === "alexander" && (u.type === "hoplite" || u.type === "cavalry")) a += 1;
+  if (civ.leaderId === "cyrus" && (u.type === "immortal" || u.type === "cavalry")) a += 1;
     if (civ.leaderId === "vercingetorix" && (tile.terrain === "forest" || tile.owner === u.owner)) d += 2;
     if (u.type === "gallic_warrior" && tile.terrain === "forest") a += 1;
     a += fb(civ, "atk") + (def.naval ? fb(civ, "navalAtk") : 0);
@@ -1482,7 +1509,7 @@ export function foundCity(g: GameState, owner: CivId, q: number, r: number, sett
   };
   g.tiles[cIdx].cityId = city.id;
   g.cities.push(city);
-  if (isAtlantis(q, r) && owner === g.playerCiv) g.atlantisDiscovered = true;
+  if (isAtlantis(q, r, g) && owner === g.playerCiv) g.atlantisDiscovered = true;
   syncEconomy(g);
   if (settlerId) g.units = g.units.filter((u) => u.id !== settlerId);
 
@@ -1505,9 +1532,328 @@ export function foundCity(g: GameState, owner: CivId, q: number, r: number, sett
   return city;
 }
 
-export function initGame(playerCiv: CivId, playerLeader: string, founder?: FounderProfile): GameState {
+
+export interface GeneratedMapResult {
+  tiles: Tile[];
+  atlantisTiles: [number, number][];
+  starts: Record<CivId, [number, number]>;
+  seed: number;
+}
+
+export function generateRandomContinentsMap(inputSeed?: number): GeneratedMapResult {
+  const seed = ((inputSeed ?? Math.floor(Math.random() * 0x7fffffff)) >>> 0) || 123456789;
+  let rs = seed;
+  const rng = (): number => { rs = (rs + 0x6D2B79F5) >>> 0; let t = Math.imul(rs ^ (rs >>> 15), 1 | rs); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const hash2 = (x: number, y: number, salt: number): number => {
+    let h = Math.imul(x + 374761393, 668265263) ^ Math.imul(y + 1274126177, 2246822519) ^ Math.imul(salt ^ seed, 3266489917);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  };
+  const vnoise = (x: number, y: number, scale: number, salt: number): number => {
+    const sx = x / scale, sy = y / scale;
+    const x0 = Math.floor(sx), y0 = Math.floor(sy);
+    const fx = sx - x0, fy = sy - y0;
+    const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
+    const a = hash2(x0, y0, salt), b = hash2(x0 + 1, y0, salt);
+    const c = hash2(x0, y0 + 1, salt), d = hash2(x0 + 1, y0 + 1, salt);
+    return (a + (b - a) * ux) + ((c + (d - c) * ux) - (a + (b - a) * ux)) * uy;
+  };
+  const fbm = (x: number, y: number, salt: number): number =>
+    0.55 * vnoise(x, y, 11, salt) + 0.30 * vnoise(x, y, 5.5, salt + 17) + 0.15 * vnoise(x, y, 2.7, salt + 53);
+
+  const atlNorth = rng() < 0.5;
+  const atlQ = 37 + Math.floor(rng() * 5);
+  const atlR = atlNorth ? (5 + Math.floor(rng() * 3)) : (43 + Math.floor(rng() * 3));
+  const atlantisTiles: [number, number][] = [
+    [atlQ, atlR],
+    [atlQ + 1, atlR],
+    [atlQ, atlR + 1],
+    [atlQ + 1, atlR + 1],
+  ];
+  const isAtl = (q: number, r: number) => atlantisTiles.some(([a, b]) => a === q && b === r);
+  const distToAtl = (q: number, r: number) => Math.min(...atlantisTiles.map(([a, b]) => hexDist(q, r, a, b)));
+
+  const cAq = 18 + rng() * 5;
+  const cAr = 22 + rng() * 8;
+  const rxA = 14 + rng() * 2.5;
+  const ryA = 15 + rng() * 2.5;
+  const tiltA = (rng() - 0.5) * 0.35;
+
+  const cBq = 57 + rng() * 5;
+  const cBr = 22 + rng() * 8;
+  const rxB = 14 + rng() * 2.5;
+  const ryB = 15 + rng() * 2.5;
+  const tiltB = (rng() - 0.5) * 0.35;
+
+  const chanPhase = rng() * Math.PI * 2;
+  const chanAmp = 1.6 + rng() * 1.4;
+  const chanBase = 39.5 + (rng() - 0.5) * 2.0;
+
+  const landMask = new Uint8Array(MAP_W * MAP_H);
+  for (let r = 0; r < MAP_H; r++) {
+    for (let q = 0; q < MAP_W; q++) {
+      if (q <= 2 || q >= MAP_W - 3 || r <= 2 || r >= MAP_H - 3) continue;
+      if (distToAtl(q, r) <= 5) continue;
+      const chanCenter = chanBase + chanAmp * Math.sin(r * 0.14 + chanPhase);
+      if (Math.abs(q - chanCenter) < 3.4) continue;
+
+      const dxA = (q - cAq) + tiltA * (r - cAr);
+      const dyA = (r - cAr) - tiltA * (q - cAq) * 0.4;
+      const dA = Math.hypot(dxA / rxA, dyA / ryA);
+
+      const dxB = (q - cBq) + tiltB * (r - cBr);
+      const dyB = (r - cBr) - tiltB * (q - cBq) * 0.4;
+      const dB = Math.hypot(dxB / rxB, dyB / ryB);
+
+      const n = fbm(q, r, 101);
+      const shapeA = 1.0 - dA + (n - 0.48) * 0.72;
+      const shapeB = 1.0 - dB + (n - 0.48) * 0.72;
+      if (shapeA > 0.08 || shapeB > 0.08) landMask[idx(q, r)] = 1;
+    }
+  }
+
+  const compId = new Int32Array(MAP_W * MAP_H).fill(-1);
+  const comps: { id: number; cells: number[]; meanQ: number }[] = [];
+  let nextComp = 0;
+  for (let i = 0; i < MAP_W * MAP_H; i++) {
+    if (!landMask[i] || compId[i] !== -1) continue;
+    const cid = nextComp++;
+    const queue = [i];
+    compId[i] = cid;
+    let sumQ = 0;
+    for (let k = 0; k < queue.length; k++) {
+      const cur = queue[k];
+      const cq = cur % MAP_W, cr = Math.floor(cur / MAP_W);
+      sumQ += cq;
+      for (const [nq, nr] of neighbors(cq, cr)) {
+        const ni = idx(nq, nr);
+        if (landMask[ni] && compId[ni] === -1) {
+          compId[ni] = cid;
+          queue.push(ni);
+        }
+      }
+    }
+    comps.push({ id: cid, cells: queue, meanQ: sumQ / queue.length });
+  }
+  const westComps = comps.filter((c) => c.meanQ < 40).sort((a, b) => b.cells.length - a.cells.length);
+  const eastComps = comps.filter((c) => c.meanQ >= 40).sort((a, b) => b.cells.length - a.cells.length);
+  const keepA = westComps[0];
+  const keepB = eastComps[0];
+  const keepSet = new Set<number>([...(keepA?.cells ?? []), ...(keepB?.cells ?? [])]);
+  for (let i = 0; i < MAP_W * MAP_H; i++) landMask[i] = keepSet.has(i) ? 1 : 0;
+
+  const tiles: Tile[] = [];
+  for (let r = 0; r < MAP_H; r++) {
+    for (let q = 0; q < MAP_W; q++) {
+      const i = idx(q, r);
+      let terrain: TerrainId = "ocean";
+      if (isAtl(q, r)) {
+        const k = atlantisTiles.findIndex(([a, b]) => a === q && b === r);
+        terrain = k === 1 ? "hills" : k === 2 ? "forest" : "plains";
+      } else if (landMask[i]) {
+        const elev = fbm(q, r, 307);
+        const moist = fbm(q, r, 613);
+        const lat = Math.abs(r - MAP_H / 2) / (MAP_H / 2);
+        if (elev > 0.76) terrain = "mountains";
+        else if (elev > 0.62) terrain = "hills";
+        else if (moist > 0.64 && elev < 0.56) terrain = "forest";
+        else if (moist < 0.30 && lat < 0.55) terrain = "desert";
+        else if (moist > 0.73 && elev < 0.42) terrain = "marsh";
+        else terrain = "plains";
+      } else {
+        const nearContinent = neighbors(q, r).some(([nq, nr]) => landMask[idx(nq, nr)] === 1);
+        terrain = nearContinent && distToAtl(q, r) >= 4 ? "coast" : "ocean";
+      }
+      tiles.push({ q, r, terrain, res: null, imp: null, poi: null, owner: null, cityId: null, road: false });
+    }
+  }
+
+  const carveRivers = (cells: number[], count: number) => {
+    const interior = cells.filter((ci) => {
+      const cq = ci % MAP_W, cr = Math.floor(ci / MAP_W);
+      return tiles[ci].terrain !== "mountains" && neighbors(cq, cr).every(([nq, nr]) => landMask[idx(nq, nr)] === 1);
+    });
+    for (let k = 0; k < count && interior.length > 0; k++) {
+      let cur = interior[Math.floor(rng() * interior.length)];
+      for (let step = 0; step < 10; step++) {
+        const cq = cur % MAP_W, cr = Math.floor(cur / MAP_W);
+        if (tiles[cur].terrain !== "mountains") tiles[cur].terrain = "river_valley";
+        const nbs = neighbors(cq, cr).filter(([nq, nr]) => landMask[idx(nq, nr)] === 1 && tiles[idx(nq, nr)].terrain !== "mountains");
+        if (!nbs.length) break;
+        const pick = nbs[Math.floor(rng() * nbs.length)];
+        cur = idx(pick[0], pick[1]);
+      }
+    }
+  };
+  if (keepA) carveRivers(keepA.cells, 3);
+  if (keepB) carveRivers(keepB.cells, 3);
+
+  const straitLats = atlNorth ? [21 + Math.floor(rng() * 5), 33 + Math.floor(rng() * 5)] : [14 + Math.floor(rng() * 5), 26 + Math.floor(rng() * 5)];
+  const paintStrait = (targetR: number) => {
+    if (!keepA || !keepB) return;
+    let bestA: [number, number] | null = null, bestAScore = -1e9;
+    for (const ci of keepA.cells) {
+      const cq = ci % MAP_W, cr = Math.floor(ci / MAP_W);
+      const score = cq - Math.abs(cr - targetR) * 1.4;
+      if (score > bestAScore) { bestAScore = score; bestA = [cq, cr]; }
+    }
+    let bestB: [number, number] | null = null, bestBScore = -1e9;
+    for (const ci of keepB.cells) {
+      const cq = ci % MAP_W, cr = Math.floor(ci / MAP_W);
+      const score = -cq - Math.abs(cr - targetR) * 1.4;
+      if (score > bestBScore) { bestBScore = score; bestB = [cq, cr]; }
+    }
+    if (!bestA || !bestB) return;
+    let [cq, cr] = bestA;
+    for (let guard = 0; guard < 40 && (cq !== bestB[0] || cr !== bestB[1]); guard++) {
+      const nbs = neighbors(cq, cr);
+      nbs.sort((a, b) => hexDist(a[0], a[1], bestB![0], bestB![1]) - hexDist(b[0], b[1], bestB![0], bestB![1]));
+      const next = nbs.find(([nq, nr]) => distToAtl(nq, nr) >= 4) ?? nbs[0];
+      [cq, cr] = next;
+      const ti = idx(cq, cr);
+      if (tiles[ti].terrain === "ocean") tiles[ti].terrain = "coast";
+      for (const [wq, wr] of neighbors(cq, cr)) {
+        const wi = idx(wq, wr);
+        if (tiles[wi].terrain === "ocean" && distToAtl(wq, wr) >= 4 && Math.abs(wr - cr) <= 1) {
+          tiles[wi].terrain = "coast";
+          break;
+        }
+      }
+    }
+  };
+  for (const sr of straitLats) paintStrait(sr);
+
+  const pick3Starts = (cells: number[]): [number, number][] => {
+    const valid = cells
+      .map((ci) => [ci % MAP_W, Math.floor(ci / MAP_W)] as [number, number])
+      .filter(([q, r]) => {
+        const t = tiles[idx(q, r)];
+        if (TERRAINS[t.terrain].water || TERRAINS[t.terrain].impassable) return false;
+        const passableNbs = neighbors(q, r).filter(([nq, nr]) => {
+          const nt = tiles[idx(nq, nr)];
+          return !TERRAINS[nt.terrain].water && !TERRAINS[nt.terrain].impassable;
+        }).length;
+        return passableNbs >= 3;
+      });
+    const picked: [number, number][] = [];
+    if (!valid.length) return picked;
+    picked.push(valid[Math.floor(rng() * valid.length)]);
+    for (let k = 1; k < 3; k++) {
+      let best = valid[0], bestD = -1;
+      for (const cand of valid) {
+        const d = Math.min(...picked.map((p) => hexDist(cand[0], cand[1], p[0], p[1])));
+        const jitter = rng() * 0.5;
+        if (d + jitter > bestD) { bestD = d + jitter; best = cand; }
+      }
+      picked.push(best);
+    }
+    return picked;
+  };
+
+  const startsA = pick3Starts(keepA?.cells ?? []);
+  const startsB = pick3Starts(keepB?.cells ?? []);
+  const all6 = [...startsA, ...startsB];
+  const shuffledCivs = [...CIV_IDS];
+  for (let i = shuffledCivs.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [shuffledCivs[i], shuffledCivs[j]] = [shuffledCivs[j], shuffledCivs[i]];
+  }
+  const starts = {} as Record<CivId, [number, number]>;
+  for (let i = 0; i < shuffledCivs.length; i++) {
+    starts[shuffledCivs[i]] = all6[i] ?? CIVS[shuffledCivs[i]].start;
+  }
+  starts.vandals = CIVS.vandals.start;
+
+  for (const cid of CIV_IDS) {
+    const [sq, sr] = starts[cid];
+    tiles[idx(sq, sr)].terrain = cid === "egypt" || cid === "rome" || cid === "persia" ? "river_valley" : "plains";
+    const nb = neighbors(sq, sr).find(([nq, nr]) => !TERRAINS[tiles[idx(nq, nr)].terrain].water);
+    if (nb && TERRAINS[tiles[idx(nb[0], nb[1])].terrain].impassable) tiles[idx(nb[0], nb[1])].terrain = "plains";
+  }
+
+  for (const t of tiles) {
+    const v = rng();
+    if (t.terrain === "coast" && v < 0.09) t.res = "fish";
+    else if (t.terrain === "plains" || t.terrain === "river_valley") {
+      if (v < 0.07) t.res = "wheat";
+      else if (v < 0.11) t.res = "wine";
+      else if (v < 0.14) t.res = "horses";
+    } else if (t.terrain === "hills") {
+      if (v < 0.11) t.res = "iron";
+      else if (v < 0.17) t.res = "marble";
+      else if (v < 0.21) t.res = "gold_ore";
+    } else if (t.terrain === "forest" && v < 0.09) t.res = "timber";
+  }
+
+  atlantisTiles.forEach(([q, r], k) => { tiles[idx(q, r)].poi = k === 3 ? "atlantis" : "ruin"; });
+
+  const farFromSpawns = (q: number, r: number, minD = 4): boolean =>
+    CIV_IDS.every((cid) => hexDist(q, r, starts[cid][0], starts[cid][1]) >= minD);
+  const place = (cands: Tile[], count: number, kind: "ruin" | "wreck" | "barb_camp") => {
+    for (let k = 0; k < count && cands.length > 0; k++) {
+      const j = Math.floor(rng() * cands.length);
+      const pick = cands[j];
+      cands[j] = cands[cands.length - 1];
+      cands.pop();
+      if (!pick.poi) pick.poi = kind;
+    }
+  };
+  place(tiles.filter((t) => TERRAINS[t.terrain].water && (t.terrain === "coast" || (t.q + t.r) % 3 === 0) && farFromSpawns(t.q, t.r, 4) && distToAtl(t.q, t.r) >= 3), 22, "wreck");
+
+  const land = (t: Tile): boolean => !isAtl(t.q, t.r) && !TERRAINS[t.terrain].water && !TERRAINS[t.terrain].impassable;
+  const camps: Tile[] = [];
+  const campFree = (t: Tile, spacing: number): boolean =>
+    land(t) && !t.poi && farFromSpawns(t.q, t.r, 5) && camps.every((c) => hexDist(c.q, c.r, t.q, t.r) >= spacing);
+  const addCamp = (t: Tile) => { t.poi = "barb_camp"; camps.push(t); };
+
+  for (const cid of CIV_IDS) {
+    const [sq, sr] = starts[cid];
+    const seen = new Set<number>([idx(sq, sr)]);
+    const queue: [number, number][] = [[sq, sr]];
+    const reachable: Tile[] = [];
+    for (let k = 0; k < queue.length; k++) {
+      const [q, r] = queue[k];
+      for (const [nq, nr] of neighbors(q, r)) {
+        const i = idx(nq, nr), d = hexDist(sq, sr, nq, nr);
+        if (seen.has(i) || d > 12 || !land(tiles[i])) continue;
+        seen.add(i);
+        queue.push([nq, nr]);
+        if (d >= 6) reachable.push(tiles[i]);
+      }
+    }
+    let nearby = camps.filter((c) => hexDist(c.q, c.r, sq, sr) >= 6 && hexDist(c.q, c.r, sq, sr) <= 12 && seen.has(idx(c.q, c.r))).length;
+    for (const spacing of [3, 2, 1]) {
+      while (nearby < 3) {
+        const options = reachable.filter((t) => campFree(t, spacing));
+        if (!options.length) break;
+        addCamp(options[Math.floor(rng() * options.length)]);
+        nearby++;
+      }
+    }
+  }
+
+  const ruinCands = tiles.filter((t) => land(t) && !t.poi && farFromSpawns(t.q, t.r, 3));
+  place(ruinCands, 165, "ruin");
+
+  return { tiles, atlantisTiles, starts, seed };
+}
+
+export function initGame(playerCiv: CivId, playerLeader: string, founder?: FounderProfile, options?: { mapType?: MapType; mapSeed?: number }): GameState {
   uidCounter = 1;
-  const tiles = generateMap(753 + Math.floor(Math.random() * 500));
+  const mapType: MapType = options?.mapType ?? "continents";
+  let tiles: Tile[];
+  let atlantisTiles: [number, number][] = ATLANTIS.map(([q, r]) => [q, r] as [number, number]);
+  let starts: Record<CivId, [number, number]> = Object.fromEntries(ALL_CIVS.map((c) => [c, CIVS[c].start])) as Record<CivId, [number, number]>;
+  let mapSeed = options?.mapSeed;
+  if (mapType === "continents") {
+    const gen = generateRandomContinentsMap(options?.mapSeed);
+    tiles = gen.tiles;
+    atlantisTiles = gen.atlantisTiles;
+    starts = gen.starts;
+    mapSeed = gen.seed;
+  } else {
+    tiles = generateMap(options?.mapSeed ?? (753 + Math.floor(Math.random() * 500)));
+  }
   const civs = {} as Record<CivId, CivState>;
   for (const cid of ALL_CIVS) {
     const diplo = {} as Record<CivId, DiploRel>;
@@ -1523,7 +1869,7 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
   }
   const units: Unit[] = [];
   for (const cid of CIV_IDS) {
-    const [sq, sr] = CIVS[cid].start;
+    const [sq, sr] = starts[cid] ?? CIVS[cid].start;
     const nb = neighbors(sq, sr).find(([nq, nr]) => !TERRAINS[tiles[idx(nq, nr)].terrain].water && !TERRAINS[tiles[idx(nq, nr)].terrain].impassable) ?? [sq, sr];
     units.push(createUnit("settler", cid, sq, sr, civs[cid]));
     units.push(createUnit("warrior", cid, nb[0], nb[1], civs[cid]));
@@ -1544,6 +1890,7 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
     darkAge: initialDarkAge(),
     log: [`🏛 753 av. J.-C. — Vous guidez ${CIVS[playerCiv].name}. Fondez votre capitale avec votre Colon !`, "🗺 Explorez le brouillard : ruines antiques sur terre et épaves en mer."],
     discovery: null, warAlert: null, victory: null,
+    mapType, mapSeed, atlantisTiles,
   };
   if (founder) g.log.unshift("👑 " + founder.name + ", " + founder.title + ", prend la tête de " + CIVS[playerCiv].name + ".");
   g.fog = recomputeFog(g);
@@ -1634,6 +1981,39 @@ export type VictoryId = "wonders" | "military" | "atlantis" | "science" | "trade
 export interface SetupFlow { step: 1 | 2 | 3 | 4; civ: CivId; answers: number[]; name: string; }
 
 export const FOUNDING: Record<string, FoundingDef> = {
+ "persia": {
+  "identity": "Un empire de routes royales, de tolérance éclairée et de jardins somptueux reliant les peuples de l'Orient au monde entier.",
+  "story": "Sur le haut plateau de Persépolis, les tribus iraniennes se rassemblent au lever du soleil pour bâtir un royaume universel. Quel genre d'empire serons-nous ?",
+  "sage": "Le mage d'Ecbatane",
+  "defaultName": "Cyrus",
+  "titles": ["Roi des Rois", "Maître des Quatre Coins", "Seigneur de la Route Royale"],
+  "q": [
+   {
+    "q": "Comment gouverner des peuples si nombreux et si différents ?",
+    "a": [
+     { "text": "Par des satrapies riches reliées par des routes royales rapides.", "trait": "Bâtisseur de routes", "effects": { "trade": 20, "gold": 1 } },
+     { "text": "Par une garde d'Immortels invincible et disciplinée.", "trait": "Roi conquérant", "effects": { "atk": 1, "hp": 2 } },
+     { "text": "Par des jardins d'abondance et des canaux fertiles.", "trait": "Seigneur des Paradis", "effects": { "food": 2, "hygiene": 2 } }
+    ]
+   },
+   {
+    "q": "Quelle richesse fera rayonner Persépolis pour les siècles à venir ?",
+    "a": [
+     { "text": "L'or des caravanes et des trésors impériaux.", "trait": "Trésorier impérial", "effects": { "goldPct": 15, "buildingCost": 10 } },
+     { "text": "Des palais et merveilles grandioses gravés dans la pierre.", "trait": "Architecte royal", "effects": { "prodPct": 12, "wonderCost": 15 } },
+     { "text": "La sagesse des mages, des astronomes et des médecins.", "trait": "Roi éclairé", "effects": { "sciPct": 15, "sci": 1 } }
+    ]
+   },
+   {
+    "q": "Quand les frontières s'étendent vers l'horizon, quelle est votre priorité ?",
+    "a": [
+     { "text": "Des armées mobiles capables de frapper vite sur chaque front.", "trait": "Stratège achéménide", "effects": { "militaryMov": 1, "upkeep": 10 } },
+     { "text": "Des cités fortifiées et des frontières inviolables.", "trait": "Gardien des portes", "effects": { "cityDef": 2, "def": 1 } },
+     { "text": "Des ouvriers infatigables pour aménager chaque province.", "trait": "Intendant des provinces", "effects": { "workerMov": 1, "workerCharges": 1 } }
+    ]
+   }
+  ]
+ },
  "rome": {
   "identity": "Une civilisation de lois, de discipline et de grands ouvrages, appelée à unir les peuples sous un même ordre.",
   "story": "Sur les collines du Palatin, un groupe s'était réuni pour enfin sortir de l'âge sombre et fonder une civilisation. Quel genre de civilisation serons-nous ?",
@@ -2171,9 +2551,9 @@ export function makeFounder(s: SetupFlow): FounderProfile | null {
   const title = f.titles[s.answers[0]] + " — " + chosen[0].trait + ", " + chosen[1].trait + " et " + chosen[2].trait;
   return { name: s.name.trim().slice(0, 32), title, answers: [...s.answers], effects };
 }
-export function startFounderGame(s: SetupFlow): GameState | null {
+export function startFounderGame(s: SetupFlow, options?: { mapType?: MapType; mapSeed?: number }): GameState | null {
   const founder = makeFounder(s);
-  return founder ? initGame(s.civ, "founder", founder) : null;
+  return founder ? initGame(s.civ, "founder", founder, options) : null;
 }
 export function unitRange(u: Unit, g: GameState): number {
   const base = UNITS[u.type].range;
@@ -2226,9 +2606,9 @@ export function canBuildVictoryWonder(g: GameState, cid: CivId, id: string, city
   return !g.cities.some((c) => c.owner === cid && c.id !== cityId && c.prod?.kind === "bldg" && c.prod.id === id);
 }
 export function hasDiscoveredAtlantis(g: GameState): boolean {
-  return !!g.atlantisDiscovered || ATLANTIS.some(([q, r]) => g.fog[idx(q, r)] > 0)
-    || g.cities.some((c) => c.owner === g.playerCiv && isAtlantis(c.q, c.r))
-    || g.units.some((u) => u.owner === g.playerCiv && isAtlantis(u.q, u.r));
+  return !!g.atlantisDiscovered || getAtlantisTiles(g).some(([q, r]) => g.fog[idx(q, r)] > 0)
+    || g.cities.some((c) => c.owner === g.playerCiv && isAtlantis(c.q, c.r, g))
+    || g.units.some((u) => u.owner === g.playerCiv && isAtlantis(u.q, u.r, g));
 }
 export interface VictoryProgress { id: VictoryId; name: string; short: string; desc: string; detail: string; pct: number; won: boolean; }
 export const pctText = (share: number): string => String(Math.floor(share * 1000) / 10).replace(".", ",") + " %";
@@ -2242,7 +2622,7 @@ export function victoryProgress(g: GameState): VictoryProgress[] {
   const enemySettlers = g.units.filter((u) => u.owner !== cid && u.owner !== "barbarian" && u.type === "settler").length;
   const military = mine.length >= 1 && enemyCities === 0 && enemySettlers === 0;
   const discovered = hasDiscoveredAtlantis(g);
-  const atl = mine.filter((c) => isAtlantis(c.q, c.r) && (c.foundedBy === undefined || c.foundedBy === cid));
+  const atl = mine.filter((c) => isAtlantis(c.q, c.r, g) && (c.foundedBy === undefined || c.foundedBy === cid));
   const atlPop = atl.reduce((m, c) => Math.max(m, c.pop), 0);
   const techs = knownTechCount(civ);
   const sciWonder = ownsBuilding(g, cid, "w_victory_science");
@@ -3196,6 +3576,16 @@ export const CHOICE_EVENTS: ChoiceEvent[] = [
     { label: "Profiter des terres fertilisées", effect: { food: 20 } },
     { label: "Stocker le surplus de grain", effect: { gold: 30, food: 5 } },
   ] },
+  { id: "persia_royal_road", family: "civ", civ: "persia", icon: "🛣", title: "Relais de la Route Royale", text: "Des messagers proposent d'ouvrir un nouveau relais de poste royal près de {city} pour accélérer le commerce et les ordres impériaux.", choices: [
+    { label: "Financer le relais royal", effect: { gold: -25, sci: 12, loyalty: 12 } },
+    { label: "Taxer les caravanes de passage", effect: { gold: 35, loyalty: -8 } },
+    { label: "Sécuriser les routes alentour", effect: { prod: 14, allLoyalty: 6 } },
+  ] },
+  { id: "persia_satraps", family: "civ", civ: "persia", icon: "🌴", title: "Jardins du Satrape", text: "Le gouverneur de {city} propose d'aménager un grand jardin irrigué pour apaiser la population et embellir la province.", choices: [
+    { label: "Soutenir l'aménagement du jardin", effect: { gold: -20, food: 16, hygiene: 1, loyalty: 10 } },
+    { label: "Réaffecter les fonds aux chantiers", effect: { prod: 18 } },
+    { label: "Exiger un tribut supplémentaire", effect: { gold: 30, loyalty: -10 } },
+  ] },
   { id: "egypt_priests", family: "civ", civ: "egypt", icon: "☥", title: "Offrande aux prêtres", text: "Les prêtres de {city} demandent des offrandes pour honorer les dieux et assurer la protection du royaume.", choices: [
     { label: "Offrir de l'or aux temples", effect: { gold: -35, allLoyalty: 10, hygiene: 1 } },
     { label: "Offrir une partie des récoltes", effect: { food: -10, sci: 12 } },
@@ -3550,7 +3940,7 @@ export function spawnDarkAgeHorde(g: GameState): void {
   const safe = (q: number, r: number): boolean => {
     if (!inBounds(q, r)) return false;
     const i = idx(q, r), t = g.tiles[i], td = TERRAINS[t.terrain];
-    if (td.water || td.impassable || occupied.has(i) || isAtlantis(q, r)) return false;
+    if (td.water || td.impassable || occupied.has(i) || isAtlantis(q, r, g)) return false;
     if (t.poi && t.poi !== "barb_camp") return false;
     if (g.cities.some((c) => hexDist(c.q, c.r, q, r) <= 2)) return false;
     return !g.units.some((u) => u.owner === g.playerCiv && hexDist(u.q, u.r, q, r) <= 2);
@@ -3602,7 +3992,7 @@ export function spawnDarkAgeInvasion(g: GameState): number {
   const regions: Tile[][] = Array.from({ length: 40 }, () => []);
   for (const t of g.tiles) {
     const td = TERRAINS[t.terrain];
-    if (td.water || td.impassable || occupied.has(idx(t.q, t.r)) || isAtlantis(t.q, t.r)) continue;
+    if (td.water || td.impassable || occupied.has(idx(t.q, t.r)) || isAtlantis(t.q, t.r, g)) continue;
     if (t.poi && t.poi !== "barb_camp") continue;
     if (g.cities.some((c) => hexDist(c.q, c.r, t.q, t.r) < 2)) continue;
     const cx = Math.min(7, Math.floor(t.q / 10)), cy = Math.min(4, Math.floor(t.r / 10.4));
@@ -3695,7 +4085,7 @@ export function spawnInvasionElites(g: GameState, amount: number, initial: boole
   const regions: Tile[][] = Array.from({ length: 40 }, () => []);
   for (const t of g.tiles) {
     const td = TERRAINS[t.terrain];
-    if (td.water || td.impassable || occupied.has(idx(t.q, t.r)) || isAtlantis(t.q, t.r)) continue;
+    if (td.water || td.impassable || occupied.has(idx(t.q, t.r)) || isAtlantis(t.q, t.r, g)) continue;
     if (t.poi && t.poi !== "barb_camp") continue;
     if (g.cities.some((c) => hexDist(c.q, c.r, t.q, t.r) < 2)) continue;
     const cx = Math.min(7, Math.floor(t.q / 10)), cy = Math.min(4, Math.floor(t.r / 10.4));
@@ -4055,7 +4445,7 @@ export interface CatastropheEffect {
   armyDamage: number; cityDamage: number; turns: number; food: number; prod: number; goldLoss: number;
 }
 
-export const CATASTROPHE_DATA: Record<CivId, string[][]> = {"rome":[["🌊","Crue du Tibre et incendie du Palatin","Le Tibre déborde et les flammes gagnent les maisons de bois. À {city}, les habitants fuient entre l'eau et la fumée.","fire","Financer les secours et la reconstruction","Abandonner les quartiers menacés","Mobiliser les soldats pour éteindre l'incendie"],["⛓","Révolte servile de Spartacus","Des esclaves révoltés marchent sur {city}. Les domaines agricoles sont désertés et les notables réclament une réponse immédiate.","revolt","Racheter la paix et affranchir des captifs","Laisser les insurgés ravager les campagnes","Envoyer l'armée affronter les révoltés"],["🌋","Éruption du Vésuve","Un nuage de cendres obscurcit le ciel. Les retombées volcaniques ensevelissent les champs et menacent {city}.","quake","Organiser l'évacuation et payer des abris","Laisser la population affronter les cendres","Mobiliser les troupes pour évacuer les habitants"],["🤒","Peste antonine / Crise du IIIe siècle","Une épidémie venue des frontières frappe {city}. Le commerce s'effondre et l'autorité de l'État vacille.","plague","Financer médecins et distributions de vivres","Accepter les pertes et laisser la crise suivre son cours","Imposer une quarantaine militaire"]],"carthage":[["🌪","Tempête du détroit de Sicile","Une violente tempête disperse les navires marchands. Les quais de {city} sont endommagés et les cargaisons ont disparu.","sea","Indemniser les armateurs et réparer les quais","Abandonner les cargaisons perdues","Envoyer les soldats secourir les naufragés"],["⚔","Révolte des Mercenaires","Les mercenaires impayés se soulèvent et assiègent les environs de {city}. Ils exigent leur solde sous la menace.","revolt","Verser immédiatement la solde réclamée","Négocier en cédant des terres et des vivres","Opposer les troupes fidèles aux mercenaires"],["☀","Sécheresse du Sahel","Les pluies ont cessé depuis des mois. Autour de {city}, les puits tarissent et les récoltes brûlent au soleil.","farm","Acheter de l'eau et faire creuser des citernes","Rationner sévèrement la population","Mobiliser l'armée pour transporter de l'eau"],["⚓","Blocus maritime et famine","Des flottes ennemies bloquent les routes maritimes. À {city}, les greniers se vident et la faim provoque des émeutes.","sea","Acheter un passage et importer du grain","Subir la famine derrière les murs","Forcer le blocus avec nos forces"]],"greece":[["🏚","Séisme de la mer Égée","La terre tremble violemment. Plusieurs édifices de {city} s'effondrent et des habitants restent prisonniers des décombres.","quake","Payer architectes et équipes de secours","Laisser les citoyens reconstruire eux-mêmes","Mobiliser les soldats pour déblayer les ruines"],["🤒","Peste d'Athènes","Une fièvre mortelle se répand dans les rues bondées de {city}. Les médecins eux-mêmes succombent.","plague","Financer des soins et isoler les malades","Laisser l'épidémie suivre son cours","Faire garder les portes par l'armée"],["🛡","Guerre civile des cités","Les factions rivales prennent les armes à {city}. Les voisins deviennent ennemis et la cité se divise.","revolt","Financer une assemblée de réconciliation","Laisser les factions s'affronter","Rétablir l'ordre avec l'armée"],["🌊","Tsunami de Crète","Une vague immense frappe les côtes et les campagnes proches de {city}. Les survivants cherchent refuge sur les hauteurs.","sea","Financer les digues et l'accueil des survivants","Abandonner les zones submergées","Mobiliser les troupes pour les secours"]],"egypt":[["🏜","Étiage catastrophique du Nil","Le Nil ne monte presque pas cette année. Les terres de {city} restent sèches et la récolte est compromise.","farm","Ouvrir les réserves et acheter du grain","Réduire les rations des habitants","Mobiliser l'armée pour creuser des canaux"],["🦗","Nuée de criquets","Des millions de criquets recouvrent les champs autour de {city}. En quelques jours, il ne reste presque rien à moissonner.","farm","Payer des batteurs pour protéger les récoltes","Subir la destruction des cultures","Envoyer les soldats défendre les champs"],["🌪","Tempête de sable du Sahara","Le vent du désert ensevelit routes, canaux et maisons. À {city}, personne ne peut sortir sans risquer de se perdre.","quake","Financer le déblaiement et protéger les bâtiments","Attendre que le vent retombe","Mobiliser les troupes pour dégager la ville"],["🌊","Crue destructrice du Delta","Le Nil rompt les digues et inonde le territoire de {city}. Les villages sont isolés au milieu des eaux.","flood","Payer la réparation urgente des digues","Laisser les eaux emporter les aménagements","Mobiliser l'armée pour renforcer les digues"]],"gaul":[["❄","Hiver glaciaire de la forêt hercynienne","Un froid sans précédent frappe {city}. Le bois manque et les familles se serrent autour des derniers feux.","farm","Acheter du bois et des provisions","Laisser chaque famille survivre à l'hiver","Envoyer les guerriers chercher du bois"],["🔥","Incendie des oppida","Le feu se propage entre les remparts de bois et les toits de chaume de {city}. Tout l'oppidum est menacé.","fire","Payer des équipes pour arrêter le feu","Sacrifier les quartiers extérieurs","Mobiliser les guerriers contre les flammes"],["🐄","Épizootie des troupeaux","Une maladie décime les troupeaux autour de {city}. Les éleveurs redoutent de perdre tous leurs animaux.","farm","Indemniser les éleveurs et isoler les bêtes","Laisser la maladie décimer les troupeaux","Mobiliser les guerriers pour abattre les bêtes malades"],["🪓","Razzia germanique du Rhin","Des pillards venus d'au-delà du Rhin attaquent les campagnes de {city}. Ils emportent vivres et captifs.","revolt","Payer un tribut pour éloigner les pillards","Se replier et abandonner les campagnes","Rassembler les guerriers pour repousser la razzia"]],"vandals":[["🔥","Incendie du camp des exilés","Un incendie ravage les abris de {city}. Les familles déplacées perdent leurs maigres réserves.","fire","Financer de nouveaux abris","Abandonner les biens aux flammes","Mobiliser les guerriers pour éteindre le feu"],["⚔","Mutinerie des chefs de guerre","Plusieurs chefs contestent l'autorité du roi à {city}. Leurs partisans sont prêts à combattre.","revolt","Distribuer de l'or aux chefs mécontents","Laisser la discorde affaiblir la ville","Réprimer la mutinerie avec les fidèles"],["🤒","Fièvre des grandes migrations","Une maladie contagieuse accompagne les colonnes de voyageurs et atteint {city}.","plague","Financer les guérisseurs","Laisser la fièvre se propager","Isoler les malades avec l'armée"],["🐎","Soulèvement contre le royaume","Les populations soumises se soulèvent à {city} et refusent de livrer leurs récoltes.","revolt","Accorder des compensations aux habitants","Laisser le soulèvement gagner du terrain","Envoyer l'armée rétablir l'autorité"]]};
+export const CATASTROPHE_DATA: Record<CivId, string[][]> = {"rome":[["🌊","Crue du Tibre et incendie du Palatin","Le Tibre déborde et les flammes gagnent les maisons de bois. À {city}, les habitants fuient entre l'eau et la fumée.","fire","Financer les secours et la reconstruction","Abandonner les quartiers menacés","Mobiliser les soldats pour éteindre l'incendie"],["⛓","Révolte servile de Spartacus","Des esclaves révoltés marchent sur {city}. Les domaines agricoles sont désertés et les notables réclament une réponse immédiate.","revolt","Racheter la paix et affranchir des captifs","Laisser les insurgés ravager les campagnes","Envoyer l'armée affronter les révoltés"],["🌋","Éruption du Vésuve","Un nuage de cendres obscurcit le ciel. Les retombées volcaniques ensevelissent les champs et menacent {city}.","quake","Organiser l'évacuation et payer des abris","Laisser la population affronter les cendres","Mobiliser les troupes pour évacuer les habitants"],["🤒","Peste antonine / Crise du IIIe siècle","Une épidémie venue des frontières frappe {city}. Le commerce s'effondre et l'autorité de l'État vacille.","plague","Financer médecins et distributions de vivres","Accepter les pertes et laisser la crise suivre son cours","Imposer une quarantaine militaire"]],"carthage":[["🌪","Tempête du détroit de Sicile","Une violente tempête disperse les navires marchands. Les quais de {city} sont endommagés et les cargaisons ont disparu.","sea","Indemniser les armateurs et réparer les quais","Abandonner les cargaisons perdues","Envoyer les soldats secourir les naufragés"],["⚔","Révolte des Mercenaires","Les mercenaires impayés se soulèvent et assiègent les environs de {city}. Ils exigent leur solde sous la menace.","revolt","Verser immédiatement la solde réclamée","Négocier en cédant des terres et des vivres","Opposer les troupes fidèles aux mercenaires"],["☀","Sécheresse du Sahel","Les pluies ont cessé depuis des mois. Autour de {city}, les puits tarissent et les récoltes brûlent au soleil.","farm","Acheter de l'eau et faire creuser des citernes","Rationner sévèrement la population","Mobiliser l'armée pour transporter de l'eau"],["⚓","Blocus maritime et famine","Des flottes ennemies bloquent les routes maritimes. À {city}, les greniers se vident et la faim provoque des émeutes.","sea","Acheter un passage et importer du grain","Subir la famine derrière les murs","Forcer le blocus avec nos forces"]],"greece":[["🏚","Séisme de la mer Égée","La terre tremble violemment. Plusieurs édifices de {city} s'effondrent et des habitants restent prisonniers des décombres.","quake","Payer architectes et équipes de secours","Laisser les citoyens reconstruire eux-mêmes","Mobiliser les soldats pour déblayer les ruines"],["🤒","Peste d'Athènes","Une fièvre mortelle se répand dans les rues bondées de {city}. Les médecins eux-mêmes succombent.","plague","Financer des soins et isoler les malades","Laisser l'épidémie suivre son cours","Faire garder les portes par l'armée"],["🛡","Guerre civile des cités","Les factions rivales prennent les armes à {city}. Les voisins deviennent ennemis et la cité se divise.","revolt","Financer une assemblée de réconciliation","Laisser les factions s'affronter","Rétablir l'ordre avec l'armée"],["🌊","Tsunami de Crète","Une vague immense frappe les côtes et les campagnes proches de {city}. Les survivants cherchent refuge sur les hauteurs.","sea","Financer les digues et l'accueil des survivants","Abandonner les zones submergées","Mobiliser les troupes pour les secours"]],"egypt":[["🏜","Étiage catastrophique du Nil","Le Nil ne monte presque pas cette année. Les terres de {city} restent sèches et la récolte est compromise.","farm","Ouvrir les réserves et acheter du grain","Réduire les rations des habitants","Mobiliser l'armée pour creuser des canaux"],["🦗","Nuée de criquets","Des millions de criquets recouvrent les champs autour de {city}. En quelques jours, il ne reste presque rien à moissonner.","farm","Payer des batteurs pour protéger les récoltes","Subir la destruction des cultures","Envoyer les soldats défendre les champs"],["🌪","Tempête de sable du Sahara","Le vent du désert ensevelit routes, canaux et maisons. À {city}, personne ne peut sortir sans risquer de se perdre.","quake","Financer le déblaiement et protéger les bâtiments","Attendre que le vent retombe","Mobiliser les troupes pour dégager la ville"],["🌊","Crue destructrice du Delta","Le Nil rompt les digues et inonde le territoire de {city}. Les villages sont isolés au milieu des eaux.","flood","Payer la réparation urgente des digues","Laisser les eaux emporter les aménagements","Mobiliser l'armée pour renforcer les digues"]],"gaul":[["❄","Hiver glaciaire de la forêt hercynienne","Un froid sans précédent frappe {city}. Le bois manque et les familles se serrent autour des derniers feux.","farm","Acheter du bois et des provisions","Laisser chaque famille survivre à l'hiver","Envoyer les guerriers chercher du bois"],["🔥","Incendie des oppida","Le feu se propage entre les remparts de bois et les toits de chaume de {city}. Tout l'oppidum est menacé.","fire","Payer des équipes pour arrêter le feu","Sacrifier les quartiers extérieurs","Mobiliser les guerriers contre les flammes"],["🐄","Épizootie des troupeaux","Une maladie décime les troupeaux autour de {city}. Les éleveurs redoutent de perdre tous leurs animaux.","farm","Indemniser les éleveurs et isoler les bêtes","Laisser la maladie décimer les troupeaux","Mobiliser les guerriers pour abattre les bêtes malades"],["🪓","Razzia germanique du Rhin","Des pillards venus d'au-delà du Rhin attaquent les campagnes de {city}. Ils emportent vivres et captifs.","revolt","Payer un tribut pour éloigner les pillards","Se replier et abandonner les campagnes","Rassembler les guerriers pour repousser la razzia"]],"persia":[["⚔","Révolte des satrapies","Des satrapes ambitieux refusent de verser le tribut royal à {city} et lèvent leurs propres garnisons.","revolt","Négocier leur loyauté avec des présents royaux","Tolérer leur autonomie et perdre leurs revenus","Envoyer les Immortels mater la rébellion"],["🏚","Séisme du Zagros","Les montagnes du Zagros tremblent violemment. À {city}, les aqueducs et les palais de briques se fissurent.","quake","Financer les architectes royaux et les secours","Laisser la population reconstruire seule","Mobiliser l'armée pour déblayer les ruines"],["☀","Sécheresse du plateau iranien","Les qanats s'assèchent autour de {city}. Les jardins royaux et les moissons dépérissent sous un soleil implacable.","farm","Creuser de nouveaux canaux et importer du grain","Rationner l'eau et subir de lourdes pertes","Mobiliser les troupes pour acheminer l'eau"],["🔥","Crise dynastique & Invasion macédonienne","Des rivaux se disputent le trône pendant qu'une armée étrangère menace les routes de {city}.","revolt","Acheter l'union des nobles et renforcer les mercenaires","Céder les provinces frontalières pour gagner du temps","Engager toute l'armée impériale dans la bataille"]],"vandals":[["🔥","Incendie du camp des exilés","Un incendie ravage les abris de {city}. Les familles déplacées perdent leurs maigres réserves.","fire","Financer de nouveaux abris","Abandonner les biens aux flammes","Mobiliser les guerriers pour éteindre le feu"],["⚔","Mutinerie des chefs de guerre","Plusieurs chefs contestent l'autorité du roi à {city}. Leurs partisans sont prêts à combattre.","revolt","Distribuer de l'or aux chefs mécontents","Laisser la discorde affaiblir la ville","Réprimer la mutinerie avec les fidèles"],["🤒","Fièvre des grandes migrations","Une maladie contagieuse accompagne les colonnes de voyageurs et atteint {city}.","plague","Financer les guérisseurs","Laisser la fièvre se propager","Isoler les malades avec l'armée"],["🐎","Soulèvement contre le royaume","Les populations soumises se soulèvent à {city} et refusent de livrer leurs récoltes.","revolt","Accorder des compensations aux habitants","Laisser le soulèvement gagner du terrain","Envoyer l'armée rétablir l'autorité"]]};
 export const CATASTROPHES: CatastropheDef[] = ALL_CIVS.flatMap((civ) => CATASTROPHE_DATA[civ].map((x, i) => ({
   id: "cat_" + civ + "_" + (i + 1), civ, era: i + 1, icon: x[0], title: x[1], text: x[2],
   kind: x[3] as CatastropheKind, labels: [x[4], x[5], x[6]] as [string, string, string],
@@ -4311,6 +4701,25 @@ export function migrateCatastrophes(g: GameState): void {
 
 
 export function migrateV10(game: GameState): void {
+  if (!game.atlantisTiles || game.atlantisTiles.length === 0) game.atlantisTiles = ATLANTIS.map(([q, r]) => [q, r] as [number, number]);
+  if (!game.mapType) game.mapType = "mediterranean";
+  if (!game.civs.persia) {
+    const diplo = {} as Record<CivId, DiploRel>;
+    for (const o of ALL_CIVS) diplo[o] = { met: false, status: "peace", tension: 5, grievances: [] };
+    game.civs.persia = {
+      id: "persia", leaderId: "cyrus", isPlayer: false, alive: false,
+      gold: 0, sci: 0, techs: [], currentTech: null, techProgress: 0,
+      cityIdx: 0, diplo, firstTechDiscounts: [], greatPeople: [], raceMod: 0,
+    };
+  }
+  for (const cid of ALL_CIVS) {
+    const cs = game.civs[cid];
+    if (!cs) continue;
+    if (!cs.diplo) cs.diplo = {} as Record<CivId, DiploRel>;
+    for (const o of ALL_CIVS) {
+      if (!cs.diplo[o]) cs.diplo[o] = { met: false, status: "peace", tension: 5, grievances: [] };
+    }
+  }
   migrateCatastrophes(game);
   for (const c of game.cities) {
     if (typeof c.loyalty !== "number" || !Number.isFinite(c.loyalty)) c.loyalty = 100;
@@ -4863,7 +5272,7 @@ export function runEndTurn(prev: GameState): GameState {
       for (let step = 0; step < steps; step++) {
         const options = neighbors(bu.q, bu.r).filter(([nq, nr]) => {
           const i = idx(nq, nr), td = TERRAINS[g.tiles[i].terrain];
-          return !td.water && !td.impassable && !eliteOccupied!.has(i) && !isAtlantis(nq, nr);
+          return !td.water && !td.impassable && !eliteOccupied!.has(i) && !isAtlantis(nq, nr, g);
         });
         if (!options.length) break;
         let pick = options[Math.floor(Math.random() * options.length)];
@@ -5006,11 +5415,12 @@ export function checkMeetingsForCiv(g: GameState, cid: CivId, fog: FogState[]): 
 }
 
 export function initMultiplayerGame(
-  players: { civ: CivId; name: string; founder?: FounderProfile }[]
+  players: { civ: CivId; name: string; founder?: FounderProfile }[],
+  options?: { mapType?: MapType; mapSeed?: number }
 ): { game: GameState; fogByCiv: Partial<Record<CivId, FogState[]>> } {
   const ordered = [...players].sort((a, b) => CIV_IDS.indexOf(a.civ) - CIV_IDS.indexOf(b.civ));
   const first = ordered[0];
-  const g = initGame(first.civ, first.founder ? "founder" : CIVS[first.civ].leaders[0].id, first.founder);
+  const g = initGame(first.civ, first.founder ? "founder" : CIVS[first.civ].leaders[0].id, first.founder, options);
   g.humanCivs = ordered.map((p) => p.civ);
   const fogByCiv: Partial<Record<CivId, FogState[]>> = {};
 

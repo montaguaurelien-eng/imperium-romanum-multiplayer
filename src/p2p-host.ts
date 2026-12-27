@@ -13,6 +13,7 @@ import {
   type FogState,
   type FounderProfile,
   type GameState,
+  type MapType,
 } from "./engine";
 import type {
   ChatMessage,
@@ -71,6 +72,7 @@ export interface SerializedHostRoom {
   activeVisibleCityIds: string[];
   proposals: DiploProposal[];
   chat: ChatMessage[];
+  mapType?: MapType;
   updatedAt: number;
 }
 
@@ -156,6 +158,7 @@ export function buildRoomPayload(room: HostRoom, forPlayer: HostPlayer): RoomSta
     isHost: forPlayer.id === room.hostId,
     proposals: room.proposals,
     chat: room.chat.slice(-60),
+    mapType: room.mapType ?? "continents",
     updatedAt: room.updatedAt,
   };
 }
@@ -183,7 +186,7 @@ export function projectForPlayer(room: HostRoom, player: HostPlayer): GameState 
 }
 
 // ─── HOTSEAT & TURN SHARE HELPERS ───────────────────────────────────────────
-export function createHotseatRoom(players: { name: string; civ: CivId; founder?: FounderProfile }[]): HostRoom {
+export function createHotseatRoom(players: { name: string; civ: CivId; founder?: FounderProfile }[], mapType: MapType = "continents"): HostRoom {
   const code = generateRoomCode();
   const hostPlayers: HostPlayer[] = players.map((p, idx) => ({
     id: randomId(),
@@ -195,7 +198,8 @@ export function createHotseatRoom(players: { name: string; civ: CivId; founder?:
     founder: p.founder,
   }));
   const { game, fogByCiv } = initMultiplayerGame(
-    hostPlayers.map((p) => ({ civ: p.civ, name: p.name, founder: p.founder }))
+    hostPlayers.map((p) => ({ civ: p.civ, name: p.name, founder: p.founder })),
+    { mapType }
   );
   const room: HostRoom = {
     code,
@@ -210,6 +214,7 @@ export function createHotseatRoom(players: { name: string; civ: CivId; founder?:
     activeVisibleCityIds: new Set(),
     proposals: [],
     chat: [],
+    mapType,
     updatedAt: Date.now(),
   };
   prepareActiveTurnProjection(room);
@@ -601,6 +606,15 @@ export class BrowserMqttHost {
       return;
     }
 
+    if (msg.type === "set_map_type") {
+      if (player.id !== this.room.hostId || this.room.status !== "lobby") return;
+      this.room.mapType = msg.mapType;
+      this.room.updatedAt = Date.now();
+      saveHostRoomToStorage(this.room);
+      this.publishAllPlayerStates({ includeGame: false });
+      return;
+    }
+
     if (msg.type === "start_game") {
       if (player.id !== this.room.hostId) {
         this.sendErrorToPlayer(player, "Seul l'hôte peut lancer la partie.", directClientId);
@@ -611,8 +625,11 @@ export class BrowserMqttHost {
         this.sendErrorToPlayer(player, "Il faut au moins 2 joueurs humains pour lancer la partie.", directClientId);
         return;
       }
+      const chosenMapType: MapType = msg.mapType ?? this.room.mapType ?? "continents";
+      this.room.mapType = chosenMapType;
       const { game, fogByCiv } = initMultiplayerGame(
-        this.room.players.map((p) => ({ civ: p.civ, name: p.name, founder: p.founder }))
+        this.room.players.map((p) => ({ civ: p.civ, name: p.name, founder: p.founder })),
+        { mapType: chosenMapType }
       );
       this.room.masterState = game;
       this.room.fogByCiv = fogByCiv;

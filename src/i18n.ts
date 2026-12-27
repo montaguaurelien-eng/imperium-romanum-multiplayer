@@ -1,0 +1,827 @@
+import {
+  BUILDINGS,
+  CATASTROPHE_MAP,
+  CIVS,
+  ERA_NAMES,
+  FOUNDER_LABELS,
+  FOUNDING,
+  GREAT_PEOPLE,
+  IMPROVEMENTS,
+  CITY_PROJECTS,
+  RESOURCES,
+  SPECS,
+  TECH_MAP,
+  TERRAINS,
+  UNITS,
+  type CivId,
+  type FounderEffect,
+  type FoundingDef,
+  type MapType,
+  type SpecId,
+} from "./engine";
+
+export type Lang = "fr" | "en";
+export const LANG_STORAGE_KEY = "imperium_lang";
+
+export function loadSavedLang(): Lang {
+  try {
+    const v = window.localStorage.getItem(LANG_STORAGE_KEY);
+    if (v === "en" || v === "fr") return v;
+  } catch {
+    // ignore storage errors
+  }
+  return "fr";
+}
+
+export function saveLang(lang: Lang): void {
+  try {
+    window.localStorage.setItem(LANG_STORAGE_KEY, lang);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+const UI_FR: Record<string, string> = {
+  // Home & modes
+  subtitle: "Jeu de stratégie antique au tour par tour",
+  mode_solo: "🏛 Partie Solo",
+  mode_online: "🌐 Multijoueur en ligne",
+  mode_hotseat: "📱 Hotseat local",
+  mode_share: "📤 Partage de tour",
+  resume_mp_title: "Partie en ligne en cours",
+  resume_mp_btn: "🔄 Reprendre la partie",
+  forget_session: "Oublier",
+  choose_civ: "Choisissez votre civilisation (6 jouables)",
+  choose_map: "Type de carte",
+  map_continents: "🗺 2 Continents aléatoires",
+  map_continents_desc: "Nouvelle carte à chaque partie · 2 continents reliés par mer peu profonde · Atlantide cachée en plein océan",
+  map_mediterranean: "🏛 Méditerranée historique",
+  map_mediterranean_desc: "Carte classique du bassin méditerranéen (Perse à l'est)",
+  start_solo: "⚔ Fonder ma civilisation",
+  continue_solo: "📂 Continuer la partie Solo",
+  load_save: "Importer une sauvegarde",
+  // Online Lobby
+  online_title: "🌐 Multijoueur en ligne (2 à 6 joueurs)",
+  online_subtitle: "Jouez à distance sur mobile ou PC (MQTT temps réel, sans serveur dédié).",
+  your_name: "Votre pseudo",
+  create_room: "✨ Créer un salon",
+  join_room: "🚪 Rejoindre un salon",
+  room_code: "Code du salon",
+  room_code_placeholder: "ex. ROMA-4821",
+  connecting: "Connexion en cours…",
+  lobby_title: "Salon",
+  copy_code: "📋 Copier le code",
+  copied: "✅ Copié !",
+  players_count: "Joueurs",
+  host_badge: "Hôte",
+  ready_badge: "Prêt",
+  waiting_badge: "En attente",
+  founder_done: "Dirigeant créé",
+  customize_founder: "📜 Récit de fondation & Dirigeant",
+  ready_btn: "✅ Je suis prêt",
+  unready_btn: "⏳ Pas encore prêt",
+  launch_game: "⚔ Lancer la partie",
+  need_two_players: "Il faut au moins 2 joueurs pour lancer la partie.",
+  leave_lobby: "Quitter le salon",
+  back_home: "← Accueil",
+  // Hotseat
+  hotseat_title: "📱 Hotseat local (2 à 6 joueurs)",
+  hotseat_subtitle: "Passez l'appareil entre joueurs avec écran de confidentialité.",
+  add_player: "+ Ajouter un joueur",
+  remove_player: "Retirer",
+  launch_hotseat: "⚔ Lancer le Hotseat",
+  pass_device_title: "Passez l'appareil à",
+  pass_device_btn: "👁 Afficher mon tour",
+  // Turn Share
+  share_title: "📤 Partage de tour (asynchrone)",
+  share_subtitle: "Copiez/collez un code de tour (IMPMPZ:…) par SMS, WhatsApp ou e-mail.",
+  import_turn_code: "Coller un code de tour",
+  load_turn_btn: "📥 Charger ce tour",
+  export_turn_btn: "📤 Copier le code du tour suivant",
+  // Founding
+  founding_title: "Récit de fondation",
+  founding_name_label: "Nom de votre dirigeant",
+  founding_question: "Question",
+  founding_hidden_hint: "Les bonus exacts restent secrets jusqu'à la fin du questionnaire !",
+  founding_summary_title: "Votre Dirigeant Fondateur",
+  founding_begin: "⚔ Commencer l'aventure",
+  founding_save_lobby: "✅ Valider pour le salon",
+  founding_cancel: "Annuler",
+  // Top bar & Tabs
+  turn_label: "Tour",
+  gold_label: "Or",
+  sci_label: "Sci",
+  cities_label: "Villes",
+  end_turn: "Fin de tour",
+  end_turn_short: "Fin tour",
+  your_turn: "Votre tour",
+  waiting_turn: "Tour de",
+  tab_map: "Carte",
+  tab_cities: "Villes",
+  tab_army: "Armée",
+  tab_tech: "Sciences",
+  tab_trade: "Commerce",
+  tab_diplo: "Diplomatie",
+  tab_victory: "Victoires",
+  tab_chat: "Chat",
+  tab_rules: "Règles",
+  tab_save: "Sauvegarde",
+  // Menu
+  menu_title: "Menu",
+  menu_language: "Langue / Language",
+  menu_resume: "Reprendre",
+  menu_save: "Sauvegarder",
+  menu_rules: "Règles & Aide",
+  menu_home: "Retour à l'accueil",
+  // In-game cards & actions
+  found_city: "⛺ Fonder une ville",
+  build_road: "🛣 Construire une route",
+  improve_tile: "🔨 Aménager",
+  fortify: "🛡 Fortifier",
+  heal: "💚 Soigner",
+  merge_gp: "🌟 Fusionner le Personnage illustre",
+  attack: "⚔ Attaquer",
+  move: "Déplacer",
+  production: "Production",
+  choose_prod: "Choisir une production",
+  buildings_section: "Bâtiments",
+  units_section: "Unités",
+  wonders_section: "Merveilles",
+  projects_section: "Projets",
+  hygiene_label: "Hygiène",
+  loyalty_label: "Loyauté",
+  pop_label: "Pop",
+  food_label: "Nourr.",
+  prod_label: "Prod.",
+  def_label: "DÉF",
+  atk_label: "ATT",
+  hp_label: "PV",
+  mov_label: "MOUV",
+  cost_label: "Coût",
+  upkeep_label: "Entretien",
+  // Diplomacy & Chat
+  peace: "Paix",
+  war: "Guerre",
+  declare_war: "⚔ Déclarer la guerre",
+  propose_peace: "🕊 Proposer la paix",
+  road_pact: "🛣 Pacte routier",
+  tribute: "🪙 Tribut",
+  chat_placeholder: "Écrire un message…",
+  chat_send: "Envoyer",
+  // Events & Alerts
+  dark_age_title: "🌑 Âge sombre",
+  invasions_title: "🔥 Invasions barbares",
+  catastrophe_title: "⚠ Catastrophe",
+  victory_title: "🏆 Victoire !",
+  defeat_title: "💀 Défaite",
+  close: "Fermer",
+  ok: "OK",
+  confirm: "Confirmer",
+  cancel: "Annuler",
+  unique_unit_label: "Unité unique",
+  unique_bldg_label: "Bâtiment unique",
+  trait_label: "Trait",
+};
+
+const UI_EN: Record<string, string> = {
+  // Home & modes
+  subtitle: "Turn-based ancient 4X strategy game",
+  mode_solo: "🏛 Solo Game",
+  mode_online: "🌐 Online Multiplayer",
+  mode_hotseat: "📱 Local Hotseat",
+  mode_share: "📤 Turn Sharing",
+  resume_mp_title: "Active Online Game",
+  resume_mp_btn: "🔄 Resume Game",
+  forget_session: "Forget",
+  choose_civ: "Choose your civilization (6 playable)",
+  choose_map: "Map Type",
+  map_continents: "🗺 2 Random Continents",
+  map_continents_desc: "New map every game · 2 continents linked by shallow sea · Atlantis hidden in deep ocean",
+  map_mediterranean: "🏛 Historical Mediterranean",
+  map_mediterranean_desc: "Classic Mediterranean basin map (Persia in the east)",
+  start_solo: "⚔ Found My Civilization",
+  continue_solo: "📂 Continue Solo Game",
+  load_save: "Import Save",
+  // Online Lobby
+  online_title: "🌐 Online Multiplayer (2 to 6 players)",
+  online_subtitle: "Play remotely on mobile or desktop (real-time MQTT, no dedicated server).",
+  your_name: "Your nickname",
+  create_room: "✨ Create Room",
+  join_room: "🚪 Join Room",
+  room_code: "Room Code",
+  room_code_placeholder: "e.g. ROMA-4821",
+  connecting: "Connecting…",
+  lobby_title: "Room",
+  copy_code: "📋 Copy Code",
+  copied: "✅ Copied!",
+  players_count: "Players",
+  host_badge: "Host",
+  ready_badge: "Ready",
+  waiting_badge: "Waiting",
+  founder_done: "Leader created",
+  customize_founder: "📜 Founding Story & Leader",
+  ready_btn: "✅ I'm Ready",
+  unready_btn: "⏳ Not Ready Yet",
+  launch_game: "⚔ Launch Game",
+  need_two_players: "At least 2 players are required to start.",
+  leave_lobby: "Leave Room",
+  back_home: "← Home",
+  // Hotseat
+  hotseat_title: "📱 Local Hotseat (2 to 6 players)",
+  hotseat_subtitle: "Pass the device between players with a privacy screen.",
+  add_player: "+ Add Player",
+  remove_player: "Remove",
+  launch_hotseat: "⚔ Start Hotseat",
+  pass_device_title: "Pass the device to",
+  pass_device_btn: "👁 Reveal My Turn",
+  // Turn Share
+  share_title: "📤 Turn Sharing (Async)",
+  share_subtitle: "Copy/paste a turn code (IMPMPZ:…) via SMS, WhatsApp, or email.",
+  import_turn_code: "Paste a turn code",
+  load_turn_btn: "📥 Load Turn",
+  export_turn_btn: "📤 Copy Next Turn Code",
+  // Founding
+  founding_title: "Founding Story",
+  founding_name_label: "Leader Name",
+  founding_question: "Question",
+  founding_hidden_hint: "Exact bonuses remain hidden until you finish the Sage's questions!",
+  founding_summary_title: "Your Founding Leader",
+  founding_begin: "⚔ Begin the Adventure",
+  founding_save_lobby: "✅ Save for Room",
+  founding_cancel: "Cancel",
+  // Top bar & Tabs
+  turn_label: "Turn",
+  gold_label: "Gold",
+  sci_label: "Sci",
+  cities_label: "Cities",
+  end_turn: "End Turn",
+  end_turn_short: "End Turn",
+  your_turn: "Your Turn",
+  waiting_turn: "Turn of",
+  tab_map: "Map",
+  tab_cities: "Cities",
+  tab_army: "Army",
+  tab_tech: "Sciences",
+  tab_trade: "Trade",
+  tab_diplo: "Diplomacy",
+  tab_victory: "Victories",
+  tab_chat: "Chat",
+  tab_rules: "Rules",
+  tab_save: "Save",
+  // Menu
+  menu_title: "Menu",
+  menu_language: "Language / Langue",
+  menu_resume: "Resume",
+  menu_save: "Save Game",
+  menu_rules: "Rules & Help",
+  menu_home: "Back to Home",
+  // In-game cards & actions
+  found_city: "⛺ Found City",
+  build_road: "🛣 Build Road",
+  improve_tile: "🔨 Improve Tile",
+  fortify: "🛡 Fortify",
+  heal: "💚 Heal",
+  merge_gp: "🌟 Merge Great Person",
+  attack: "⚔ Attack",
+  move: "Move",
+  production: "Production",
+  choose_prod: "Choose Production",
+  buildings_section: "Buildings",
+  units_section: "Units",
+  wonders_section: "Wonders",
+  projects_section: "Projects",
+  hygiene_label: "Hygiene",
+  loyalty_label: "Loyalty",
+  pop_label: "Pop",
+  food_label: "Food",
+  prod_label: "Prod.",
+  def_label: "DEF",
+  atk_label: "ATK",
+  hp_label: "HP",
+  mov_label: "MOV",
+  cost_label: "Cost",
+  upkeep_label: "Upkeep",
+  // Diplomacy & Chat
+  peace: "Peace",
+  war: "War",
+  declare_war: "⚔ Declare War",
+  propose_peace: "🕊 Propose Peace",
+  road_pact: "🛣 Road Pact",
+  tribute: "🪙 Tribute",
+  chat_placeholder: "Write a message…",
+  chat_send: "Send",
+  // Events & Alerts
+  dark_age_title: "🌑 Dark Age",
+  invasions_title: "🔥 Barbarian Invasions",
+  catastrophe_title: "⚠ Catastrophe",
+  victory_title: "🏆 Victory!",
+  defeat_title: "💀 Defeat",
+  close: "Close",
+  ok: "OK",
+  confirm: "Confirm",
+  cancel: "Cancel",
+  unique_unit_label: "Unique Unit",
+  unique_bldg_label: "Unique Building",
+  trait_label: "Trait",
+};
+
+export function t(lang: Lang, key: string, vars?: Record<string, string | number>): string {
+  let out = (lang === "en" ? UI_EN[key] : UI_FR[key]) ?? UI_FR[key] ?? key;
+  if (vars) {
+    for (const [k, v] of Object.entries(vars)) {
+      out = out.replaceAll(`{${k}}`, String(v));
+    }
+  }
+  return out;
+}
+
+const CIV_EN: Record<CivId, string> = {
+  rome: "Rome",
+  carthage: "Carthage",
+  gaul: "Gaul",
+  greece: "Greece",
+  egypt: "Egypt",
+  persia: "Persia",
+  vandals: "Vandal Kingdom",
+};
+
+export function tCiv(lang: Lang, id: CivId): string {
+  return lang === "en" ? (CIV_EN[id] ?? CIVS[id]?.name ?? id) : (CIVS[id]?.name ?? id);
+}
+
+const TERRAIN_EN: Record<string, string> = {
+  ocean: "Deep Ocean",
+  coast: "Shallow Sea",
+  plains: "Plains",
+  river_valley: "River Valley",
+  forest: "Forest",
+  hills: "Hills",
+  mountains: "Mountains",
+  desert: "Desert",
+  marsh: "Marsh",
+};
+
+export function tTerrain(lang: Lang, id: string): string {
+  return lang === "en" ? (TERRAIN_EN[id] ?? TERRAINS[id as keyof typeof TERRAINS]?.name ?? id) : (TERRAINS[id as keyof typeof TERRAINS]?.name ?? id);
+}
+
+const RES_EN: Record<string, string> = {
+  wheat: "Wheat",
+  wine: "Wine",
+  horses: "Horses",
+  iron: "Iron",
+  marble: "Marble",
+  gold_ore: "Gold Ore",
+  timber: "Timber",
+  fish: "Fish",
+};
+
+export function tRes(lang: Lang, id: string): string {
+  return lang === "en" ? (RES_EN[id] ?? RESOURCES[id as keyof typeof RESOURCES]?.name ?? id) : (RESOURCES[id as keyof typeof RESOURCES]?.name ?? id);
+}
+
+const IMP_EN: Record<string, string> = {
+  farm: "Farm",
+  mine: "Mine",
+  quarry: "Quarry",
+  lumbermill: "Lumbermill",
+  plantation: "Plantation",
+  pasture: "Pasture",
+  fishery: "Fishery",
+  road: "Road",
+};
+
+export function tImp(lang: Lang, id: string): string {
+  return lang === "en" ? (IMP_EN[id] ?? IMPROVEMENTS[id as keyof typeof IMPROVEMENTS]?.name ?? id) : (IMPROVEMENTS[id as keyof typeof IMPROVEMENTS]?.name ?? id);
+}
+
+const UNIT_EN: Record<string, [string, string]> = {
+  settler: ["Settler", "Founds a city (-1 Pop on recruitment)"],
+  worker: ["Worker", "3 tile improvement charges"],
+  warrior: ["Warrior", "Versatile core melee unit"],
+  archer: ["Archer", "Ranged attack (range 2)"],
+  spearman: ["Spearman", "Strong defensive unit"],
+  cavalry: ["Cavalry", "Fast mounted unit (3 MOV)"],
+  catapult: ["Catapult", "Siege range 2 (+3 ATK vs cities)"],
+  galley: ["Galley", "Naval ship (explores shipwrecks)"],
+  legion: ["Legionary ★", "Rome: Boosted attack & discipline"],
+  elephant: ["War Elephant ★", "Carthage: Heavy assault colossus"],
+  gallic_warrior: ["Gallic Warrior ★", "Gaul: +1 ATK in forest"],
+  hoplite: ["Hoplite ★", "Greece: Impenetrable phalanx"],
+  chariot: ["War Chariot ★", "Egypt: Lightning raid (3 MOV)"],
+  immortal: ["Immortal ★", "Persia: Elite versatile guard (6 ATK, 5 DEF, 2 MOV)"],
+  vandal_raider: ["Vandal Raider ★", "Vandal Kingdom: Aggressive raider"],
+  great_person: ["Great Person", "One-time merge with a city or, for some, an army"],
+  barb_warrior: ["Barbarian Warrior", "Barbarian raider"],
+  barb_warlord: ["Barbarian Warlord", "Barbarian Invasions elite (Era 4)"],
+  barb_raider: ["Steppe Rider", "Heavy Barbarian Invasions raider (Era 4)"],
+};
+
+export function tUnit(lang: Lang, id: string): string {
+  return lang === "en" ? (UNIT_EN[id]?.[0] ?? UNITS[id]?.name ?? id) : (UNITS[id]?.name ?? id);
+}
+
+export function tUnitSpecial(lang: Lang, id: string): string {
+  return lang === "en" ? (UNIT_EN[id]?.[1] ?? UNITS[id]?.special ?? "") : (UNITS[id]?.special ?? "");
+}
+
+const BLDG_EN: Record<string, [string, string]> = {
+  granary: ["Granary", "+2 Food"],
+  workshop: ["Workshop", "+3 Prod"],
+  shrine: ["Shrine", "+2 Gold, +1 Food"],
+  barracks: ["Barracks", "+1 ATK & +2 HP to trained units"],
+  walls: ["Walls", "+4 City DEF"],
+  library: ["Library", "+3 Science"],
+  market: ["Market", "+4 Gold"],
+  harbor: ["Harbor", "+2 Food, +3 Gold (coastal)"],
+  temple: ["Temple", "+2 Food, +2 Gold, +1 Sci"],
+  cistern: ["Cistern", "+2 Hygiene"],
+  latrines: ["Public Latrines", "+2 Hygiene"],
+  public_aqueduct: ["Public Aqueduct", "+4 Hygiene"],
+  baths: ["Roman Baths", "+4 Hygiene, +1 Food, +1 Sci"],
+  hospital: ["Hospital", "+5 Hygiene, faster healing"],
+  sewers: ["Sewers", "+5 Hygiene"],
+  aqueduct: ["Aqueduct ★", "Rome: +4 Food, +2 Sci, ×2 city healing (+8 HP)"],
+  cothon: ["Cothon ★", "Carthage: +4 Gold, +2 Prod, +2 Naval MOV"],
+  sacred_grove: ["Sacred Grove ★", "Gaul: +3 Food, +3 Sci, +2 Hygiene"],
+  academy: ["Academy ★", "Greece: +5 Science, +2 Gold"],
+  nilometer: ["Nilometer ★", "Egypt: +4 Food, +3 Gold/turn"],
+  royal_garden: ["Royal Paradise ★", "Persia: +3 Food, +3 Gold/turn, +4 Hygiene"],
+  nat_persia_1: ["Royal Road", "Persia National Wonder (Era 1): +2 Prod, +5 Gold"],
+  nat_persia_2: ["Gate of All Nations", "Persia National Wonder (Era 2): +4 Sci, +4 Gold"],
+  nat_persia_3: ["Apadana of Persepolis", "Persia National Wonder (Era 3): +5 Prod, +6 Gold"],
+  nat_persia_4: ["Palace of Ctesiphon", "Persia National Wonder (Era 4): +6 Prod, +5 Sci, +4 Gold"],
+  nat_persia_1_ill: ["Tomb of Pasargadae", "Persia Great Wonder (Era 1): +1 Food, +2 Prod, +2 Gold + summons Cyrus the Great"],
+  nat_persia_2_ill: ["Behistun Inscription", "Persia Great Wonder (Era 2): +1 Food, +2 Prod, +3 Gold, +1 Sci + summons Darius I"],
+  nat_persia_3_ill: ["Fire Temple of Atar", "Persia Great Wonder (Era 3): +2 Food, +1 Prod, +2 Gold, +2 Sci + summons Zoroaster"],
+  nat_persia_4_ill: ["Admiralty of Halicarnassus", "Persia Great Wonder (Era 4): +1 Food, +2 Prod, +3 Gold, +2 Sci + summons Artemisia"],
+  w_victory_science: ["Grand Universal Observatory", "Science Victory Wonder: requires all 48 technologies"],
+  w_victory_trade: ["Grand World Emporium", "Trade Victory Wonder: requires at least 80% of world trade"],
+};
+
+export function tBldg(lang: Lang, id: string): string {
+  return lang === "en" ? (BLDG_EN[id]?.[0] ?? BUILDINGS[id]?.name ?? id) : (BUILDINGS[id]?.name ?? id);
+}
+
+export function tBldgDesc(lang: Lang, id: string): string {
+  return lang === "en" ? (BLDG_EN[id]?.[1] ?? BUILDINGS[id]?.desc ?? "") : (BUILDINGS[id]?.desc ?? "");
+}
+
+const PROJ_EN: Record<string, string> = {
+  gold_proj: "Imperial Mint (+Gold)",
+  sci_proj: "Scholarly Research (+Science)",
+  festival: "Civic Festival (+Loyalty)",
+  hygiene_proj: "Sanitation Campaign (+Hygiene)",
+};
+
+export function tProject(lang: Lang, id: string): string {
+  return lang === "en" ? (PROJ_EN[id] ?? CITY_PROJECTS[id]?.name ?? id) : (CITY_PROJECTS[id]?.name ?? id);
+}
+
+const TECH_EN: Record<string, [string, string]> = {
+  agriculture: ["Agriculture", "Unlocks Farm, Granary & Pyramids"],
+  roads: ["Roads", "Unlocks Roads (×2 movement)"],
+  mining: ["Mining & Quarrying", "Unlocks Mine, Quarry & Workshop (+3P)"],
+  pottery: ["Pottery", "Unlocks Plantation, Shrine & Cistern (+2 Hygiene)"],
+  husbandry: ["Animal Husbandry", "Unlocks Pasture & Cavalry"],
+  sailing: ["Coastal Sailing", "Galley, Harbor, Fishery; coastal embarkation"],
+  archery: ["Archery", "Unlocks Archer (range 2)"],
+  oral: ["Oral Tradition", "+1 Science in every city"],
+  fishing: ["Fishing", "+1 Food in every city"],
+  weaving: ["Weaving", "+1 Gold in every city"],
+  woodwork: ["Woodworking", "+1 Prod in every city"],
+  rituals: ["Funerary Rituals", "+1 Food in every city"],
+  trade_routes: ["Trade Routes", "Gold income on roads linking 2 cities"],
+  bronze: ["Bronze Working", "Unlocks Barracks, Spearman, Hoplite ★"],
+  masonry: ["Masonry", "Unlocks Walls (+4 DEF) & Lumbermill"],
+  writing: ["Writing", "Unlocks Library (+3 Sci) & Great Library"],
+  wheel: ["The Wheel", "Unlocks War Chariot ★ & faster roads"],
+  trade: ["Commerce", "Unlocks Market (+4 Gold) & Cothon ★"],
+  calendar: ["Calendar", "Unlocks Temple & Nilometer ★"],
+  shipbuilding: ["Shipbuilding", "Deep ocean embarkation & Galleys"],
+  irrigation: ["Irrigation", "+1 Food in every city · Unlocks Public Latrines & Royal Paradise ★"],
+  iron: ["Iron Working", "Unlocks Legionary ★, Elephant ★, Gallic Warrior ★ & Immortal ★"],
+  engineering: ["Engineering", "Unlocks Catapult, Aqueduct ★ & Colosseum"],
+  philosophy: ["Philosophy", "Unlocks Academy ★ & Pantheon"],
+  mathematics: ["Mathematics", "+2 Science in every city"],
+  medicine: ["Medicine", "+1 Food & Hospital (+5 Hygiene)"],
+  currency: ["Currency", "+2 Gold in every city"],
+  hydraulics: ["Hydraulics", "+2 Food & Sewers (+5 Hygiene)"],
+};
+
+export function tTech(lang: Lang, id: string): string {
+  return lang === "en" ? (TECH_EN[id]?.[0] ?? TECH_MAP[id]?.name ?? id) : (TECH_MAP[id]?.name ?? id);
+}
+
+export function tTechDesc(lang: Lang, id: string): string {
+  return lang === "en" ? (TECH_EN[id]?.[1] ?? TECH_MAP[id]?.desc ?? "") : (TECH_MAP[id]?.desc ?? "");
+}
+
+const SPEC_EN: Record<SpecId, { name: string; desc: string }> = {
+  agri: { name: "Agricultural Boom", desc: "+15% Food in all cities" },
+  build: { name: "Master Builders", desc: "+15% Production in all cities" },
+  trade: { name: "Merchant Networks", desc: "+20% Total Gold" },
+  learn: { name: "Scholarly Academies", desc: "+15% Total Science" },
+  war: { name: "Martial Doctrine", desc: "+1 ATK to all military units" },
+  explore: { name: "Exploration & Logistics", desc: "+1 MOV to civilian units & +1 vision" },
+};
+
+export function tSpec(lang: Lang, id: SpecId): { name: string; desc: string } {
+  return lang === "en" ? SPEC_EN[id] : SPECS[id];
+}
+
+const ERA_EN: Record<number, string> = {
+  1: "Era I — Archaic",
+  2: "Era II — Classical",
+  3: "Era III — Republic",
+  4: "Era IV — Empire",
+};
+
+export function tEra(lang: Lang, era: number): string {
+  return lang === "en" ? (ERA_EN[era] ?? ERA_NAMES[era] ?? `Era ${era}`) : (ERA_NAMES[era] ?? `Ère ${era}`);
+}
+
+const GP_EN: Record<string, string> = {
+  gp_persia_1: "Cyrus the Great",
+  gp_persia_2: "Darius I",
+  gp_persia_3: "Zoroaster",
+  gp_persia_4: "Artemisia",
+};
+
+export function tGreatPerson(lang: Lang, id: string): string {
+  return lang === "en" ? (GP_EN[id] ?? GREAT_PEOPLE[id]?.name ?? id) : (GREAT_PEOPLE[id]?.name ?? id);
+}
+
+const FOUNDER_EN: Record<FounderEffect, [string, string]> = {
+  atk: ["+", " ATK for military units"],
+  def: ["+", " DEF for military units"],
+  hp: ["+", " max HP for new military units"],
+  food: ["+", " Food per city"],
+  prod: ["+", " Production per city"],
+  gold: ["+", " Gold per city"],
+  sci: ["+", " Science per city"],
+  foodPct: ["+", "% Food"],
+  prodPct: ["+", "% Production"],
+  goldPct: ["+", "% City Gold"],
+  sciPct: ["+", "% Science"],
+  trade: ["+", "% Trade route income"],
+  hygiene: ["+", " Hygiene per city"],
+  growth: ["+", "% City growth"],
+  cityDef: ["+", " City DEF"],
+  upkeep: ["-", "% Military upkeep"],
+  wonderCost: ["-", "% Wonder cost"],
+  buildingCost: ["-", "% Regular building cost"],
+  unitCost: ["-", "% Unit cost"],
+  workerMov: ["+", " Worker MOV"],
+  workerCharges: ["+", " Worker charge(s)"],
+  navalMov: ["+", " Naval MOV"],
+  navalAtk: ["+", " Naval ATK"],
+  range: ["+", " Ranged attack"],
+  captureGold: ["+", " Gold on city capture"],
+  militaryMov: ["+", " Military MOV"],
+};
+
+export function tFounderEffect(lang: Lang, key: FounderEffect, val: number): string {
+  const pair = lang === "en" ? FOUNDER_EN[key] : FOUNDER_LABELS[key];
+  if (!pair) return `+${val} ${key}`;
+  return `${pair[0]}${val}${pair[1]}`;
+}
+
+const FOUNDING_EN: Record<string, FoundingDef> = {
+  rome: {
+    identity: "A civilization of law, discipline, and monumental engineering, destined to unite peoples under one order.",
+    story: "Upon the hills of the Palatine, a gathering rises to leave the dark age behind and found a civilization. What kind of civilization shall we become?",
+    sage: "The Old Sage of the Palatine",
+    defaultName: "Romulus",
+    titles: ["Consul", "Guardian of Law", "Eternal Builder"],
+    q: [
+      {
+        q: "When fear divides the people, what should authority rest upon?",
+        a: [
+          { text: "On the strength of those who march in the front line.", trait: "Conqueror", effects: FOUNDING.rome.q[0].a[0].effects },
+          { text: "On the law, protecting everyone behind the same walls.", trait: "Lawgiver", effects: FOUNDING.rome.q[0].a[1].effects },
+          { text: "On roads, aqueducts, and great works that bind the realm.", trait: "Master Builder", effects: FOUNDING.rome.q[0].a[2].effects },
+        ],
+      },
+      {
+        q: "What shall be the pride of Rome across the Mediterranean?",
+        a: [
+          { text: "Disciplined legions feared on every border.", trait: "Imperator", effects: FOUNDING.rome.q[1].a[0].effects },
+          { text: "Prosperous cities fed by fertile valleys and baths.", trait: "Father of Cities", effects: FOUNDING.rome.q[1].a[1].effects },
+          { text: "Wonders of marble and bustling merchant forums.", trait: "Patron of Rome", effects: FOUNDING.rome.q[1].a[2].effects },
+        ],
+      },
+      {
+        q: "How should Rome treat newly conquered or neighboring lands?",
+        a: [
+          { text: "Integrate them through trade roads and Roman citizenship.", trait: "Unifier", effects: FOUNDING.rome.q[2].a[0].effects },
+          { text: "Fortify every frontier and keep the army ever ready.", trait: "Border Warden", effects: FOUNDING.rome.q[2].a[1].effects },
+          { text: "Build academies and libraries to spread Roman knowledge.", trait: "Enlightened Consul", effects: FOUNDING.rome.q[2].a[2].effects },
+        ],
+      },
+    ],
+  },
+  carthage: {
+    identity: "A maritime republic of bold navigators, wealthy ports, and unstoppable war elephants.",
+    story: "On the sunlit shores of Byrsa, Phoenician exiles gather around the harbor fire to forge a new destiny. What empire of the seas shall we build?",
+    sage: "The Navigator of Byrsa",
+    defaultName: "Dido",
+    titles: ["Suffete", "Master of the Seas", "Lord of Commerce"],
+    q: [
+      {
+        q: "What is the true foundation of Carthage's power?",
+        a: [
+          { text: "Our fleets ruling every strait and trade lane.", trait: "Admiral", effects: FOUNDING.carthage.q[0].a[0].effects },
+          { text: "Our golden treasuries and merchant guilds.", trait: "Merchant Prince", effects: FOUNDING.carthage.q[0].a[1].effects },
+          { text: "Our war elephants and fearless mercenaries.", trait: "Warlord", effects: FOUNDING.carthage.q[0].a[2].effects },
+        ],
+      },
+      {
+        q: "Where should Carthage invest its first great riches?",
+        a: [
+          { text: "In grand harbors and coastal shipyards.", trait: "Port Architect", effects: FOUNDING.carthage.q[1].a[0].effects },
+          { text: "In fertile estates and granaries for growing cities.", trait: "Agronomist", effects: FOUNDING.carthage.q[1].a[1].effects },
+          { text: "In scholars, charts, and astronomical navigation.", trait: "Explorer", effects: FOUNDING.carthage.q[1].a[2].effects },
+        ],
+      },
+      {
+        q: "When rivals challenge our trade supremacy, how do we answer?",
+        a: [
+          { text: "Strike swiftly across land and sea before they prepare.", trait: "Bold Strategist", effects: FOUNDING.carthage.q[2].a[0].effects },
+          { text: "Outbuild and out-trade them until they depend on us.", trait: "Grand Financier", effects: FOUNDING.carthage.q[2].a[1].effects },
+          { text: "Fortify our ports and outlast any siege.", trait: "Defender of Byrsa", effects: FOUNDING.carthage.q[2].a[2].effects },
+        ],
+      },
+    ],
+  },
+  gaul: {
+    identity: "A fierce confederation of woodland clans, sacred groves, and skilled artisans.",
+    story: "Beneath the ancient oaks of Bibracte, the chiefs of the tribes assemble around the sacred fire. What spirit shall unite Gaul?",
+    sage: "The Druid of the Sacred Grove",
+    defaultName: "Vercingetorix",
+    titles: ["High Chief", "Shield of the Clans", "Keeper of the Oaks"],
+    q: [
+      {
+        q: "What binds the free tribes of Gaul together?",
+        a: [
+          { text: "Courage in battle and mastery of our forests.", trait: "Fierce Chieftain", effects: FOUNDING.gaul.q[0].a[0].effects },
+          { text: "The wisdom of the druids and sacred groves.", trait: "Druid King", effects: FOUNDING.gaul.q[0].a[1].effects },
+          { text: "Rich harvests and thriving oppida.", trait: "Lord of Oppida", effects: FOUNDING.gaul.q[0].a[2].effects },
+        ],
+      },
+      {
+        q: "How shall our craftsmen and warriors prepare for the coming eras?",
+        a: [
+          { text: "Forge fine iron blades and swift warbands.", trait: "Master Smith", effects: FOUNDING.gaul.q[1].a[0].effects },
+          { text: "Clear roads and expand our workshops.", trait: "Builder of Clans", effects: FOUNDING.gaul.q[1].a[1].effects },
+          { text: "Trade amber, gold, and timber across all lands.", trait: "Clan Trader", effects: FOUNDING.gaul.q[1].a[2].effects },
+        ],
+      },
+      {
+        q: "When foreign empires march toward our borders, what is our strength?",
+        a: [
+          { text: "Impregnable hill forts and loyal defenders.", trait: "Bastion of Gaul", effects: FOUNDING.gaul.q[2].a[0].effects },
+          { text: "Relentless ambushes and swift counterattacks.", trait: "Wolf of the Woods", effects: FOUNDING.gaul.q[2].a[1].effects },
+          { text: "United alliances and deep wisdom.", trait: "Voice of the Assembly", effects: FOUNDING.gaul.q[2].a[2].effects },
+        ],
+      },
+    ],
+  },
+  greece: {
+    identity: "A beacon of philosophy, science, maritime mastery, and unbreakable hoplite phalanxes.",
+    story: "At the foot of the Acropolis, citizens, philosophers, and sailors debate the future of the polis. Which ideal shall guide Greece?",
+    sage: "The Philosopher of the Agora",
+    defaultName: "Pericles",
+    titles: ["Strategos", "Light of the Polis", "First Citizen"],
+    q: [
+      {
+        q: "What makes a Greek city truly immortal?",
+        a: [
+          { text: "Its academies, philosophers, and scientific discoveries.", trait: "Philosopher King", effects: FOUNDING.greece.q[0].a[0].effects },
+          { text: "Its unbreakable phalanx of citizen-hoplites.", trait: "Polemarch", effects: FOUNDING.greece.q[0].a[1].effects },
+          { text: "Its marble temples and world-famous wonders.", trait: "Patron of Arts", effects: FOUNDING.greece.q[0].a[2].effects },
+        ],
+      },
+      {
+        q: "How should Greece expand its influence across the known world?",
+        a: [
+          { text: "Through naval expeditions and island colonies.", trait: "Thalassocrat", effects: FOUNDING.greece.q[1].a[0].effects },
+          { text: "Through flourishing trade and silver coinage.", trait: "Agora Master", effects: FOUNDING.greece.q[1].a[1].effects },
+          { text: "Through bold military campaigns led by heroes.", trait: "Hegemon", effects: FOUNDING.greece.q[1].a[2].effects },
+        ],
+      },
+      {
+        q: "What legacy do you leave to future generations?",
+        a: [
+          { text: "Knowledge that illuminates every era.", trait: "Sage of Athens", effects: FOUNDING.greece.q[2].a[0].effects },
+          { text: "Healthy, thriving cities blessed by medicine and baths.", trait: "Civic Reformer", effects: FOUNDING.greece.q[2].a[1].effects },
+          { text: "Victories sung by poets for millennia.", trait: "Legend of Hellas", effects: FOUNDING.greece.q[2].a[2].effects },
+        ],
+      },
+    ],
+  },
+  egypt: {
+    identity: "An eternal kingdom of fertile river valleys, monumental wonders, and golden prosperity.",
+    story: "Along the banks of the Nile, priests and builders await the rising waters to inaugurate a new dynasty. What shall define Egypt?",
+    sage: "The High Scribe of Memphis",
+    defaultName: "Ramses",
+    titles: ["Pharaoh", "Lord of the Two Lands", "Son of Ra"],
+    q: [
+      {
+        q: "What gift of the Nile shall you elevate above all others?",
+        a: [
+          { text: "Endless harvests feeding mighty cities.", trait: "Lord of Harvests", effects: FOUNDING.egypt.q[0].a[0].effects },
+          { text: "Colossal pyramids and eternal temples.", trait: "Great Architect", effects: FOUNDING.egypt.q[0].a[1].effects },
+          { text: "Golden trade flowing from desert to sea.", trait: "Golden Pharaoh", effects: FOUNDING.egypt.q[0].a[2].effects },
+        ],
+      },
+      {
+        q: "How will you protect the Two Lands from invaders?",
+        a: [
+          { text: "With lightning war chariots sweeping the plains.", trait: "Chariot King", effects: FOUNDING.egypt.q[1].a[0].effects },
+          { text: "With fortified cities and watchful garrisons.", trait: "Shield of the Nile", effects: FOUNDING.egypt.q[1].a[1].effects },
+          { text: "With diplomacy, wealth, and towering prestige.", trait: "Diplomat of Ra", effects: FOUNDING.egypt.q[1].a[2].effects },
+        ],
+      },
+      {
+        q: "What shall the scribes carve into the obelisks of your reign?",
+        a: [
+          { text: "That Egypt mastered astronomy, medicine, and writing.", trait: "Keeper of Wisdom", effects: FOUNDING.egypt.q[2].a[0].effects },
+          { text: "That every province flourished with canals and workers.", trait: "Master of Canals", effects: FOUNDING.egypt.q[2].a[1].effects },
+          { text: "That no wonder on earth rivaled our monuments.", trait: "Immortal Builder", effects: FOUNDING.egypt.q[2].a[2].effects },
+        ],
+      },
+    ],
+  },
+  persia: {
+    identity: "An empire of Royal Roads, enlightened tolerance, and lush paradise gardens linking East and West.",
+    story: "Upon the high plateau of Persepolis, the Iranian tribes gather at dawn to forge a universal kingdom. What kind of empire shall we become?",
+    sage: "The Magus of Ecbatana",
+    defaultName: "Cyrus",
+    titles: ["King of Kings", "Lord of the Four Quarters", "Master of the Royal Road"],
+    q: [
+      {
+        q: "How should one rule so many diverse peoples?",
+        a: [
+          { text: "Through prosperous satrapies linked by swift Royal Roads.", trait: "Road Builder", effects: FOUNDING.persia.q[0].a[0].effects },
+          { text: "Through an invincible, disciplined guard of Immortals.", trait: "Conquering King", effects: FOUNDING.persia.q[0].a[1].effects },
+          { text: "Through lush paradise gardens and fertile canals.", trait: "Lord of Paradises", effects: FOUNDING.persia.q[0].a[2].effects },
+        ],
+      },
+      {
+        q: "What wealth will make Persepolis shine for centuries?",
+        a: [
+          { text: "Caravan gold and imperial treasuries.", trait: "Imperial Treasurer", effects: FOUNDING.persia.q[1].a[0].effects },
+          { text: "Grand palaces and wonders carved in stone.", trait: "Royal Architect", effects: FOUNDING.persia.q[1].a[1].effects },
+          { text: "The wisdom of magi, astronomers, and physicians.", trait: "Enlightened King", effects: FOUNDING.persia.q[1].a[2].effects },
+        ],
+      },
+      {
+        q: "As our borders stretch toward the horizon, what is your priority?",
+        a: [
+          { text: "Mobile armies able to strike swiftly on every front.", trait: "Achaemenid Strategist", effects: FOUNDING.persia.q[2].a[0].effects },
+          { text: "Fortified cities and inviolable frontiers.", trait: "Gatekeeper", effects: FOUNDING.persia.q[2].a[1].effects },
+          { text: "Tireless workers improving every province.", trait: "Provincial Steward", effects: FOUNDING.persia.q[2].a[2].effects },
+        ],
+      },
+    ],
+  },
+};
+
+export function tFounding(lang: Lang, civId: string): FoundingDef {
+  if (lang === "en" && FOUNDING_EN[civId]) return FOUNDING_EN[civId];
+  return FOUNDING[civId] ?? FOUNDING.rome;
+}
+
+const CAT_EN: Record<string, { title: string; text: string; labels: [string, string, string] }> = {
+  cat_persia_1: {
+    title: "Revolt of the Satrapies",
+    text: "Ambitious satraps refuse to pay royal tribute in {city} and raise their own garrisons.",
+    labels: ["Negotiate loyalty with royal gifts", "Tolerate their autonomy and lose revenue", "Send the Immortals to crush the revolt"],
+  },
+  cat_persia_2: {
+    title: "Zagros Earthquake",
+    text: "The Zagros mountains shake violently. In {city}, aqueducts and brick palaces crack.",
+    labels: ["Fund royal architects and relief", "Let the population rebuild alone", "Mobilize the army to clear the rubble"],
+  },
+  cat_persia_3: {
+    title: "Iranian Plateau Drought",
+    text: "The qanats dry up around {city}. Royal gardens and harvests wither under a relentless sun.",
+    labels: ["Dig new canals and import grain", "Ration water and endure heavy losses", "Mobilize troops to haul water"],
+  },
+  cat_persia_4: {
+    title: "Dynastic Crisis & Macedonian Invasion",
+    text: "Rivals contest the throne while a foreign army threatens the roads of {city}.",
+    labels: ["Buy noble unity and reinforce mercenaries", "Cede border provinces to buy time", "Commit the entire imperial army to battle"],
+  },
+};
+
+export function tCatastrophe(lang: Lang, id: string): { title: string; text: string; labels: [string, string, string] } {
+  const base = CATASTROPHE_MAP[id];
+  if (lang === "en" && CAT_EN[id]) return CAT_EN[id];
+  return base ? { title: base.title, text: base.text, labels: base.labels } : { title: id, text: "", labels: ["", "", ""] };
+}
+
+export function tMapTypeLabel(lang: Lang, mapType: MapType): string {
+  return mapType === "continents" ? t(lang, "map_continents") : t(lang, "map_mediterranean");
+}

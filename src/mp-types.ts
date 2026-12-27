@@ -1,4 +1,4 @@
-import type { CivId, FounderProfile, GameState } from "./engine";
+import type { CivId, FounderProfile, GameState, MapType } from "./engine";
 
 export type DiploProposalKind = "peace" | "road_pact" | "tribute" | "war";
 
@@ -48,6 +48,7 @@ export interface RoomStatePayload {
   isHost: boolean;
   proposals: DiploProposal[];
   chat: ChatMessage[];
+  mapType?: MapType;
   updatedAt: number;
 }
 
@@ -55,7 +56,8 @@ export type ClientMessage =
   | { type: "create_room"; name: string; civ: CivId; founder?: FounderProfile }
   | { type: "join_room"; code: string; name?: string; civ?: CivId; token?: string }
   | { type: "update_player"; name?: string; civ?: CivId; ready?: boolean; founder?: FounderProfile | null }
-  | { type: "start_game" }
+  | { type: "set_map_type"; mapType: MapType }
+  | { type: "start_game"; mapType?: MapType }
   | { type: "end_turn"; game: GameState }
   | { type: "sync_state"; game: GameState }
   | { type: "chat_send"; text: string }
