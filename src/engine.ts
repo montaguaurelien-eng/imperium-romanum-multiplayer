@@ -1,0 +1,5325 @@
+// ─── TYPES ──────────────────────────────────────────────────────────────────
+export type CivId = "rome" | "carthage" | "gaul" | "greece" | "egypt" | "vandals";
+export type SpecId = "agri" | "build" | "trade" | "learn" | "war" | "explore";
+export type FactionId = CivId | "barbarian";
+export type TerrainId = "ocean" | "coast" | "plains" | "river_valley" | "forest" | "hills" | "mountains" | "desert" | "marsh";
+export type ResId = "wheat" | "iron" | "marble" | "wine" | "horses" | "gold_ore" | "fish" | "timber";
+export type ImpId = "farm" | "mine" | "quarry" | "plantation" | "pasture" | "lumber" | "fishery" | "road";
+export type FogState = 0 | 1 | 2; // 0 unexplored, 1 explored, 2 visible
+export type Personality = "aggressive" | "expansionist" | "peaceful";
+export type DiploStatus = "peace" | "tense" | "war";
+
+export interface LeaderDef { id: string; name: string; title: string; bonus: string; }
+export interface CivDef {
+  id: CivId; name: string; color: string; accent: string; personality: Personality;
+  uniqueUnit: string; uniqueBldg: string; start: [number, number];
+  cities: string[]; leaders: [LeaderDef, LeaderDef];
+}
+export interface TerrainDef { id: TerrainId; name: string; color: string; food: number; prod: number; gold: number; def: number; move: number; water?: boolean; impassable?: boolean; }
+export interface ResDef { id: ResId; name: string; icon: string; imp: ImpId; raw: [number, number, number, number]; full: [number, number, number, number]; stratAtk?: number; }
+export interface ImpDef { id: ImpId; name: string; icon: string; tech?: string; terrains: TerrainId[]; yields: [number, number, number]; }
+export interface UnitDef {
+  id: string; name: string; icon: string; atk: number; def: number; hp: number; mov: number;
+  range: number; cost: number; tech?: string; civ?: CivId; naval?: boolean; civil?: boolean; special?: string;
+}
+export interface BldgDef {
+  id: string; name: string; icon: string; cost: number; tech?: string; civ?: CivId;
+  food?: number; prod?: number; gold?: number; sci?: number; def?: number; coastal?: boolean; desc: string;
+  wonder?: "world" | "national" | "victory"; era?: 1 | 2 | 3 | 4; greatPersonId?: string; hygiene?: number; upkeep?: number;
+  v11?: boolean; requiresBldg?: string; level?: 2 | 3; upgradeOf?: string;
+  geo?: "river" | "horses" | "wine" | "iron" | "marble";
+  trade?: number; vision?: number; loyaltyLoss?: number; loyaltyGain?: number; bonusHp?: number;
+}
+export interface TechDef { id: string; name: string; era: 1 | 2 | 3 | 4; cost: number; req: string[]; desc: string; greatPersonId?: string; bonus?: [number, number, number, number]; }
+export interface GreatPerson { id: string; name: string; food: number; prod: number; gold: number; sci: number; atk: number; def: number; trade: number; hygiene?: number; canMergeArmy?: boolean; army?: { atk: number; def: number; mov: number; hp: number }; }
+export interface FusionRecord { id: string; owner: CivId; kind: "city" | "army"; targetId: string; targetName: string; bonus: string; turn: number; }
+
+export interface Tile {
+  q: number; r: number; terrain: TerrainId; river?: boolean;
+  res?: ResId; imp?: ImpId; road?: boolean; poi?: "ruin" | "wreck" | "barb_camp" | "atlantis";
+  owner?: CivId; cityId?: string;
+}
+export interface Unit {
+  id: string; type: string; owner: FactionId; q: number; r: number;
+  hp: number; maxHp: number; moves: number; maxMoves: number;
+  atkBonus: number; charges?: number; acted?: boolean;
+  fortified?: boolean; skipped?: boolean;
+  kills?: number; ruinsFound?: number; logistics?: boolean;
+  plannedPath?: [number, number][]; pathKnownThreats?: string[]; pathTurn?: number; aiGarrisonTurn?: number;
+  loyalty?: number; greatPersonId?: string; mergedGreatPeople?: string[]; defBonus?: number; armyMov?: number;   rebelFrom?: CivId; rebelTurn?: number;
+}
+export interface City {
+  id: string; name: string; owner: CivId; q: number; r: number; isCapital: boolean;
+  pop: number; food: number; hp: number; maxHp: number;
+  buildings: string[]; ownedTiles: number[]; workedTiles: number[]; greatPeople?: string[];
+  prod: { kind: "unit" | "bldg" | "project"; id: string; progress: number; cost: number } | null;
+  projectsDone?: Record<string, number>;
+  catastrophe?: CatastropheDebuff;
+  founderHygiene?: number; foundedBy?: CivId;
+  loyalty?: number; loyaltyOwner?: CivId; eventHygiene?: number;
+}
+export interface DiploRel {
+  met: boolean; status: DiploStatus; tension: number; grievances: string[]; warnedClose?: boolean; roadAccess?: boolean;
+}
+export interface CivState {
+  id: CivId; leaderId: string; isPlayer: boolean; alive: boolean;
+  gold: number; sci: number; techs: string[]; currentTech: string | null; techProgress: number;
+  cityIdx: number; diplo: Record<CivId, DiploRel>;
+  firstTechDiscounts: string[];
+  spec?: SpecId; greatPeople: string[]; raceMod: number; econTurn?: number; econCities?: number;
+  founder?: FounderProfile;
+}
+export interface WarAlert { civId: CivId; leaderName: string; reason: string; }
+export interface AttackAlert {
+  attackerCiv: FactionId; attackerName: string; targetName: string;
+  targetKind: "unit" | "city"; dmg: number; destroyed: boolean; q: number; r: number;
+}
+export interface DarkAgeState {
+  era: number;
+  triggered: number[];
+  nextTurn: number;
+  remaining: number;
+  activeEra: number;
+  cooldownUntil: number;
+  notice: { kind: "start" | "end"; era: number } | null;
+}
+
+export interface InvasionState {
+  status: "waiting" | "active" | "ended";
+  nextTurn: number | null;
+  remaining: number;
+  elapsed: number;
+  dispersing: boolean;
+  notice: { kind: "start" | "end"; count: number } | null;
+}
+
+export interface GameState {
+  catastrophes?: CatastropheState;
+  choiceEvents?: ChoiceEventState;
+  cityRebellionAlerts?: string[];
+  darkAge?: DarkAgeState;
+  invasions?: InvasionState;
+  turn: number; w: number; h: number; tiles: Tile[]; units: Unit[]; cities: City[];
+  civs: Record<CivId, CivState>; playerCiv: CivId; fog: FogState[];
+  firstDiscovererByTech: Record<string, CivId>;
+  worldWondersBuilt: Record<string, CivId>;
+  eraRace: Record<number, CivId[]>;
+  claimedGreatPeople: string[];
+  attackAlerts: AttackAlert[];
+  fusions?: FusionRecord[]; loyaltyAlert?: string | null;
+  log: string[]; discovery: { title: string; body: string } | null;
+  warAlert: WarAlert | null; victory: "win" | "loss" | null; victoryMsg?: string;
+  victoryType?: VictoryId; atlantisDiscovered?: boolean;
+  humanCivs?: CivId[];
+}
+
+// ─── COMPACT DATA TABLES ────────────────────────────────────────────────────
+export const MAP_W = 80;
+export const MAP_H = 52;
+export const ATLANTIS: [number, number][] = [[2,31],[3,31],[2,32],[3,32]];
+export const isAtlantis = (q: number, r: number): boolean => ATLANTIS.some(([a, b]) => a === q && b === r);
+export const HEX_R = 26;
+
+export const TERRAINS: Record<TerrainId, TerrainDef> = {
+  ocean:        { id: "ocean",        name: "Haute mer",       color: "#1B4F72", food: 1, prod: 0, gold: 1, def: 0, move: 1, water: true },
+  coast:        { id: "coast",        name: "Mer côtière",     color: "#2E86C1", food: 1, prod: 0, gold: 1, def: 0, move: 1, water: true },
+  plains:       { id: "plains",       name: "Plaine",          color: "#9DC164", food: 2, prod: 1, gold: 0, def: 0, move: 1 },
+  river_valley: { id: "river_valley", name: "Vallée fluviale", color: "#76B041", food: 3, prod: 1, gold: 1, def: 0, move: 1 },
+  forest:       { id: "forest",       name: "Forêt",           color: "#4E8742", food: 1, prod: 2, gold: 0, def: 2, move: 2 },
+  hills:        { id: "hills",        name: "Collines",        color: "#A69866", food: 1, prod: 2, gold: 0, def: 2, move: 2 },
+  mountains:    { id: "mountains",    name: "Montagnes",       color: "#7F8C8D", food: 0, prod: 0, gold: 0, def: 4, move: 9, impassable: true },
+  desert:       { id: "desert",       name: "Désert",          color: "#DFC487", food: 0, prod: 1, gold: 0, def: 0, move: 1 },
+  marsh:        { id: "marsh",        name: "Marais",          color: "#6C8E75", food: 1, prod: 0, gold: 0, def: 1, move: 2 },
+};
+
+// raw & full = [food, prod, gold, sci]
+export const RESOURCES: Record<ResId, ResDef> = {
+  wheat:    { id: "wheat",    name: "Blé",      icon: "🌾", imp: "farm",       raw: [1,0,0,0], full: [4,0,0,0] },
+  iron:     { id: "iron",     name: "Fer",      icon: "⛏",  imp: "mine",       raw: [0,1,0,0], full: [0,3,1,0], stratAtk: 1 },
+  marble:   { id: "marble",   name: "Marbre",   icon: "🏛", imp: "quarry",     raw: [0,0,1,0], full: [0,2,2,1] },
+  wine:     { id: "wine",     name: "Vignoble", icon: "🍇", imp: "plantation", raw: [0,0,1,0], full: [1,0,3,0] },
+  horses:   { id: "horses",   name: "Chevaux",  icon: "🐎", imp: "pasture",    raw: [0,1,0,0], full: [1,2,1,0], stratAtk: 1 },
+  gold_ore: { id: "gold_ore", name: "Or",       icon: "🪙", imp: "mine",       raw: [0,0,1,0], full: [0,1,4,0] },
+  fish:     { id: "fish",     name: "Poissons", icon: "🐟", imp: "fishery",    raw: [1,0,0,0], full: [3,0,2,0] },
+  timber:   { id: "timber",   name: "Cèdres",   icon: "🌲", imp: "lumber",     raw: [0,1,0,0], full: [0,3,1,0] },
+};
+
+export const IMPROVEMENTS: Record<ImpId, ImpDef> = {
+  farm:       { id: "farm",       name: "Ferme",      icon: "🌾", tech: "agriculture", terrains: ["plains","river_valley","marsh"], yields: [2,0,0] },
+  mine:       { id: "mine",       name: "Mine",       icon: "⛏",  tech: "mining",      terrains: ["hills","desert"],                yields: [0,2,0] },
+  quarry:     { id: "quarry",     name: "Carrière",   icon: "🪨", tech: "mining",      terrains: ["hills","plains"],                yields: [0,2,1] },
+  plantation: { id: "plantation", name: "Plantation", icon: "🍇", tech: "pottery",     terrains: ["plains","river_valley","forest"],yields: [1,0,2] },
+  pasture:    { id: "pasture",    name: "Pâturage",   icon: "🐎", tech: "husbandry",   terrains: ["plains","hills"],                yields: [1,1,0] },
+  lumber:     { id: "lumber",     name: "Scierie",    icon: "🪵", tech: "masonry",     terrains: ["forest"],                        yields: [0,2,0] },
+  fishery:    { id: "fishery",    name: "Pêcherie",   icon: "⚓", tech: "sailing",     terrains: ["coast"],                         yields: [2,0,1] },
+  road:       { id: "road",       name: "Route",      icon: "🛣", tech: "roads",       terrains: ["plains","river_valley","forest","hills","desert","marsh"], yields: [0,0,0] },
+};
+
+export const CIVS: Record<CivId, CivDef> = {
+  rome: {
+    id: "rome", name: "Rome", color: "#C0392B", accent: "#F5B7B1", personality: "expansionist",
+    uniqueUnit: "legion", uniqueBldg: "aqueduct", start: [42, 20],
+    cities: ["Rome","Ostie","Capoue","Milan","Tarente","Ravenne","Bologne","Vérone","Syracuse","Pompeii"],
+    leaders: [
+      { id: "caesar",   name: "Jules César", title: "Dictateur",   bonus: "+1 ATT unités terrestres, +25 Or par capture de ville" },
+      { id: "augustus", name: "Auguste",     title: "Princeps",    bonus: "+20% Prod bâtiments, +2 Or par ville" },
+    ],
+  },
+  carthage: {
+    id: "carthage", name: "Carthage", color: "#8E44AD", accent: "#D7BDE2", personality: "expansionist",
+    uniqueUnit: "elephant", uniqueBldg: "cothon", start: [35, 36],
+    cities: ["Carthage","Utique","Hadrumète","Hippone","Leptis","Gadès","Palerme","Carthagène","Sabratha","Kerkouane"],
+    leaders: [
+      { id: "hannibal", name: "Hannibal", title: "Stratège",   bonus: "+1 MOUV terre, +1 ATT en collines" },
+      { id: "dido",     name: "Didon",    title: "Fondatrice", bonus: "+3 Or/ville côtière, +2 Or sur marchés/ports" },
+    ],
+  },
+  gaul: {
+    id: "gaul", name: "Gaule", color: "#27AE60", accent: "#ABEBC6", personality: "aggressive",
+    uniqueUnit: "gallic_warrior", uniqueBldg: "oppidum", start: [28, 10],
+    cities: ["Bibracte","Alésia","Gergovie","Lutèce","Lugdunum","Narbonne","Burdigala","Avaricum","Cenabum","Massalia"],
+    leaders: [
+      { id: "vercingetorix", name: "Vercingétorix", title: "Chef des Arvernes", bonus: "+2 DÉF en forêt et sur son territoire" },
+      { id: "brennus",       name: "Brennus",       title: "Chef de guerre",    bonus: "+1 ATT à l'attaque, -15% coût Prod unités" },
+    ],
+  },
+  greece: {
+    id: "greece", name: "Grèce", color: "#2980B9", accent: "#AED6F1", personality: "peaceful",
+    uniqueUnit: "hoplite", uniqueBldg: "acropolis", start: [58, 27],
+    cities: ["Athènes","Sparte","Corinthe","Thèbes","Argos","Delphes","Thessalonique","Rhodes","Cnossos","Milet"],
+    leaders: [
+      { id: "pericles",  name: "Périclès",  title: "Stratège d'Athènes", bonus: "+2 Sci par ville, frontières +rapides" },
+      { id: "alexander", name: "Alexandre", title: "Conquérant",         bonus: "+1 ATT & +1 MOUV Hoplite et Cavalerie" },
+    ],
+  },
+  egypt: {
+    id: "egypt", name: "Égypte", color: "#D4AC0D", accent: "#F9E79F", personality: "peaceful",
+    uniqueUnit: "chariot", uniqueBldg: "nilometer", start: [70, 44],
+    cities: ["Thèbes","Memphis","Alexandrie","Héliopolis","Abydos","Louxor","Tanis","Saïs","Edfou","Assouan"],
+    leaders: [
+      { id: "cleopatra", name: "Cléopâtre", title: "Reine du Nil", bonus: "+3 Or/commerce, +2 Sci dans la capitale" },
+      { id: "ramses",    name: "Ramsès II", title: "Bâtisseur",    bonus: "+25% Prod bâtiments, +1N vallée fluviale" },
+    ],
+  },
+  vandals: {
+    id: "vandals", name: "Royaume Vandale", color: "#E67E22", accent: "#FAD7A0", personality: "aggressive",
+    uniqueUnit: "vandal_raider", uniqueBldg: "oppidum", start: [-20, -20],
+    cities: ["Hippone vandale","Tingis","Caesarea","Sabratha","Volubilis"],
+    leaders: [
+      { id: "genseric", name: "Genséric", title: "Roi des Vandales", bonus: "+1 ATT unités terrestres" },
+      { id: "hilderic", name: "Hildéric", title: "Roi des Vandales", bonus: "+1 ATT unités terrestres" },
+    ],
+  },
+};
+
+export const UNITS: Record<string, UnitDef> = {
+  settler:        { id: "settler",        name: "Colon",            icon: "⛺", atk: 0, def: 1, hp: 8,  mov: 2, range: 1, cost: 30, civil: true, special: "Fonde une ville (-1 Pop au recrutement)" },
+  worker:         { id: "worker",         name: "Ouvrier",          icon: "🔨", atk: 0, def: 1, hp: 8,  mov: 2, range: 1, cost: 22, civil: true, special: "3 charges d'aménagement de cases" },
+  warrior:        { id: "warrior",        name: "Guerrier",         icon: "⚔",  atk: 3, def: 2, hp: 12, mov: 2, range: 1, cost: 18, special: "Unité de base polyvalente" },
+  archer:         { id: "archer",         name: "Archer",           icon: "🏹", atk: 4, def: 2, hp: 10, mov: 2, range: 2, cost: 24, tech: "archery", special: "Tir à distance (portée 2)" },
+  spearman:       { id: "spearman",       name: "Lancier",          icon: "🛡", atk: 4, def: 4, hp: 14, mov: 2, range: 1, cost: 26, tech: "bronze", special: "Solide en défense" },
+  cavalry:        { id: "cavalry",        name: "Cavalerie",        icon: "🐴", atk: 5, def: 3, hp: 14, mov: 3, range: 1, cost: 32, tech: "husbandry", special: "Rapide (3 MOUV)" },
+  catapult:       { id: "catapult",       name: "Catapulte",        icon: "☄",  atk: 7, def: 2, hp: 10, mov: 1, range: 2, cost: 40, tech: "engineering", special: "Siège portée 2 (+3 ATT vs villes)" },
+  galley:         { id: "galley",         name: "Galère",           icon: "⛵", atk: 4, def: 3, hp: 14, mov: 3, range: 1, cost: 26, tech: "sailing", naval: true, special: "Navire (fouille les épaves)" },
+  // Unique units ★
+  legion:         { id: "legion",         name: "Légionnaire ★",    icon: "🦅", atk: 6, def: 4, hp: 16, mov: 1, range: 1, cost: 34, tech: "iron", civ: "rome", special: "Rome : Attaque boostée & discipline" },
+  elephant:       { id: "elephant",       name: "Éléphant ★",       icon: "🐘", atk: 7, def: 4, hp: 20, mov: 2, range: 1, cost: 42, tech: "iron", civ: "carthage", special: "Carthage : Colosse d'assaut" },
+  gallic_warrior: { id: "gallic_warrior", name: "Guerrier gaul. ★", icon: "🪓", atk: 6, def: 2, hp: 14, mov: 2, range: 1, cost: 30, tech: "iron", civ: "gaul", special: "Gaule : +1 ATT en forêt" },
+  hoplite:        { id: "hoplite",        name: "Hoplite ★",        icon: "🏛", atk: 4, def: 6, hp: 16, mov: 1, range: 1, cost: 32, tech: "bronze", civ: "greece", special: "Grèce : Phalange imprenable" },
+  chariot:        { id: "chariot",        name: "Char de guerre ★", icon: "🛞", atk: 5, def: 2, hp: 13, mov: 3, range: 1, cost: 28, tech: "wheel", civ: "egypt", special: "Égypte : Raid éclair (3 MOUV)" },
+  vandal_raider:  { id: "vandal_raider",  name: "Pillard vandale ★", icon: "🪓", atk: 5, def: 3, hp: 14, mov: 2, range: 1, cost: 24, civ: "vandals", special: "Royaume Vandale : pillard agressif" },
+  great_person:   { id: "great_person",   name: "Personnage illustre", icon: "🌟", atk: 0, def: 1, hp: 10, mov: 3, range: 1, cost: 999, civil: true, special: "Fusion unique avec une ville ou, pour certains, une armée" },
+  barb_warrior:   { id: "barb_warrior",   name: "Guerrier barbare", icon: "💀", atk: 3, def: 2, hp: 10, mov: 1, range: 1, cost: 99, special: "Pillard barbare" },
+  barb_warlord:   { id: "barb_warlord",   name: "Chef de guerre barbare", icon: "🔥", atk: 11, def: 9, hp: 34, mov: 2, range: 1, cost: 99, special: "Élite des Invasions Barbares (Ère 4)" },
+  barb_raider:    { id: "barb_raider",    name: "Cavalier des steppes", icon: "🔥", atk: 9, def: 7, hp: 28, mov: 3, range: 1, cost: 99, special: "Pillard lourd des Invasions Barbares (Ère 4)" },
+};
+
+export const BUILDINGS: Record<string, BldgDef> = {
+  monument:     { id: "monument",     name: "Monument",      icon: "🗿", cost: 16,                      gold: 1,         desc: "Dès le départ : +1 Or/tour, expansion des frontières +rapide" },
+  granary:      { id: "granary",      name: "Grenier",       icon: "🌾", cost: 20, tech: "agriculture", food: 3,         desc: "+3 Nourriture/tour" },
+  workshop:     { id: "workshop",     name: "Atelier",       icon: "⚒",  cost: 20, tech: "mining",      prod: 3,         desc: "+3 Production/tour" },
+  shrine:       { id: "shrine",       name: "Sanctuaire",    icon: "🕯", cost: 20, tech: "pottery",     gold: 2, food: 1,desc: "+2 Or, +1 Nourriture/tour" },
+  harbor:       { id: "harbor",       name: "Port",          icon: "⚓", cost: 24, tech: "sailing",     gold: 2, food: 1, coastal: true, desc: "+2 Or, +1 Nourr., Galères (ville côtière)" },
+  barracks:     { id: "barracks",     name: "Caserne",       icon: "⚔",  cost: 24, tech: "bronze",      prod: 1, def: 1,  desc: "+1 Prod, +1 DÉF ville, +1 ATT & +2 PV max recrues" },
+  walls:        { id: "walls",        name: "Remparts",      icon: "🧱", cost: 28, tech: "masonry",     def: 4,          desc: "+4 DÉF ville, +8 PV max ville" },
+  library:      { id: "library",      name: "Bibliothèque",  icon: "📜", cost: 26, tech: "writing",     sci: 3,          desc: "+3 Science/tour" },
+  market:       { id: "market",       name: "Marché",        icon: "⚖",  cost: 26, tech: "trade",       gold: 4,         desc: "+4 Or/tour" },
+  temple:       { id: "temple",       name: "Temple",        icon: "🏛", cost: 28, tech: "calendar",    sci: 2, gold: 2, desc: "+2 Science, +2 Or/tour" },
+  forge:        { id: "forge",        name: "Forge",         icon: "🔥", cost: 34, tech: "iron",        prod: 3,         desc: "+3 Production/tour, +1 ATT recrues" },
+  forum:        { id: "forum",        name: "Forum",         icon: "🏟", cost: 38, tech: "currency",    gold: 4, sci: 3, desc: "+4 Or, +3 Science/tour" },
+  amphitheater: { id: "amphitheater", name: "Amphithéâtre",  icon: "🎭", cost: 36, tech: "engineering", food: 3, gold: 3,desc: "+3 Nourriture, +3 Or/tour" },
+  academy:      { id: "academy",      name: "Académie",      icon: "🎓", cost: 40, tech: "philosophy",  sci: 5,          desc: "+5 Science/tour" },
+  // Unique buildings ★
+  aqueduct:     { hygiene: 6, id: "aqueduct",     name: "Aqueduc ★",     icon: "🌉", cost: 34, tech: "engineering", civ: "rome",      food: 4, sci: 2, desc: "Rome : +4 Nourr., +2 Sci, soin ×2 en ville (+8 PV)" },
+  cothon:       { id: "cothon",       name: "Cothon ★",      icon: "⛵", cost: 32, tech: "trade",       civ: "carthage",  gold: 5, prod: 2, coastal: true, desc: "Carthage : +5 Or, +2 Prod, +2 PV aux Galères" },
+  oppidum:      { id: "oppidum",      name: "Oppidum ★",     icon: "🛡", cost: 34, tech: "fortification",civ: "gaul",     def: 4, prod: 2, desc: "Gaule : +4 DÉF ville, +2 Prod, +2 ATT recrues" },
+  acropolis:    { id: "acropolis",    name: "Acropole ★",    icon: "🏺", cost: 34, tech: "philosophy",  civ: "greece",    sci: 5, def: 2, desc: "Grèce : +5 Science/tour, +2 DÉF ville" },
+  nilometer:    { hygiene: 3, id: "nilometer",    name: "Nilomètre ★",   icon: "💧", cost: 30, tech: "calendar",    civ: "egypt",     food: 4, gold: 3, desc: "Égypte : +4 Nourriture, +3 Or/tour" },
+  // Hygiène
+  well: { id: "well", name: "Puits / Fontaine", icon: "⛲", cost: 18, hygiene: 2, era: 1, desc: "+2 Hygiène" },
+  public_aqueduct: { id: "public_aqueduct", name: "Aqueduc public", icon: "🌉", cost: 30, tech: "masonry", hygiene: 4, era: 2, desc: "+4 Hygiène" },
+  baths: { id: "baths", name: "Thermes / Bains publics", icon: "♨", cost: 34, tech: "engineering", hygiene: 4, food: 1, era: 3, desc: "+4 Hygiène, +1 Nourriture" },
+  sewers: { id: "sewers", name: "Égouts / Cloaca Maxima", icon: "🌊", cost: 40, tech: "hydraulics", hygiene: 5, era: 3, desc: "+5 Hygiène" },
+  valetudinarium: { id: "valetudinarium", name: "Hospice / Valetudinarium", icon: "✚", cost: 32, tech: "medicine", hygiene: 3, def: 1, era: 3, desc: "+3 Hygiène, +1 DÉF ville" },
+  cistern: { id: "cistern", name: "Citerne", icon: "🏺", cost: 20, tech: "pottery", hygiene: 2, era: 1, desc: "+2 Hygiène" },
+  latrines: { id: "latrines", name: "Latrines publiques", icon: "💧", cost: 28, tech: "irrigation", hygiene: 2, era: 2, desc: "+2 Hygiène" },
+  sanitation: { id: "sanitation", name: "Service de voirie", icon: "🧹", cost: 34, tech: "citizenship", hygiene: 2, era: 3, desc: "+2 Hygiène" },
+  water_tower: { id: "water_tower", name: "Château d'eau", icon: "🏰", cost: 40, tech: "concrete", hygiene: 2, era: 4, desc: "+2 Hygiène" },
+  dispensary: { id: "dispensary", name: "Dispensaire impérial", icon: "🌿", cost: 42, tech: "medicine2", hygiene: 2, era: 4, desc: "+2 Hygiène" },
+  // Merveilles mondiales (24, uniques dans le monde)
+  w_pyramids: { id: "w_pyramids", name: "Pyramides de Gizeh", icon: "🏛", cost: 55, tech: "agriculture", wonder: "world", era: 1, food: 3, prod: 4, gold: 0, sci: 0, def: 0, desc: "Merveille mondiale : +3 Nourr, +4 Prod, Ouvriers +1 charge" },
+  w_stonehenge: { id: "w_stonehenge", name: "Stonehenge", icon: "🏛", cost: 55, tech: "pottery", wonder: "world", era: 1, food: 0, prod: 2, gold: 0, sci: 4, def: 0, desc: "Merveille mondiale : +2 Prod, +4 Sci" },
+  w_babylon: { id: "w_babylon", name: "Jardins suspendus de Babylone", icon: "🏛", cost: 55, tech: "husbandry", wonder: "world", era: 1, food: 6, prod: 0, gold: 2, sci: 0, def: 0, desc: "Merveille mondiale : +6 Nourr, +2 Or" },
+  w_ur: { id: "w_ur", name: "Ziggourat d'Ur", icon: "🏛", cost: 55, tech: "roads", wonder: "world", era: 1, food: 0, prod: 0, gold: 5, sci: 2, def: 0, desc: "Merveille mondiale : +5 Or, +2 Sci" },
+  w_knossos: { id: "w_knossos", name: "Palais de Cnossos", icon: "🏛", cost: 55, tech: "mining", wonder: "world", era: 1, food: 2, prod: 3, gold: 2, sci: 0, def: 0, desc: "Merveille mondiale : +2 Nourr, +3 Prod, +2 Or" },
+  w_artemis: { id: "w_artemis", name: "Temple d'Artémis", icon: "🏛", cost: 55, tech: "archery", wonder: "world", era: 1, food: 2, prod: 0, gold: 0, sci: 2, def: 3, desc: "Merveille mondiale : +2 Nourr, +2 Sci, +3 DÉF" },
+  w_lighthouse: { id: "w_lighthouse", name: "Grand Phare", icon: "🏛", cost: 70, tech: "sailing", wonder: "world", era: 2, food: 0, prod: 0, gold: 5, sci: 2, def: 0, coastal: true, desc: "Merveille mondiale : +5 Or, +2 Sci, +1 MOUV naval" },
+  w_alexandria: { id: "w_alexandria", name: "Bibliothèque d'Alexandrie", icon: "🏛", cost: 70, tech: "writing", wonder: "world", era: 2, food: 0, prod: 0, gold: 0, sci: 6, def: 0, desc: "Merveille mondiale : +6 Sci & +1 tech gratuite" },
+  w_zeus: { id: "w_zeus", name: "Statue de Zeus", icon: "🏛", cost: 70, tech: "bronze", wonder: "world", era: 2, food: 0, prod: 3, gold: 4, sci: 0, def: 2, desc: "Merveille mondiale : +3 Prod, +4 Or, +2 DÉF" },
+  w_mausoleum: { id: "w_mausoleum", name: "Mausolée d'Halicarnasse", icon: "🏛", cost: 70, tech: "masonry", wonder: "world", era: 2, food: 3, prod: 0, gold: 3, sci: 3, def: 0, desc: "Merveille mondiale : +3 Nourr, +3 Or, +3 Sci" },
+  w_ishtar: { id: "w_ishtar", name: "Porte d'Ishtar", icon: "🏛", cost: 70, tech: "trade", wonder: "world", era: 2, food: 0, prod: 0, gold: 6, sci: 0, def: 3, desc: "Merveille mondiale : +6 Or, +3 DÉF" },
+  w_solomon: { id: "w_solomon", name: "Temple de Salomon", icon: "🏛", cost: 70, tech: "calendar", wonder: "world", era: 2, food: 3, prod: 0, gold: 3, sci: 3, def: 0, desc: "Merveille mondiale : +3 Nourr, +3 Or, +3 Sci" },
+  w_colosseum: { id: "w_colosseum", name: "Colisée", icon: "🏛", cost: 90, tech: "engineering", wonder: "world", era: 3, food: 4, prod: 0, gold: 5, sci: 0, def: 2, desc: "Merveille mondiale : +4 Nourr, +5 Or, +2 DÉF" },
+  w_pantheon: { id: "w_pantheon", name: "Panthéon", icon: "🏛", cost: 90, tech: "philosophy", wonder: "world", era: 3, food: 0, prod: 3, gold: 4, sci: 4, def: 0, desc: "Merveille mondiale : +3 Prod, +4 Or, +4 Sci" },
+  w_pergamon: { id: "w_pergamon", name: "Bibliothèque de Pergame", icon: "🏛", cost: 90, tech: "mathematics", wonder: "world", era: 3, food: 0, prod: 0, gold: 0, sci: 8, def: 0, desc: "Merveille mondiale : +8 Sci" },
+  w_epidaurus: { id: "w_epidaurus", name: "Théâtre d'Épidaure", icon: "🏛", cost: 90, tech: "medicine", wonder: "world", era: 3, food: 5, prod: 0, gold: 3, sci: 3, def: 0, desc: "Merveille mondiale : +5 Nourr, +3 Or, +3 Sci" },
+  w_gard: { id: "w_gard", name: "Pont du Gard", icon: "🏛", cost: 90, tech: "hydraulics", wonder: "world", era: 3, food: 6, prod: 5, gold: 0, sci: 0, def: 0, desc: "Merveille mondiale : +6 Nourr, +5 Prod" },
+  w_syracuse: { id: "w_syracuse", name: "Arsenal de Syracuse", icon: "🏛", cost: 90, tech: "iron", wonder: "world", era: 3, food: 0, prod: 6, gold: 0, sci: 2, def: 4, desc: "Merveille mondiale : +6 Prod, +2 Sci, +4 DÉF" },
+  w_colossus: { id: "w_colossus", name: "Colosse de Rhodes", icon: "🏛", cost: 110, tech: "currency", wonder: "world", era: 4, food: 0, prod: 3, gold: 10, sci: 0, def: 0, coastal: true, desc: "Merveille mondiale : +3 Prod, +10 Or" },
+  w_trajan: { id: "w_trajan", name: "Forum de Trajan", icon: "🏛", cost: 110, tech: "administration", wonder: "world", era: 4, food: 0, prod: 4, gold: 8, sci: 4, def: 0, desc: "Merveille mondiale : +4 Prod, +8 Or, +4 Sci" },
+  w_circus: { id: "w_circus", name: "Circus Maximus", icon: "🏛", cost: 110, tech: "tactics", wonder: "world", era: 4, food: 6, prod: 3, gold: 6, sci: 0, def: 0, desc: "Merveille mondiale : +6 Nourr, +3 Prod, +6 Or" },
+  w_hadrian: { id: "w_hadrian", name: "Mur d'Hadrien", icon: "🏛", cost: 110, tech: "fortification", wonder: "world", era: 4, food: 0, prod: 4, gold: 0, sci: 3, def: 8, desc: "Merveille mondiale : +4 Prod, +3 Sci, +8 DÉF" },
+  w_caesarea: { id: "w_caesarea", name: "Port de Césarée", icon: "🏛", cost: 110, tech: "navigation", wonder: "world", era: 4, food: 4, prod: 0, gold: 9, sci: 3, def: 0, coastal: true, desc: "Merveille mondiale : +4 Nourr, +9 Or, +3 Sci" },
+  w_peace: { id: "w_peace", name: "Temple de la Paix", icon: "🏛", cost: 110, tech: "imperialism", wonder: "world", era: 4, food: 4, prod: 0, gold: 5, sci: 7, def: 0, desc: "Merveille mondiale : +4 Nourr, +5 Or, +7 Sci" },
+  // Merveilles nationales (1 par civ et par ère — expirent au changement d'ère)
+  nat_rome_1:     { id: "nat_rome_1",     name: "Cloaca Maxima",         icon: "👑", cost: 34, civ: "rome",     wonder: "national", era: 1, food: 4, prod: 2, desc: "Merveille nat. Rome (Ère 1) : +4 Nourr, +2 Prod" },
+  nat_rome_2:     { id: "nat_rome_2",     name: "Via Appia",             icon: "👑", cost: 48, civ: "rome",     wonder: "national", era: 2, gold: 5, prod: 2, desc: "Merveille nat. Rome (Ère 2) : +5 Or, +2 Prod" },
+  nat_rome_3:     { id: "nat_rome_3",     name: "Sénat de Rome",         icon: "👑", cost: 64, civ: "rome",     wonder: "national", era: 3, sci: 5, gold: 4, desc: "Merveille nat. Rome (Ère 3) : +5 Sci, +4 Or" },
+  nat_rome_4:     { id: "nat_rome_4",     name: "Arc impérial",          icon: "👑", cost: 80, civ: "rome",     wonder: "national", era: 4, prod: 5, def: 4, gold: 4, desc: "Merveille nat. Rome (Ère 4) : +5 Prod, +4 DÉF, +4 Or" },
+  nat_carthage_1: { id: "nat_carthage_1", name: "Port de Byrsa",         icon: "👑", cost: 34, civ: "carthage", wonder: "national", era: 1, gold: 5, food: 1, desc: "Merveille nat. Carthage (Ère 1) : +5 Or, +1 Nourr" },
+  nat_carthage_2: { id: "nat_carthage_2", name: "Flotte de Hannon",      icon: "👑", cost: 48, civ: "carthage", wonder: "national", era: 2, gold: 4, sci: 3, desc: "Merveille nat. Carthage (Ère 2) : +4 Or, +3 Sci" },
+  nat_carthage_3: { id: "nat_carthage_3", name: "Comptoirs d'Ibérie",    icon: "👑", cost: 64, civ: "carthage", wonder: "national", era: 3, gold: 7, prod: 2, desc: "Merveille nat. Carthage (Ère 3) : +7 Or, +2 Prod" },
+  nat_carthage_4: { id: "nat_carthage_4", name: "Citadelle de Carthage", icon: "👑", cost: 80, civ: "carthage", wonder: "national", era: 4, def: 6, prod: 4, gold: 4, desc: "Merveille nat. Carthage (Ère 4) : +6 DÉF, +4 Prod, +4 Or" },
+  nat_gaul_1:     { id: "nat_gaul_1",     name: "Sanctuaire des Druides",icon: "👑", cost: 34, civ: "gaul",     wonder: "national", era: 1, sci: 3, food: 3, desc: "Merveille nat. Gaule (Ère 1) : +3 Sci, +3 Nourr" },
+  nat_gaul_2:     { id: "nat_gaul_2",     name: "Forge d'Alésia",        icon: "👑", cost: 48, civ: "gaul",     wonder: "national", era: 2, prod: 5, def: 2, desc: "Merveille nat. Gaule (Ère 2) : +5 Prod, +2 DÉF" },
+  nat_gaul_3:     { id: "nat_gaul_3",     name: "Conseil des Tribus",    icon: "👑", cost: 64, civ: "gaul",     wonder: "national", era: 3, prod: 4, gold: 4, sci: 3, desc: "Merveille nat. Gaule (Ère 3) : +4 Prod, +4 Or, +3 Sci" },
+  nat_gaul_4:     { id: "nat_gaul_4",     name: "Rempart de Bibracte",   icon: "👑", cost: 80, civ: "gaul",     wonder: "national", era: 4, def: 7, prod: 5, desc: "Merveille nat. Gaule (Ère 4) : +7 DÉF, +5 Prod" },
+  nat_greece_1:   { id: "nat_greece_1",   name: "Oracle de Delphes",     icon: "👑", cost: 34, civ: "greece",   wonder: "national", era: 1, sci: 4, gold: 2, desc: "Merveille nat. Grèce (Ère 1) : +4 Sci, +2 Or" },
+  nat_greece_2:   { id: "nat_greece_2",   name: "Lycée d'Athènes",       icon: "👑", cost: 48, civ: "greece",   wonder: "national", era: 2, sci: 6, desc: "Merveille nat. Grèce (Ère 2) : +6 Sci" },
+  nat_greece_3:   { id: "nat_greece_3",   name: "Ligue de Délos",        icon: "👑", cost: 64, civ: "greece",   wonder: "national", era: 3, gold: 6, sci: 4, desc: "Merveille nat. Grèce (Ère 3) : +6 Or, +4 Sci" },
+  nat_greece_4:   { id: "nat_greece_4",   name: "Parthénon",             icon: "👑", cost: 80, civ: "greece",   wonder: "national", era: 4, sci: 7, gold: 5, desc: "Merveille nat. Grèce (Ère 4) : +7 Sci, +5 Or" },
+  nat_egypt_1:    { id: "nat_egypt_1",    name: "Greniers du Nil",       icon: "👑", cost: 34, civ: "egypt",    wonder: "national", era: 1, food: 5, gold: 2, desc: "Merveille nat. Égypte (Ère 1) : +5 Nourr, +2 Or" },
+  nat_egypt_2:    { id: "nat_egypt_2",    name: "Temple de Karnak",      icon: "👑", cost: 48, civ: "egypt",    wonder: "national", era: 2, sci: 4, gold: 4, desc: "Merveille nat. Égypte (Ère 2) : +4 Sci, +4 Or" },
+  nat_egypt_3:    { id: "nat_egypt_3",    name: "Canal des Pharaons",    icon: "👑", cost: 64, civ: "egypt",    wonder: "national", era: 3, food: 5, gold: 6, desc: "Merveille nat. Égypte (Ère 3) : +5 Nourr, +6 Or" },
+  nat_egypt_4:    { id: "nat_egypt_4",    name: "Abou Simbel",           icon: "👑", cost: 80, civ: "egypt",    wonder: "national", era: 4, prod: 6, sci: 5, gold: 4, desc: "Merveille nat. Égypte (Ère 4) : +6 Prod, +5 Sci, +4 Or" },
+  nat_rome_1_ill: { id: "nat_rome_1_ill", name: "Lupercal", icon: "⭐", cost: 32, civ: "rome", wonder: "national", era: 1, food: 1, prod: 2, gold: 0, sci: 1, greatPersonId: "gp_rome_1", desc: "Merveille Illustre Rome (Ère 1) : +1 Nourr, +2 Prod, +1 Sci + invoque Numa Pompilius" },
+  nat_rome_2_ill: { id: "nat_rome_2_ill", name: "Maison des Vestales", icon: "⭐", cost: 44, civ: "rome", wonder: "national", era: 2, food: 1, prod: 3, gold: 0, sci: 1, greatPersonId: "gp_rome_2", desc: "Merveille Illustre Rome (Ère 2) : +1 Nourr, +3 Prod, +1 Sci + invoque Cincinnatus" },
+  nat_rome_3_ill: { id: "nat_rome_3_ill", name: "Basilique Porcia", icon: "⭐", cost: 58, civ: "rome", wonder: "national", era: 3, food: 1, prod: 3, gold: 0, sci: 1, greatPersonId: "gp_rome_3", desc: "Merveille Illustre Rome (Ère 3) : +1 Nourr, +3 Prod, +1 Sci + invoque Scipion l'Africain" },
+  nat_rome_4_ill: { id: "nat_rome_4_ill", name: "Palais du Palatin", icon: "⭐", cost: 72, civ: "rome", wonder: "national", era: 4, food: 1, prod: 4, gold: 0, sci: 1, greatPersonId: "gp_rome_4", desc: "Merveille Illustre Rome (Ère 4) : +1 Nourr, +4 Prod, +1 Sci + invoque Virgile" },
+  nat_carthage_1_ill: { id: "nat_carthage_1_ill", name: "Temple de Tanit", icon: "⭐", cost: 32, civ: "carthage", wonder: "national", era: 1, food: 1, prod: 1, gold: 2, sci: 1, greatPersonId: "gp_carthage_1", desc: "Merveille Illustre Carthage (Ère 1) : +1 Nourr, +1 Prod, +2 Or, +1 Sci + invoque Magon le Navigateur" },
+  nat_carthage_2_ill: { id: "nat_carthage_2_ill", name: "Nécropole de Salammbô", icon: "⭐", cost: 44, civ: "carthage", wonder: "national", era: 2, food: 1, prod: 1, gold: 3, sci: 1, greatPersonId: "gp_carthage_2", desc: "Merveille Illustre Carthage (Ère 2) : +1 Nourr, +1 Prod, +3 Or, +1 Sci + invoque Magon l'Agronome" },
+  nat_carthage_3_ill: { id: "nat_carthage_3_ill", name: "Temple d'Eshmoun", icon: "⭐", cost: 58, civ: "carthage", wonder: "national", era: 3, food: 1, prod: 1, gold: 3, sci: 1, greatPersonId: "gp_carthage_3", desc: "Merveille Illustre Carthage (Ère 3) : +1 Nourr, +1 Prod, +3 Or, +1 Sci + invoque Hamilcar Barca" },
+  nat_carthage_4_ill: { id: "nat_carthage_4_ill", name: "Arsenal de Malqa", icon: "⭐", cost: 72, civ: "carthage", wonder: "national", era: 4, food: 1, prod: 1, gold: 4, sci: 1, greatPersonId: "gp_carthage_4", desc: "Merveille Illustre Carthage (Ère 4) : +1 Nourr, +1 Prod, +4 Or, +1 Sci + invoque Hasdrubal" },
+  nat_gaul_1_ill: { id: "nat_gaul_1_ill", name: "Cairn de Carnac", icon: "⭐", cost: 32, civ: "gaul", wonder: "national", era: 1, food: 1, prod: 2, gold: 0, sci: 1, greatPersonId: "gp_gaul_1", desc: "Merveille Illustre Gaule (Ère 1) : +1 Nourr, +2 Prod, +1 Sci + invoque Diviciacos" },
+  nat_gaul_2_ill: { id: "nat_gaul_2_ill", name: "Néméton de Lutèce", icon: "⭐", cost: 44, civ: "gaul", wonder: "national", era: 2, food: 1, prod: 3, gold: 0, sci: 1, greatPersonId: "gp_gaul_2", desc: "Merveille Illustre Gaule (Ère 2) : +1 Nourr, +3 Prod, +1 Sci + invoque Ambiorix" },
+  nat_gaul_3_ill: { id: "nat_gaul_3_ill", name: "Atelier de Gergovie", icon: "⭐", cost: 58, civ: "gaul", wonder: "national", era: 3, food: 1, prod: 3, gold: 0, sci: 1, greatPersonId: "gp_gaul_3", desc: "Merveille Illustre Gaule (Ère 3) : +1 Nourr, +3 Prod, +1 Sci + invoque Dumnorix" },
+  nat_gaul_4_ill: { id: "nat_gaul_4_ill", name: "Salle des Bardes", icon: "⭐", cost: 72, civ: "gaul", wonder: "national", era: 4, food: 1, prod: 4, gold: 0, sci: 1, greatPersonId: "gp_gaul_4", desc: "Merveille Illustre Gaule (Ère 4) : +1 Nourr, +4 Prod, +1 Sci + invoque Lucterius" },
+  nat_greece_1_ill: { id: "nat_greece_1_ill", name: "Temple d'Héra", icon: "⭐", cost: 32, civ: "greece", wonder: "national", era: 1, food: 1, prod: 1, gold: 0, sci: 2, greatPersonId: "gp_greece_1", desc: "Merveille Illustre Grèce (Ère 1) : +1 Nourr, +1 Prod, +2 Sci + invoque Hésiode" },
+  nat_greece_2_ill: { id: "nat_greece_2_ill", name: "Agora d'Athènes", icon: "⭐", cost: 44, civ: "greece", wonder: "national", era: 2, food: 1, prod: 1, gold: 0, sci: 3, greatPersonId: "gp_greece_2", desc: "Merveille Illustre Grèce (Ère 2) : +1 Nourr, +1 Prod, +3 Sci + invoque Sappho" },
+  nat_greece_3_ill: { id: "nat_greece_3_ill", name: "Stade d'Olympie", icon: "⭐", cost: 58, civ: "greece", wonder: "national", era: 3, food: 1, prod: 1, gold: 0, sci: 3, greatPersonId: "gp_greece_3", desc: "Merveille Illustre Grèce (Ère 3) : +1 Nourr, +1 Prod, +3 Sci + invoque Socrate" },
+  nat_greece_4_ill: { id: "nat_greece_4_ill", name: "Stoa Poikilè", icon: "⭐", cost: 72, civ: "greece", wonder: "national", era: 4, food: 1, prod: 1, gold: 0, sci: 4, greatPersonId: "gp_greece_4", desc: "Merveille Illustre Grèce (Ère 4) : +1 Nourr, +1 Prod, +4 Sci + invoque Platon" },
+  nat_egypt_1_ill: { id: "nat_egypt_1_ill", name: "Temple d'Héliopolis", icon: "⭐", cost: 32, civ: "egypt", wonder: "national", era: 1, food: 2, prod: 1, gold: 0, sci: 1, greatPersonId: "gp_egypt_1", desc: "Merveille Illustre Égypte (Ère 1) : +2 Nourr, +1 Prod, +1 Sci + invoque Imhotep" },
+  nat_egypt_2_ill: { id: "nat_egypt_2_ill", name: "Salle des Scribes", icon: "⭐", cost: 44, civ: "egypt", wonder: "national", era: 2, food: 3, prod: 1, gold: 0, sci: 1, greatPersonId: "gp_egypt_2", desc: "Merveille Illustre Égypte (Ère 2) : +3 Nourr, +1 Prod, +1 Sci + invoque Néfertiti" },
+  nat_egypt_3_ill: { id: "nat_egypt_3_ill", name: "Observatoire de Thèbes", icon: "⭐", cost: 58, civ: "egypt", wonder: "national", era: 3, food: 3, prod: 1, gold: 0, sci: 1, greatPersonId: "gp_egypt_3", desc: "Merveille Illustre Égypte (Ère 3) : +3 Nourr, +1 Prod, +1 Sci + invoque Manéthon" },
+  w_victory_science: { id: "w_victory_science", name: "Grand Observatoire Universel", icon: "🔬", cost: 120, wonder: "victory", food: 0, prod: 0, gold: 0, sci: 0, def: 0, desc: "Merveille Scientifique : débloquée après les 48 technologies. Offre la victoire scientifique." },
+  w_victory_trade: { id: "w_victory_trade", name: "Grand Emporium du Monde", icon: "🪙", cost: 120, wonder: "victory", food: 0, prod: 0, gold: 0, sci: 0, def: 0, desc: "Merveille du Commerce : constructible tant que vous générez au moins 80 % du commerce mondial." },
+  nat_egypt_4_ill: { id: "nat_egypt_4_ill", name: "Sérapéum", icon: "⭐", cost: 72, civ: "egypt", wonder: "national", era: 4, food: 4, prod: 1, gold: 0, sci: 1, greatPersonId: "gp_egypt_4", desc: "Merveille Illustre Égypte (Ère 4) : +4 Nourr, +1 Prod, +1 Sci + invoque Hypatie" },
+};
+
+export const TECHS: TechDef[] = [
+  { id: "agriculture", name: "Agriculture", era: 1, cost: 30, req: [], desc: "Débloque Ferme, Grenier & Pyramides" },
+  { id: "roads", name: "Routes", era: 1, cost: 34, req: [], desc: "Débloque la Route (déplacement ×2, sans Or seul)" },
+  { id: "mining", name: "Mines & Carrières", era: 1, cost: 38, req: [], desc: "Débloque Mine, Carrière & Atelier (+3P)" },
+  { id: "pottery", name: "Poterie", era: 1, cost: 42, req: [], desc: "Débloque Plantation & Sanctuaire (+2Or +1N). Débloque Citerne (+2 Hygiène)", greatPersonId: "gp_thales" },
+  { id: "husbandry", name: "Élevage", era: 1, cost: 46, req: ["agriculture"], desc: "Débloque Pâturage & Cavalerie" },
+  { id: "sailing", name: "Navigation côtière", era: 1, cost: 50, req: [], desc: "Galère, Port, Pêcherie ; embarquement en mer côtière" },
+  { id: "archery", name: "Tir à l'arc", era: 1, cost: 54, req: [], desc: "Débloque Archer (portée 2)", greatPersonId: "gp_sunzi" },
+  { id: "oral", name: "Tradition orale", era: 1, cost: 58, req: [], desc: "+1 Sci dans chaque ville", greatPersonId: "gp_homer", bonus: [0,0,0,1] },
+  { id: "fishing", name: "Pêche", era: 1, cost: 62, req: [], desc: "+1 Nourr dans chaque ville", bonus: [1,0,0,0] },
+  { id: "weaving", name: "Tissage", era: 1, cost: 66, req: ["husbandry"], desc: "+1 Or dans chaque ville", bonus: [0,0,1,0] },
+  { id: "woodwork", name: "Travail du bois", era: 1, cost: 70, req: ["mining"], desc: "+1 Prod dans chaque ville", bonus: [0,1,0,0] },
+  { id: "rituals", name: "Rituels funéraires", era: 1, cost: 74, req: ["pottery"], desc: "+1 Nourr dans chaque ville", bonus: [1,0,0,0] },
+  { id: "trade_routes", name: "Routes commerciales", era: 2, cost: 78, req: ["roads"], desc: "Revenus d'Or sur les routes reliant 2 villes" },
+  { id: "bronze", name: "Travail du bronze", era: 2, cost: 82, req: ["mining"], desc: "Débloque Caserne, Lancier, Hoplite ★" },
+  { id: "masonry", name: "Maçonnerie", era: 2, cost: 86, req: ["mining"], desc: "Débloque Remparts (+4 DÉF) & Scierie", greatPersonId: "gp_euclid" },
+  { id: "writing", name: "Écriture", era: 2, cost: 90, req: ["pottery"], desc: "Débloque Bibliothèque (+3 Sci) & Bibl. d'Alexandrie", greatPersonId: "gp_herodotus" },
+  { id: "wheel", name: "La Roue", era: 2, cost: 94, req: ["husbandry"], desc: "Débloque Char de guerre ★ & routes rapides" },
+  { id: "trade", name: "Commerce", era: 2, cost: 98, req: ["sailing"], desc: "Débloque Marché (+4 Or) & Cothon ★" },
+  { id: "calendar", name: "Calendrier", era: 2, cost: 102, req: ["pottery"], desc: "Débloque Temple & Nilomètre ★", greatPersonId: "gp_hippocrates" },
+  { id: "shipbuilding", name: "Construction navale", era: 2, cost: 106, req: ["sailing"], desc: "Embarquement et Galères en haute mer" },
+  { id: "irrigation", name: "Irrigation", era: 2, cost: 110, req: ["agriculture"], desc: "+1 Nourr dans chaque ville. Débloque Latrines publiques (+2 Hygiène)", bonus: [1,0,0,0] },
+  { id: "law", name: "Droit coutumier", era: 2, cost: 114, req: ["writing"], desc: "+1 Or dans chaque ville", bonus: [0,0,1,0] },
+  { id: "astronomy", name: "Astronomie", era: 2, cost: 118, req: ["calendar"], desc: "+1 Sci dans chaque ville", bonus: [0,0,0,1] },
+  { id: "drill", name: "Entraînement militaire", era: 2, cost: 122, req: ["bronze"], desc: "+1 ATT des unités militaires" },
+  { id: "iron", name: "Travail du fer", era: 3, cost: 126, req: ["bronze"], desc: "Débloque Forge, Légionnaire/Éléphant/Gaul. ★" },
+  { id: "engineering", name: "Ingénierie", era: 3, cost: 130, req: ["masonry","wheel"], desc: "Débloque Amphithéâtre, Aqueduc ★ & Catapulte", greatPersonId: "gp_archimedes" },
+  { id: "philosophy", name: "Philosophie", era: 3, cost: 134, req: ["writing"], desc: "Débloque Académie (+5 Sci), Acropole ★ & +2 Sci/ville", greatPersonId: "gp_eratosthenes" },
+  { id: "currency", name: "Monnaie", era: 3, cost: 138, req: ["trade"], desc: "Débloque Forum (+4Or +3Sci) & +2 Or/ville", greatPersonId: "gp_ptolemy" },
+  { id: "horseback", name: "Équitation", era: 3, cost: 142, req: ["husbandry","wheel"], desc: "+1 ATT Cavalerie, Éléphant & Char" },
+  { id: "mathematics", name: "Mathématiques", era: 3, cost: 146, req: ["astronomy"], desc: "+2 Sci dans chaque ville", bonus: [0,0,0,2] },
+  { id: "medicine", name: "Médecine", era: 3, cost: 150, req: ["calendar"], desc: "+2 Nourr dans chaque ville", bonus: [2,0,0,0] },
+  { id: "hydraulics", name: "Hydraulique", era: 3, cost: 154, req: ["irrigation"], desc: "+1 Nourr, +1 Prod dans chaque ville", bonus: [1,1,0,0] },
+  { id: "banking", name: "Banque", era: 3, cost: 158, req: ["currency"], desc: "+2 Or dans chaque ville", bonus: [0,0,2,0] },
+  { id: "citizenship", name: "Citoyenneté", era: 3, cost: 162, req: ["law"], desc: "+1 Sci, +1 Or dans chaque ville. Débloque Service de voirie (+2 Hygiène)", bonus: [0,0,1,1] },
+  { id: "siege", name: "Poliorcétique", era: 3, cost: 166, req: ["iron"], desc: "+1 ATT des unités militaires" },
+  { id: "agriculture2", name: "Rotation des cultures", era: 3, cost: 170, req: ["irrigation"], desc: "+1 Nourr dans chaque ville", bonus: [1,0,0,0] },
+  { id: "tactics", name: "Tactique militaire", era: 4, cost: 174, req: ["iron"], desc: "+1 ATT toutes unités militaires", greatPersonId: "gp_apollodorus" },
+  { id: "fortification", name: "Fortifications", era: 4, cost: 178, req: ["engineering"], desc: "Débloque Oppidum ★ & +3 DÉF villes", greatPersonId: "gp_vitruvius" },
+  { id: "navigation", name: "Haute mer", era: 4, cost: 182, req: ["trade"], desc: "Galères en haute mer & +1 MOUV naval" },
+  { id: "administration", name: "Administration", era: 4, cost: 186, req: ["currency","philosophy"], desc: "+20% Or & Production dans l'empire", greatPersonId: "gp_galen" },
+  { id: "imperialism", name: "Impérialisme", era: 4, cost: 190, req: ["tactics","administration"], desc: "+2 ATT global & +20% Science" },
+  { id: "concrete", name: "Béton", era: 4, cost: 194, req: ["engineering"], desc: "+2 Prod dans chaque ville. Débloque Château d'eau (+2 Hygiène)", bonus: [0,2,0,0] },
+  { id: "census", name: "Recensement", era: 4, cost: 198, req: ["citizenship"], desc: "+2 Or dans chaque ville", bonus: [0,0,2,0] },
+  { id: "medicine2", name: "Santé publique", era: 4, cost: 202, req: ["medicine"], desc: "+2 Nourr dans chaque ville. Débloque Dispensaire impérial (+2 Hygiène)", bonus: [2,0,0,0] },
+  { id: "geography", name: "Géographie", era: 4, cost: 206, req: ["navigation"], desc: "+2 Sci dans chaque ville", bonus: [0,0,0,2] },
+  { id: "logistics", name: "Logistique militaire", era: 4, cost: 210, req: ["tactics"], desc: "+1 ATT des unités militaires" },
+  { id: "jurisprudence", name: "Jurisprudence", era: 4, cost: 214, req: ["citizenship"], desc: "+1 Sci, +1 Or dans chaque ville", bonus: [0,0,1,1] },
+  { id: "metallurgy", name: "Métallurgie avancée", era: 4, cost: 218, req: ["iron"], desc: "+2 Prod dans chaque ville", bonus: [0,2,0,0] },
+];
+
+export const GREAT_PEOPLE: Record<string, GreatPerson> = {
+  gp_homer: { id: "gp_homer", name: "Homère", food: 1, prod: 0, gold: 0, sci: 3, atk: 0, def: 0, trade: 0 },
+  gp_thales: { id: "gp_thales", name: "Thalès", food: 0, prod: 1, gold: 0, sci: 3, atk: 0, def: 0, trade: 0, hygiene: 3 },
+  gp_sunzi: { id: "gp_sunzi", name: "Sun Tzu", food: 0, prod: 0, gold: 0, sci: 1, atk: 2, def: 1, trade: 0, canMergeArmy: true, army: { atk: 3, def: 2, mov: 1, hp: 0 } },
+  gp_hippocrates: { id: "gp_hippocrates", name: "Hippocrate", food: 4, prod: 0, gold: 0, sci: 2, atk: 0, def: 0, trade: 0, hygiene: 5 },
+  gp_herodotus: { id: "gp_herodotus", name: "Hérodote", food: 0, prod: 0, gold: 2, sci: 3, atk: 0, def: 0, trade: 1, canMergeArmy: true, army: { atk: 2, def: 1, mov: 1, hp: 0 } },
+  gp_euclid: { id: "gp_euclid", name: "Euclide", food: 0, prod: 3, gold: 0, sci: 3, atk: 0, def: 0, trade: 0, hygiene: 3 },
+  gp_archimedes: { id: "gp_archimedes", name: "Archimède", food: 0, prod: 5, gold: 0, sci: 2, atk: 0, def: 2, trade: 0, hygiene: 4, canMergeArmy: true, army: { atk: 4, def: 1, mov: 0, hp: 10 } },
+  gp_eratosthenes: { id: "gp_eratosthenes", name: "Ératosthène", food: 0, prod: 0, gold: 2, sci: 4, atk: 0, def: 0, trade: 2, hygiene: 3 },
+  gp_ptolemy: { id: "gp_ptolemy", name: "Ptolémée", food: 0, prod: 0, gold: 3, sci: 5, atk: 0, def: 0, trade: 0, hygiene: 3 },
+  gp_galen: { id: "gp_galen", name: "Galien", food: 6, prod: 0, gold: 0, sci: 3, atk: 0, def: 0, trade: 0, hygiene: 5 },
+  gp_vitruvius: { id: "gp_vitruvius", name: "Vitruve", food: 0, prod: 6, gold: 0, sci: 0, atk: 0, def: 3, trade: 0, hygiene: 5 },
+  gp_apollodorus: { id: "gp_apollodorus", name: "Apollodore", food: 0, prod: 4, gold: 2, sci: 0, atk: 2, def: 2, trade: 0, hygiene: 4, canMergeArmy: true, army: { atk: 2, def: 3, mov: 0, hp: 15 } },
+  gp_atlas: { id: "gp_atlas", name: "Atlas d'Atlantide", food: 0, prod: 4, gold: 4, sci: 4, atk: 0, def: 0, trade: 0, hygiene: 4, canMergeArmy: true, army: { atk: 4, def: 2, mov: 0, hp: 20 } },
+  gp_era2: { id: "gp_era2", name: "Dédale, pionnier de l'ère", food: 0, prod: 3, gold: 1, sci: 2, atk: 0, def: 0, trade: 0, hygiene: 3 },
+  gp_era3: { id: "gp_era3", name: "Pythagore, pionnier de l'ère", food: 0, prod: 2, gold: 1, sci: 4, atk: 0, def: 0, trade: 0, hygiene: 3 },
+  gp_era4: { id: "gp_era4", name: "Strabon, pionnier de l'ère", food: 0, prod: 2, gold: 3, sci: 4, atk: 0, def: 0, trade: 2 },
+  gp_rome_1: { id: "gp_rome_1", name: "Numa Pompilius", food: 0, prod: 3, gold: 0, sci: 0, atk: 1, def: 0, trade: 0, canMergeArmy: true, army: { atk: 2, def: 3, mov: 0, hp: 10 } },
+  gp_rome_2: { id: "gp_rome_2", name: "Cincinnatus", food: 0, prod: 4, gold: 0, sci: 0, atk: 1, def: 0, trade: 0, canMergeArmy: true, army: { atk: 3, def: 2, mov: 1, hp: 0 } },
+  gp_rome_3: { id: "gp_rome_3", name: "Scipion l'Africain", food: 0, prod: 5, gold: 0, sci: 0, atk: 2, def: 0, trade: 0, canMergeArmy: true, army: { atk: 4, def: 2, mov: 1, hp: 10 } },
+  gp_rome_4: { id: "gp_rome_4", name: "Virgile", food: 0, prod: 6, gold: 0, sci: 0, atk: 2, def: 0, trade: 0 },
+  gp_carthage_1: { id: "gp_carthage_1", name: "Magon le Navigateur", food: 0, prod: 0, gold: 3, sci: 0, atk: 0, def: 0, trade: 1, canMergeArmy: true, army: { atk: 2, def: 1, mov: 2, hp: 0 } },
+  gp_carthage_2: { id: "gp_carthage_2", name: "Magon l'Agronome", food: 0, prod: 0, gold: 4, sci: 0, atk: 0, def: 0, trade: 2, hygiene: 3 },
+  gp_carthage_3: { id: "gp_carthage_3", name: "Hamilcar Barca", food: 0, prod: 0, gold: 5, sci: 0, atk: 0, def: 0, trade: 2, canMergeArmy: true, army: { atk: 4, def: 1, mov: 1, hp: 10 } },
+  gp_carthage_4: { id: "gp_carthage_4", name: "Hasdrubal", food: 0, prod: 0, gold: 6, sci: 0, atk: 0, def: 0, trade: 3, canMergeArmy: true, army: { atk: 3, def: 2, mov: 1, hp: 0 } },
+  gp_gaul_1: { id: "gp_gaul_1", name: "Diviciacos", food: 2, prod: 0, gold: 0, sci: 0, atk: 1, def: 2, trade: 0, canMergeArmy: true, army: { atk: 2, def: 2, mov: 1, hp: 5 } },
+  gp_gaul_2: { id: "gp_gaul_2", name: "Ambiorix", food: 3, prod: 0, gold: 0, sci: 0, atk: 1, def: 3, trade: 0, canMergeArmy: true, army: { atk: 3, def: 2, mov: 1, hp: 0 } },
+  gp_gaul_3: { id: "gp_gaul_3", name: "Dumnorix", food: 4, prod: 0, gold: 0, sci: 0, atk: 1, def: 4, trade: 0, canMergeArmy: true, army: { atk: 3, def: 1, mov: 1, hp: 5 } },
+  gp_gaul_4: { id: "gp_gaul_4", name: "Lucterius", food: 5, prod: 0, gold: 0, sci: 0, atk: 1, def: 5, trade: 0, canMergeArmy: true, army: { atk: 4, def: 0, mov: 0, hp: 20 } },
+  gp_greece_1: { id: "gp_greece_1", name: "Hésiode", food: 0, prod: 0, gold: 1, sci: 3, atk: 0, def: 0, trade: 0 },
+  gp_greece_2: { id: "gp_greece_2", name: "Sappho", food: 0, prod: 0, gold: 1, sci: 4, atk: 0, def: 0, trade: 0 },
+  gp_greece_3: { id: "gp_greece_3", name: "Socrate", food: 0, prod: 0, gold: 1, sci: 5, atk: 0, def: 0, trade: 0, hygiene: 3 },
+  gp_greece_4: { id: "gp_greece_4", name: "Platon", food: 0, prod: 0, gold: 1, sci: 6, atk: 0, def: 0, trade: 0, hygiene: 3 },
+  gp_egypt_1: { id: "gp_egypt_1", name: "Imhotep", food: 3, prod: 0, gold: 1, sci: 0, atk: 0, def: 0, trade: 0, hygiene: 5 },
+  gp_egypt_2: { id: "gp_egypt_2", name: "Néfertiti", food: 4, prod: 0, gold: 2, sci: 0, atk: 0, def: 0, trade: 0, canMergeArmy: true, army: { atk: 2, def: 2, mov: 0, hp: 10 } },
+  gp_egypt_3: { id: "gp_egypt_3", name: "Manéthon", food: 5, prod: 0, gold: 2, sci: 0, atk: 0, def: 0, trade: 0, hygiene: 3 },
+  gp_egypt_4: { id: "gp_egypt_4", name: "Hypatie", food: 6, prod: 0, gold: 3, sci: 0, atk: 0, def: 0, trade: 0, hygiene: 4 },
+};
+
+export const SPECS: Record<SpecId, { name: string; desc: string }> = {
+  agri: { name: "Essor agricole", desc: "+15 % Nourriture dans toutes les villes" },
+  build: { name: "Grands bâtisseurs", desc: "+15 % Production dans toutes les villes" },
+  trade: { name: "Réseaux marchands", desc: "+20 % Or total" },
+  learn: { name: "Académies savantes", desc: "+15 % Science totale" },
+  war: { name: "Doctrine martiale", desc: "+1 ATT à toutes les unités militaires" },
+  explore: { name: "Exploration & Logistique", desc: "+1 MOUV aux unités civiles et +1 vision aux unités" },
+};
+
+export const TECH_MAP: Record<string, TechDef> = Object.fromEntries(TECHS.map((t) => [t.id, t]));
+export const CIV_IDS: CivId[] = ["rome", "carthage", "gaul", "greece", "egypt"];
+export const ALL_CIVS: CivId[] = [...CIV_IDS, "vandals"];
+export const ERA_NAMES: Record<number, string> = { 1: "Ère I — Archaïque", 2: "Ère II — Classique", 3: "Ère III — République", 4: "Ère IV — Empire" };
+
+// ─── HEX GEOMETRY (odd-r offset, pointy-top) ────────────────────────────────
+export const idx = (q: number, r: number): number => r * MAP_W + q;
+export const inBounds = (q: number, r: number): boolean => q >= 0 && q < MAP_W && r >= 0 && r < MAP_H;
+export const hexToPixel = (q: number, r: number): [number, number] => {
+  const x = HEX_R * Math.sqrt(3) * (q + 0.5 * (r & 1));
+  const y = HEX_R * 1.5 * r;
+  return [x, y];
+};
+export const hexDist = (q1: number, r1: number, q2: number, r2: number): number => {
+  const x1 = q1 - ((r1 - (r1 & 1)) >> 1), z1 = r1, y1 = -x1 - z1;
+  const x2 = q2 - ((r2 - (r2 & 1)) >> 1), z2 = r2, y2 = -x2 - z2;
+  return Math.max(Math.abs(x1 - x2), Math.abs(y1 - y2), Math.abs(z1 - z2));
+};
+export const neighbors = (q: number, r: number): [number, number][] => {
+  const odd = r & 1;
+  const d: [number, number][] = odd
+    ? [[1,0],[1,-1],[0,-1],[-1,0],[0,1],[1,1]]
+    : [[1,0],[0,-1],[-1,-1],[-1,0],[-1,1],[0,1]];
+  return d.map(([dq, dr]): [number, number] => [q + dq, r + dr]).filter(([nq, nr]) => inBounds(nq, nr));
+};
+
+// ─── MEDITERRANEAN MAP GENERATOR (56×36) ────────────────────────────────────
+export function seededRand(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+}
+
+export function generateMap(seed = 753): Tile[] {
+  const rng = seededRand(seed);
+  const inEllipse = (q: number, r: number, cx: number, cy: number, rx: number, ry: number, ang = 0): boolean => {
+    const dx = q - cx, dy = r - cy, c = Math.cos(ang), s = Math.sin(ang);
+    const x = dx * c + dy * s, y = -dx * s + dy * c;
+    return (x * x) / (rx * rx) + (y * y) / (ry * ry) <= 1;
+  };
+  const europe = (q: number, r: number): boolean => {
+    if (q < 9) return false;
+    if (r <= 2 && q >= 14) return true;
+    return inEllipse(q,r,17,18,8,9,0.1) || inEllipse(q,r,28,9,12,9,-0.1) || inEllipse(q,r,41,7,11,6.5)
+      || inEllipse(q,r,42,19,4.8,10,-0.42) || inEllipse(q,r,47,26,3,3,0.3) || inEllipse(q,r,42,31,3,1.8)
+      || inEllipse(q,r,34,23,1.8,3.2) || inEllipse(q,r,34,17,1.3,2) || inEllipse(q,r,55,12,9,8,0.1)
+      || inEllipse(q,r,58,25,5.2,6.5,-0.2) || inEllipse(q,r,62,34,3.5,1.2) || inEllipse(q,r,71,19,10,8)
+      || inEllipse(q,r,64,13,4,2) || (q >= 73 && r >= 19 && r <= 43);
+  };
+  const africa = (q: number, r: number): boolean => q >= 8 && ((r >= 38 && q <= 39) || inEllipse(q,r,35,36,5.5,4) || r >= 42 || inEllipse(q,r,70,43,7,5));
+  const africaMask = Array.from({ length: MAP_W * MAP_H }, (_: unknown, i: number) => africa(i % MAP_W, Math.floor(i / MAP_W)));
+  const landMask = Array.from({ length: MAP_W * MAP_H }, (_: unknown, i: number) => {
+    const q = i % MAP_W, r = Math.floor(i / MAP_W);
+    if (isAtlantis(q, r) || africaMask[i]) return true;
+    if (!europe(q, r)) return false;
+    if (q >= 73) return true; // seul passage terrestre : Anatolie, Levant, Sinaï
+    for (let dr = -2; dr <= 2; dr++) for (let dq = -2; dq <= 2; dq++) {
+      if (inBounds(q + dq, r + dr) && hexDist(q, r, q + dq, r + dr) <= 2 && africaMask[idx(q + dq, r + dr)]) return false;
+    }
+    return true;
+  });
+  const tiles: Tile[] = [];
+  const riverSet = new Set<number>();
+  const toX = (x: number): number => Math.round(9 + x * 70 / 55);
+  const toY = (y: number): number => Math.round(y * 51 / 35);
+  const addRiver = (pts: [number, number][]) => {
+    for (let k = 0; k < pts.length - 1; k++) {
+      const [ax, ay] = [toX(pts[k][0]), toY(pts[k][1])], [bx, by] = [toX(pts[k + 1][0]), toY(pts[k + 1][1])];
+      let x = ax, y = ay;
+      riverSet.add(idx(x, y));
+      for (let guard = 0; (x !== bx || y !== by) && guard < 100; guard++) {
+        const next = neighbors(x, y).sort((a: [number, number], b: [number, number]) => Math.hypot(a[0] - bx, a[1] - by) - Math.hypot(b[0] - bx, b[1] - by))[0];
+        if (!next) break;
+        [x, y] = next;
+        riverSet.add(idx(x, y));
+      }
+    }
+  };
+  // Pô, Tibre, Rhône, Nil
+  addRiver([[22,8],[27,8]]);
+  addRiver([[25,11],[26,13],[26,14],[25,15]]);
+  addRiver([[16,3],[16,9]]);
+  addRiver([[48,29],[48,35]]);
+
+  for (let R = 0; R < MAP_H; R++) {
+    for (let Q = 0; Q < MAP_W; Q++) {
+      const i = idx(Q, R);
+      const q = (Q - 9) * 55 / 70, r = R * 35 / 51;
+      let terrain: TerrainId = "ocean";
+      if (!landMask[i]) {
+        const adjLand = neighbors(Q, R).some(([nq, nr]) => landMask[idx(nq, nr)]);
+        terrain = adjLand ? "coast" : "ocean";
+      } else if (isAtlantis(Q, R)) {
+        terrain = "plains";
+      } else {
+        const n = rng();
+        const isAlps = (r >= 5 && r <= 7 && q >= 19 && q <= 29) || (r >= 10 && r <= 12 && q >= 4 && q <= 12);
+        const isApennines = q >= 25 && q <= 28 && r >= 11 && r <= 16 && n < 0.25;
+        if (riverSet.has(i)) terrain = "river_valley";
+        else if (isAlps && n < 0.65) terrain = "mountains";
+        else if (isApennines) terrain = "hills";
+        else if (africaMask[i] && r >= 29 && q >= 25 && q <= 45) terrain = n < 0.7 ? "desert" : "hills";
+        else if (africaMask[i] && r >= 28 && q >= 46) terrain = Math.abs(q - 48) <= 1 ? "river_valley" : "desert";
+        else if (r <= 11 && q <= 22) terrain = n < 0.45 ? "forest" : n < 0.7 ? "plains" : "hills";
+        else if (q >= 35 && q <= 43 && r >= 14 && r <= 22) terrain = n < 0.45 ? "hills" : n < 0.75 ? "plains" : "forest";
+        else if (n < 0.08) terrain = "marsh";
+        else if (n < 0.26) terrain = "hills";
+        else if (n < 0.46) terrain = "forest";
+        else terrain = "plains";
+      }
+      tiles.push({ q: Q, r: R, terrain, river: riverSet.has(i) && landMask[i] });
+    }
+  }
+
+  for (const cid of CIV_IDS) {
+    const [sq, sr] = CIVS[cid].start;
+    tiles[idx(sq, sr)].terrain = cid === "egypt" || cid === "rome" ? "river_valley" : "plains";
+    const nb = neighbors(sq, sr)[0];
+    if (nb) {
+      const t = tiles[idx(nb[0], nb[1])];
+      if (TERRAINS[t.terrain].impassable) t.terrain = "plains";
+    }
+  }
+
+  for (const t of tiles) {
+    const v = rng();
+    if (t.terrain === "coast" && v < 0.09) t.res = "fish";
+    else if (t.terrain === "plains" || t.terrain === "river_valley") {
+      if (v < 0.07) t.res = "wheat";
+      else if (v < 0.11) t.res = "wine";
+      else if (v < 0.14) t.res = "horses";
+    } else if (t.terrain === "hills") {
+      if (v < 0.11) t.res = "iron";
+      else if (v < 0.17) t.res = "marble";
+      else if (v < 0.21) t.res = "gold_ore";
+    } else if (t.terrain === "forest" && v < 0.09) t.res = "timber";
+  }
+
+  ATLANTIS.forEach(([q, r]: [number, number], k: number) => { tiles[idx(q, r)].poi = k === 3 ? "atlantis" : "ruin"; });
+  const farFromSpawns = (q: number, r: number, minD = 4): boolean =>
+    CIV_IDS.every((cid) => hexDist(q, r, CIVS[cid].start[0], CIVS[cid].start[1]) >= minD);
+  const place = (cands: Tile[], count: number, kind: "ruin" | "wreck" | "barb_camp") => {
+    for (let k = 0; k < count && cands.length > 0; k++) {
+      const j = Math.floor(rng() * cands.length);
+      const pick = cands[j];
+      cands[j] = cands[cands.length - 1];
+      cands.pop();
+      if (!pick.poi) pick.poi = kind;
+    }
+  };
+  place(tiles.filter((t) => TERRAINS[t.terrain].water && (t.terrain === "coast" || (t.q + t.r) % 3 === 0) && farFromSpawns(t.q, t.r, 4)), 22, "wreck");
+
+  const land = (t: Tile): boolean => !isAtlantis(t.q, t.r) && !TERRAINS[t.terrain].water && !TERRAINS[t.terrain].impassable;
+  const camps: Tile[] = [];
+  const campFree = (t: Tile, spacing: number): boolean =>
+    land(t) && !t.poi && farFromSpawns(t.q, t.r, 5) && camps.every((c) => hexDist(c.q, c.r, t.q, t.r) >= spacing);
+  const addCamp = (t: Tile) => { t.poi = "barb_camp"; camps.push(t); };
+
+  // Trois campements accessibles par voie terrestre autour de chaque civilisation.
+  for (const cid of CIV_IDS) {
+    const [sq, sr] = CIVS[cid].start;
+    const seen = new Set<number>([idx(sq, sr)]);
+    const queue: [number, number][] = [[sq, sr]];
+    const reachable: Tile[] = [];
+    for (let k = 0; k < queue.length; k++) {
+      const [q, r] = queue[k];
+      for (const [nq, nr] of neighbors(q, r)) {
+        const i = idx(nq, nr), d = hexDist(sq, sr, nq, nr);
+        if (seen.has(i) || d > 12 || !land(tiles[i])) continue;
+        seen.add(i);
+        queue.push([nq, nr]);
+        if (d >= 6) reachable.push(tiles[i]);
+      }
+    }
+    let nearby = camps.filter((c) => hexDist(c.q, c.r, sq, sr) >= 6 && hexDist(c.q, c.r, sq, sr) <= 12 && seen.has(idx(c.q, c.r))).length;
+    for (const spacing of [3, 2, 1]) {
+      while (nearby < 3) {
+        const options = reachable.filter((t) => campFree(t, spacing));
+        if (!options.length) break;
+        addCamp(options[Math.floor(rng() * options.length)]);
+        nearby++;
+      }
+    }
+  }
+
+  const spread = (count: number, kind: "ruin" | "barb_camp", allowed: (t: Tile) => boolean) => {
+    const regions: Tile[][] = Array.from({ length: 40 }, () => []);
+    for (const t of tiles) {
+      if (!allowed(t)) continue;
+      const cx = Math.min(7, Math.floor(t.q / 10)), cy = Math.min(4, Math.floor(t.r / 10.4));
+      regions[cy * 8 + cx].push(t);
+    }
+    for (const region of regions) {
+      for (let i = region.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [region[i], region[j]] = [region[j], region[i]];
+      }
+    }
+    let placed = 0;
+    while (placed < count) {
+      const order = regions.map((_: Tile[], i: number) => i);
+      for (let i = order.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [order[i], order[j]] = [order[j], order[i]];
+      }
+      let any = false;
+      for (const i of order) {
+        if (placed >= count) break;
+        const region = regions[i];
+        while (region.length) {
+          const t = region.pop()!;
+          if (!allowed(t)) continue;
+          if (kind === "barb_camp") addCamp(t); else t.poi = kind;
+          placed++; any = true;
+          break;
+        }
+      }
+      if (!any) break;
+    }
+  };
+  spread(39 - camps.length, "barb_camp", (t) => campFree(t, 3));
+  if (camps.length < 39) spread(39 - camps.length, "barb_camp", (t) => campFree(t, 1));
+  // 165 ruines + les 3 ruines d'Atlantide = 168.
+  spread(165, "ruin", (t) => land(t) && !t.poi && farFromSpawns(t.q, t.r, 3));
+  return tiles;
+}
+
+// ─── GAME HELPERS ───────────────────────────────────────────────────────────
+let uidCounter = 1;
+export const nextId = (p: string): string => `${p}_${uidCounter++}`;
+
+export const factionColor = (id: FactionId): string => (id === "barbarian" ? "#7B241C" : CIVS[id].color);
+export const factionName = (id: FactionId): string => (id === "barbarian" ? "Barbares" : CIVS[id].name);
+
+export function eraTechCount(civ: CivState, era: number): number {
+  return TECHS.filter((t) => t.era === era && civ.techs.includes(t.id)).length;
+}
+export function getCivEra(civ: CivState): 1 | 2 | 3 | 4 {
+  let era: 1 | 2 | 3 | 4 = 1;
+  while (era < 4 && eraTechCount(civ, era) >= 12) era = (era + 1) as 1 | 2 | 3 | 4;
+  return era;
+}
+export function canResearch(civ: CivState, t: TechDef): boolean {
+  return !civ.techs.includes(t.id) && t.era <= getCivEra(civ) && t.req.every((r) => civ.techs.includes(r));
+}
+export function nextResearch(civ: CivState): TechDef | undefined {
+  return TECHS.find((t) => canResearch(civ, t));
+}
+export function greatPersonText(id: string): string {
+  const p = GREAT_PEOPLE[id];
+  if (!p) return "";
+  return [p.food ? `+${p.food} Nourr` : "", p.prod ? `+${p.prod} Prod` : "", p.gold ? `+${p.gold} Or` : "", p.sci ? `+${p.sci} Sci` : "",
+    p.atk ? `+${p.atk} ATT recrues` : "", p.def ? `+${p.def} DÉF ville` : "", p.trade ? `+${p.trade} richesse commerciale` : "", p.hygiene ? `+${p.hygiene} Hygiène` : ""].filter(Boolean).join(", ");
+}
+export function grantGreatPerson(g: GameState, cid: CivId, id: string, origin?: { q: number; r: number }): void {
+  if (!GREAT_PEOPLE[id] || g.claimedGreatPeople.includes(id)) return;
+  const civ = g.civs[cid];
+  const anchor = origin ?? g.cities.find((c) => c.owner === cid && c.isCapital) ?? g.cities.find((c) => c.owner === cid) ?? g.units.find((u) => u.owner === cid);
+  if (!anchor) return;
+  let spot: [number, number] | null = null;
+  for (let radius = 0; radius <= 4 && !spot; radius++) {
+    for (let r = anchor.r - radius; r <= anchor.r + radius && !spot; r++) {
+      for (let q = anchor.q - radius; q <= anchor.q + radius; q++) {
+        if (!inBounds(q, r) || hexDist(anchor.q, anchor.r, q, r) !== radius) continue;
+        const t = g.tiles[idx(q, r)];
+        if (TERRAINS[t.terrain].water || TERRAINS[t.terrain].impassable) continue;
+        if (g.units.some((u) => u.q === q && u.r === r)) continue;
+        if (g.cities.some((c) => c.q === q && c.r === r && c.owner !== cid)) continue;
+        spot = [q, r];
+        break;
+      }
+    }
+  }
+  if (!spot) spot = [anchor.q, anchor.r];
+  const unit = createUnit("great_person", cid, spot[0], spot[1], civ);
+  unit.greatPersonId = id;
+  g.units.push(unit);
+  civ.greatPeople = [...civ.greatPeople, id];
+  g.claimedGreatPeople = [...g.claimedGreatPeople, id];
+  if (cid === g.playerCiv) g.log.unshift(`⭐ Personnage illustre apparu sur la carte : ${GREAT_PEOPLE[id].name} (${greatPersonText(id)}).`);
+}
+export function syncEraRace(g: GameState): void {
+  for (const cid of ALL_CIVS) {
+    const civ = g.civs[cid];
+    if (!civ.alive) { civ.raceMod = 0; continue; }
+    const era = getCivEra(civ);
+    let mod = 0;
+    for (const e of [2, 3, 4]) {
+      const list = g.eraRace[e] ?? [];
+      if (list.length >= 2 && era < e) mod = -0.1;
+    }
+    if (mod === 0 && era >= 2) {
+      const list = g.eraRace[era] ?? [];
+      if (list.length === 1 && list[0] === cid) mod = 0.1;
+    }
+    civ.raceMod = mod;
+  }
+}
+export function syncEras(g: GameState): void {
+  for (const cid of ALL_CIVS) {
+    const civ = g.civs[cid];
+    if (!civ.alive) continue;
+    const era = getCivEra(civ);
+    for (let e = 2; e <= era; e++) {
+      const list = g.eraRace[e] ?? [];
+      if (list.includes(cid)) continue;
+      g.eraRace = { ...g.eraRace, [e]: [...list, cid] };
+      const rank = list.length + 1;
+      if (rank === 1) grantGreatPerson(g, cid, `gp_era${e}`);
+      for (const c of g.cities) {
+        if (c.owner !== cid || c.prod?.kind !== "bldg") continue;
+        const b = BUILDINGS[c.prod.id];
+        if (b?.wonder === "national" && b.era && b.era < era) {
+          const refund = Math.round(c.prod.progress * 1.5);
+          civ.gold += refund;
+          c.prod = null;
+          if (cid === g.playerCiv) g.log.unshift(`⏳ ${b.name} a expiré au passage à l'Ère ${era} (+${refund} Or remboursés).`);
+        }
+      }
+      if (cid !== g.playerCiv) civ.spec = civ.id === "vandals" || civ.id === "gaul" ? "war" : (["agri","build","trade","learn"] as SpecId[])[(e + cid.length) % 4];
+      else civ.spec = undefined;
+      if (civ.currentTech && !canResearch(civ, TECH_MAP[civ.currentTech])) civ.currentTech = nextResearch(civ)?.id ?? null;
+      const msg = rank === 1
+        ? `${CIVS[cid].name} atteint en premier l'Ère ${e} : Personnage illustre offert et +10 % Production jusqu'à l'arrivée d'une 2e civilisation.`
+        : rank === 2
+          ? `${CIVS[cid].name} atteint l'Ère ${e} en deuxième position. Le bonus +10 % s'annule ; les civilisations en retard subissent -10 % Production.`
+          : `${CIVS[cid].name} atteint l'Ère ${e}.`;
+      g.log.unshift(`⏳ ${msg}`);
+      if (cid === g.playerCiv || rank <= 2) g.discovery = { title: `⏳ Changement d'ère — ${ERA_NAMES[e]}`, body: msg };
+    }
+  }
+  syncEraRace(g);
+}
+export function recordFreeTech(g: GameState, cid: CivId, t: TechDef): void {
+  if (!g.firstDiscovererByTech[t.id]) {
+    g.firstDiscovererByTech[t.id] = cid;
+    if (t.greatPersonId) grantGreatPerson(g, cid, t.greatPersonId);
+  }
+  syncEras(g);
+}
+
+export function raceLabel(civ: CivState): string {
+  return civ.raceMod > 0 ? "👑 1er de l'ère : +10 % Prod" : civ.raceMod < 0 ? "⚠ Retard d'ère : -10 % Prod" : "";
+}
+
+export function canEnterTile(u: Unit, t: Tile, g: GameState): boolean {
+  const ud = UNITS[u.type];
+  const td = TERRAINS[t.terrain];
+  if (td.impassable) return false;
+  const civ = u.owner === "barbarian" ? null : g.civs[u.owner];
+  const deep = !!civ && (civ.techs.includes("shipbuilding") || civ.techs.includes("navigation"));
+  if (ud.naval) return t.terrain === "coast" || (t.terrain === "ocean" && deep);
+  if (!td.water) return true;
+  if (!civ) return false;
+  return t.terrain === "coast" ? civ.techs.includes("sailing") || deep : deep;
+}
+export function unitXpBonus(u: Unit): { title: string; stars: number; atk: number; def: number; hp: number } {
+  const k = u.kills ?? 0;
+  if (k >= 10) return { title: "Héros", stars: 3, atk: 3, def: 3, hp: 8 };
+  if (k >= 6) return { title: "Vétéran d'élite", stars: 2, atk: 2, def: 2, hp: 5 };
+  if (k >= 3) return { title: "Élite", stars: 1, atk: 1, def: 1, hp: 3 };
+  return { title: "", stars: 0, atk: 0, def: 0, hp: 0 };
+}
+
+export const isDiscoverer = (u: Unit): boolean => (u.ruinsFound ?? 0) >= 3;
+
+export function awardKillXp(u: Unit, g: GameState): void {
+  const prevXp = unitXpBonus(u);
+  u.kills = (u.kills ?? 0) + 1;
+  const nextXp = unitXpBonus(u);
+  if (nextXp.stars > prevXp.stars) {
+    const hpGain = nextXp.hp - prevXp.hp;
+    u.maxHp += hpGain;
+    u.hp = Math.min(u.maxHp, u.hp + hpGain + 2);
+    if (u.owner === g.playerCiv) {
+      g.log.unshift(`⭐ Promotion : ${UNITS[u.type].name} devient ${nextXp.title} (+${nextXp.atk} ATT, +${nextXp.def} DÉF, +${nextXp.hp} PV max) !`);
+    }
+  }
+}
+
+export function getUpgradeTarget(u: Unit, civ: CivState): string | null {
+  if (u.owner === "barbarian") return null;
+  const cid = u.owner;
+  if (u.type === "warrior") {
+    if (civ.techs.includes("iron") && (cid === "rome" || cid === "gaul")) return CIVS[cid].uniqueUnit;
+    if (civ.techs.includes("bronze")) return cid === "greece" ? "hoplite" : "spearman";
+  }
+  if (u.type === "spearman" && civ.techs.includes("iron")) {
+    if (cid === "rome") return "legion";
+    if (cid === "gaul") return "gallic_warrior";
+    if (cid === "carthage") return "elephant";
+  }
+  if (u.type === "archer" && civ.techs.includes("engineering")) return "catapult";
+  if (u.type === "cavalry" && civ.techs.includes("iron") && cid === "carthage") return "elephant";
+  return null;
+}
+
+export function cityWealth(city: City, tiles: Tile[]): number {
+  let w = 1 + Math.floor(city.pop / 2);
+  for (const id of city.greatPeople ?? []) w += GREAT_PEOPLE[id]?.trade ?? 0;
+  for (const id of city.buildings) w += BUILDINGS[id]?.trade ?? 0;
+  for (const ti of city.ownedTiles) {
+    const t = tiles[ti];
+    if (!t?.res) continue;
+    w += t.imp === RESOURCES[t.res].imp ? 3 : 1;
+  }
+  return w;
+}
+
+export interface TradeRouteInfo { a: City; b: City; international: boolean; wealthA: number; wealthB: number; gold: number; }
+
+export function computeTradeRoutes(g: GameState, civId: CivId): { routes: TradeRouteInfo[]; totalGold: number } {
+  const civ = g.civs[civId];
+  if (!civ.techs.includes("trade_routes")) return { routes: [], totalGold: 0 };
+  const myCities = g.cities.filter((c) => c.owner === civId);
+  const cityByIdx = new Map<number, City>();
+  for (const c of g.cities) cityByIdx.set(idx(c.q, c.r), c);
+  const seenPairs = new Set<string>();
+  const routes: TradeRouteInfo[] = [];
+
+  for (const startCity of myCities) {
+    const startIdx = idx(startCity.q, startCity.r);
+    const visited = new Set<number>([startIdx]);
+    const queue: number[] = [startIdx];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      const cq = cur % MAP_W, cr = Math.floor(cur / MAP_W);
+      for (const [nq, nr] of neighbors(cq, cr)) {
+        const ni = idx(nq, nr);
+        if (visited.has(ni)) continue;
+        const nt = g.tiles[ni];
+        if (!nt.road && !nt.cityId) continue;
+        if (nt.owner && nt.owner !== civId && civ.diplo[nt.owner].status === "war") continue;
+        visited.add(ni);
+        queue.push(ni);
+        const dest = cityByIdx.get(ni);
+        if (dest && dest.id !== startCity.id) {
+          const allowed = dest.owner === civId || (civ.diplo[dest.owner].status !== "war" && !!civ.diplo[dest.owner].roadAccess);
+          if (!allowed) continue;
+          const key = startCity.id < dest.id ? `${startCity.id}|${dest.id}` : `${dest.id}|${startCity.id}`;
+          if (seenPairs.has(key)) continue;
+          seenPairs.add(key);
+          const wealthA = cityWealth(startCity, g.tiles);
+          const wealthB = cityWealth(dest, g.tiles);
+          const international = dest.owner !== civId;
+          const baseGold = Math.round((2 + wealthA + wealthB) * (international ? 1.5 : 1) * (civ.spec === "trade" ? 1.2 : 1));
+            const gold = fb(civ, "trade") ? baseGold + Math.max(1, Math.round(baseGold * fb(civ, "trade") / 100)) : baseGold;
+          routes.push({ a: startCity, b: dest, international, wealthA, wealthB, gold });
+        }
+      }
+    }
+  }
+  return { routes, totalGold: routes.reduce((s, r) => s + r.gold, 0) };
+}
+
+export function cityScienceBreakdown(city: City, tiles: Tile[], civ: CivState): { base: number; tiles: number; buildings: number; specialists: number; bonuses: number; total: number } {
+  const base = 2;
+  let tileSci = tileYields(tiles[idx(city.q, city.r)], civ)[3];
+  const worked = city.workedTiles.slice(0, Math.min(18, city.pop));
+  for (const ti of worked) tileSci += tileYields(tiles[ti], civ)[3];
+  const specialists = Math.max(0, city.pop - worked.length);
+  let bldgSci = 0;
+  for (const bid of city.buildings) bldgSci += BUILDINGS[bid]?.sci ?? 0;
+  let bonuses = 0;
+  if (civ.techs.includes("philosophy")) bonuses += 2;
+  if (civ.leaderId === "pericles") bonuses += 2;
+  if (civ.leaderId === "cleopatra" && city.isCapital) bonuses += 2;
+  for (const id of city.greatPeople ?? []) bonuses += GREAT_PEOPLE[id]?.sci ?? 0;
+  for (const id of civ.techs) bonuses += TECH_MAP[id]?.bonus?.[3] ?? 0;
+  const rawTotal = base + tileSci + specialists + bldgSci + bonuses;
+  const total = cityYields(city, tiles, civ).sci;
+  return { base, tiles: tileSci, buildings: bldgSci, specialists, bonuses: bonuses + (total - rawTotal), total };
+}
+
+export function formatYear(turn: number): string {
+  const y = -753 + (turn - 1); // 1 an par tour, environ 120 tours par ère
+  return y < 0 ? `${-y} av. J.-C.` : `${y + 1} ap. J.-C.`;
+}
+
+export function tileYields(tile: Tile, civState?: CivState): [number, number, number, number] {
+  const td = TERRAINS[tile.terrain];
+  let f = td.food, p = td.prod, g = td.gold, s = 0;
+  if (civState?.leaderId === "ramses" && tile.terrain === "river_valley") f += 1;
+  if (tile.imp) {
+    const imp = IMPROVEMENTS[tile.imp];
+    f += imp.yields[0]; p += imp.yields[1]; g += imp.yields[2];
+  }
+  if (tile.res) {
+    const r = RESOURCES[tile.res];
+    const bonus = tile.imp === r.imp ? r.full : r.raw;
+    f += bonus[0]; p += bonus[1]; g += bonus[2]; s += bonus[3];
+  }
+  return [f, p, g, s];
+}
+
+export function isCityCoastal(city: City, tiles: Tile[]): boolean {
+  return neighbors(city.q, city.r).some(([nq, nr]) => TERRAINS[tiles[idx(nq, nr)].terrain].water);
+}
+
+export function cityYields(city: City, tiles: Tile[], civ: CivState): { food: number; prod: number; gold: number; sci: number; def: number; specialists: number } {
+  let food = 2, prod = 2, gold = 2, sci = 2, def = 4 + Math.floor(city.pop / 2);
+  // Center tile always worked
+  const cY = tileYields(tiles[idx(city.q, city.r)], civ);
+  food += cY[0]; prod += cY[1]; gold += cY[2]; sci += cY[3];
+  // Worked tiles (max 12)
+  const worked = city.workedTiles.slice(0, Math.min(18, city.pop));
+  for (const ti of worked) {
+    const y = tileYields(tiles[ti], civ);
+    food += y[0]; prod += y[1]; gold += y[2]; sci += y[3];
+  }
+  // Specialists for pop > worked.length (including pop > 18)
+  const specialists = Math.max(0, city.pop - worked.length);
+  gold += specialists; sci += specialists;
+
+  // Palais de la capitale
+  if (city.isCapital) gold += PALACE_GOLD;
+
+  // Buildings
+  for (const bid of city.buildings) {
+    const b = BUILDINGS[bid];
+    if (!b) continue;
+    food += b.food ?? 0; prod += b.prod ?? 0; gold += b.gold ?? 0; sci += b.sci ?? 0; def += b.def ?? 0;
+  }
+  for (const id of city.greatPeople ?? []) {
+    const p = GREAT_PEOPLE[id];
+    if (p) { food += p.food; prod += p.prod; gold += p.gold; sci += p.sci; def += p.def; }
+  }
+  for (const id of civ.techs) {
+    const b = TECH_MAP[id]?.bonus;
+    if (b) { food += b[0]; prod += b[1]; gold += b[2]; sci += b[3]; }
+  }
+  // Tech bonuses
+  if (civ.techs.includes("pottery") && city.isCapital) food += 1;
+  if (civ.techs.includes("philosophy")) sci += 2;
+  if (civ.techs.includes("currency")) gold += 2;
+  if (civ.techs.includes("fortification")) def += 3;
+  // Leader bonuses
+  if (civ.leaderId === "augustus") gold += 2;
+  if (civ.leaderId === "dido") {
+    if (isCityCoastal(city, tiles)) gold += 3;
+    if (city.buildings.includes("market") || city.buildings.includes("cothon") || city.buildings.includes("harbor")) gold += 2;
+  }
+  if (civ.leaderId === "pericles") sci += 2;
+  if (civ.leaderId === "cleopatra") {
+    if (city.isCapital) sci += 2;
+    if (city.buildings.includes("market") || city.buildings.includes("forum")) gold += 3;
+  }
+  if (civ.techs.includes("administration")) { gold = Math.round(gold * 1.2); prod = Math.round(prod * 1.2); }
+  if (civ.techs.includes("imperialism")) sci = Math.round(sci * 1.2);
+  if (civ.spec === "agri") food = Math.round(food * 1.15);
+  if (civ.spec === "trade") gold = Math.round(gold * 1.2);
+  if (civ.spec === "learn") sci = Math.round(sci * 1.15);
+  const prodMod = (civ.spec === "build" ? 1.15 : 1) * (1 + (civ.raceMod ?? 0));
+  if (prodMod !== 1) prod = Math.max(1, Math.round(prod * prodMod));
+  if (civ.founder) {
+    const apply = (v: number, flat: FounderEffect, pct: FounderEffect): number => {
+      const base = v + fb(civ, flat);
+      const p = fb(civ, pct);
+      return p ? base + Math.sign(base) * Math.max(base !== 0 ? 1 : 0, Math.round(Math.abs(base) * p / 100)) : base;
+    };
+    food = apply(food, "food", "foodPct");
+    prod = apply(prod, "prod", "prodPct");
+    gold = apply(gold, "gold", "goldPct");
+    sci = apply(sci, "sci", "sciPct");
+    def += fb(civ, "cityDef");
+  }
+  if (city.catastrophe) {
+    food = Math.max(0, food - city.catastrophe.food);
+    prod = Math.max(1, prod - city.catastrophe.prod);
+    gold = Math.max(0, gold - city.catastrophe.gold);
+  }
+  return { food, prod, gold, sci, def, specialists };
+}
+
+// V9 : bâtiments +50 %, merveilles +60 % par rapport à la v8.
+for (const b of Object.values(BUILDINGS)) {
+  b.cost = Math.round(b.cost * (b.wonder ? 1.6 : 1.5));
+  // V11 : coût de toutes les Merveilles doublé.
+  if (b.wonder) b.cost *= 2;
+}
+
+
+// ─── V11 : NOUVEAUX BÂTIMENTS ──────────────────────────────────────────────
+export const V11_BUILDINGS: BldgDef[] = [
+  {"id":"school","name":"École","icon":"📖","era":1,"tech":"oral","cost":30,"sci":2,"desc":"+2 Science/tour","v11":true,"upkeep":1},
+  {"id":"trading_post","name":"Comptoir","icon":"🪙","era":1,"tech":"roads","cost":30,"gold":3,"trade":1,"desc":"+3 Or/tour, +1 richesse commerciale","v11":true,"upkeep":1},
+  {"id":"tribunal","name":"Tribunal","icon":"⚖","era":1,"tech":"rituals","cost":30,"def":1,"loyaltyLoss":2,"desc":"+1 DÉF ville, perte de loyauté réduite de 2 % par tour","v11":true,"upkeep":1},
+  {"id":"weaving_house","name":"Atelier de tissage","icon":"🧵","era":1,"tech":"weaving","cost":30,"prod":2,"gold":2,"desc":"+2 Prod, +2 Or/tour","v11":true,"upkeep":1},
+  {"id":"lighthouse","name":"Phare","icon":"🗼","era":1,"tech":"sailing","cost":30,"gold":3,"trade":2,"coastal":true,"vision":2,"desc":"+3 Or/tour, +2 richesse commerciale, vision de la ville +2 cases","v11":true,"upkeep":1},
+  {"id":"water_mill","name":"Moulin à eau","icon":"🌊","era":1,"tech":"agriculture","cost":30,"food":2,"prod":2,"geo":"river","desc":"+2 Nourriture, +2 Prod/tour","v11":true,"upkeep":1},
+  {"id":"royal_stables","name":"Écuries royales","icon":"🐎","era":1,"tech":"husbandry","cost":30,"prod":2,"geo":"horses","desc":"+2 Prod ; Cavalerie et Chars recrutés ici : +1 ATT, +1 MOUV et +1 victoire d'XP","v11":true,"upkeep":1},
+  {"id":"marble_workshop","name":"Atelier de marbre","icon":"🗿","era":1,"tech":"mining","cost":30,"prod":1,"geo":"marble","desc":"+1 Prod, +25 % de Production sur les bâtiments et Merveilles de cette ville","v11":true,"upkeep":1},
+  {"id":"windmill","name":"Moulin à vent","icon":"🌬","era":2,"tech":"wheel","cost":38,"food":3,"requiresBldg":"granary","desc":"+3 Nourriture/tour","v11":true,"upkeep":1},
+  {"id":"scriptorium","name":"Scriptorium","icon":"📜","era":2,"tech":"writing","cost":38,"sci":3,"requiresBldg":"library","desc":"+3 Science/tour","v11":true,"upkeep":1},
+  {"id":"watchtowers","name":"Tours de guet","icon":"🏹","era":2,"tech":"masonry","cost":38,"def":3,"requiresBldg":"walls","vision":1,"desc":"+3 DÉF ville, vision de la ville +1 case","v11":true,"upkeep":1},
+  {"id":"praetorium","name":"Prétoire","icon":"🛡","era":2,"tech":"law","cost":38,"def":2,"loyaltyLoss":2,"requiresBldg":"tribunal","desc":"+2 DÉF ville, perte de loyauté réduite de 2 % par tour","v11":true,"upkeep":1},
+  {"id":"shipyard","name":"Chantier naval","icon":"⚓","era":2,"tech":"shipbuilding","cost":38,"prod":3,"coastal":true,"desc":"+3 Prod ; navires recrutés ici : +3 victoires d'XP","v11":true,"upkeep":1},
+  {"id":"wine_press","name":"Pressoir impérial","icon":"🍇","era":2,"tech":"irrigation","cost":38,"gold":4,"geo":"wine","loyaltyLoss":2,"loyaltyGain":5,"desc":"+4 Or/tour, perte de loyauté -2 %/tour, récupération de loyauté +5 %/tour","v11":true,"upkeep":1},
+  {"id":"granary_2","name":"Grenier II","icon":"🌾","era":2,"tech":"irrigation","cost":38,"food":2,"requiresBldg":"granary","level":2,"upgradeOf":"granary","upkeep":2,"desc":"+2 Nourriture/tour supplémentaires","v11":true},
+  {"id":"barracks_2","name":"Caserne II","icon":"⚔","era":2,"tech":"drill","cost":38,"prod":1,"def":2,"requiresBldg":"barracks","level":2,"upgradeOf":"barracks","upkeep":2,"desc":"+1 Prod, +2 DÉF ; recrues +1 ATT et +2 PV ; entretien militaire -5 % supplémentaires","v11":true},
+  {"id":"imperial_warehouses","name":"Entrepôts impériaux","icon":"🏚","era":3,"tech":"agriculture2","cost":46,"food":4,"requiresBldg":"windmill","desc":"+4 Nourriture/tour","v11":true,"upkeep":2},
+  {"id":"foundry","name":"Fonderie","icon":"🔥","era":3,"tech":"engineering","cost":46,"prod":4,"requiresBldg":"forge","desc":"+4 Prod/tour","v11":true,"upkeep":2},
+  {"id":"observatory","name":"Observatoire","icon":"🔭","era":3,"tech":"mathematics","cost":46,"sci":4,"requiresBldg":"scriptorium","vision":1,"desc":"+4 Science/tour, vision de la ville +1 case","v11":true,"upkeep":2},
+  {"id":"citadel","name":"Citadelle","icon":"🏰","era":3,"tech":"siege","cost":46,"def":5,"requiresBldg":"watchtowers","bonusHp":8,"desc":"+5 DÉF ville, +8 PV max à la ville","v11":true,"upkeep":2},
+  {"id":"exchange","name":"Bourse / Banque antique","icon":"🏦","era":3,"tech":"banking","cost":46,"gold":6,"trade":2,"requiresBldg":"trading_post","desc":"+6 Or/tour, +2 richesse commerciale","v11":true,"upkeep":2},
+  {"id":"iron_foundry","name":"Fonderie de fer","icon":"⚒","era":3,"tech":"iron","cost":46,"prod":3,"geo":"iron","desc":"+3 Prod ; unités de mêlée recrutées ici : +2 ATT","v11":true,"upkeep":2},
+  {"id":"market_2","name":"Marché II","icon":"⚖","era":3,"tech":"currency","cost":46,"gold":4,"requiresBldg":"market","level":2,"upgradeOf":"market","upkeep":2,"desc":"+4 Or/tour supplémentaires","v11":true},
+  {"id":"library_2","name":"Bibliothèque II","icon":"📚","era":3,"tech":"philosophy","cost":46,"sci":3,"requiresBldg":"library","level":2,"upgradeOf":"library","upkeep":2,"desc":"+3 Science/tour supplémentaires","v11":true},
+  {"id":"annona","name":"Réserves annonaires","icon":"🌾","era":4,"tech":"census","cost":54,"food":5,"hygiene":1,"requiresBldg":"imperial_warehouses","desc":"+5 Nourriture/tour, +1 Hygiène","v11":true,"upkeep":3},
+  {"id":"imperial_arsenal","name":"Arsenal impérial","icon":"🗡","era":4,"tech":"metallurgy","cost":54,"prod":5,"requiresBldg":"foundry","desc":"+5 Prod ; unités militaires recrutées ici : +1 ATT et +2 PV max","v11":true,"upkeep":3},
+  {"id":"ancient_university","name":"Université antique","icon":"🎓","era":4,"tech":"administration","cost":54,"sci":6,"requiresBldg":"observatory","desc":"+6 Science/tour","v11":true,"upkeep":3},
+  {"id":"governor_palace","name":"Palais du gouverneur","icon":"🏛","era":4,"tech":"jurisprudence","cost":54,"def":3,"gold":4,"loyaltyLoss":2,"requiresBldg":"praetorium","desc":"+3 DÉF, +4 Or/tour, perte de loyauté réduite de 2 % par tour","v11":true,"upkeep":3},
+  {"id":"chamber_commerce","name":"Chambre de commerce","icon":"💰","era":4,"tech":"geography","cost":54,"gold":8,"trade":3,"requiresBldg":"exchange","desc":"+8 Or/tour, +3 richesse commerciale","v11":true,"upkeep":3},
+  {"id":"granary_3","name":"Grenier III","icon":"🌾","era":4,"tech":"concrete","cost":54,"food":3,"requiresBldg":"granary_2","level":3,"upgradeOf":"granary","upkeep":3,"desc":"+3 Nourriture/tour supplémentaires","v11":true},
+  {"id":"barracks_3","name":"Caserne III","icon":"⚔","era":4,"tech":"tactics","cost":54,"prod":2,"def":2,"requiresBldg":"barracks_2","level":3,"upgradeOf":"barracks","upkeep":3,"desc":"+2 Prod, +2 DÉF ; recrues +1 ATT et +2 PV ; entretien militaire -5 % supplémentaires","v11":true},
+  {"id":"market_3","name":"Marché III","icon":"⚖","era":4,"tech":"navigation","cost":54,"gold":6,"requiresBldg":"market_2","level":3,"upgradeOf":"market","upkeep":3,"desc":"+6 Or/tour supplémentaires","v11":true},
+  {"id":"library_3","name":"Bibliothèque III","icon":"📚","era":4,"tech":"jurisprudence","cost":54,"sci":4,"requiresBldg":"library_2","level":3,"upgradeOf":"library","upkeep":3,"desc":"+4 Science/tour supplémentaires","v11":true},
+];
+for (const b of V11_BUILDINGS) BUILDINGS[b.id] = b;
+BUILDINGS.forge.requiresBldg = "workshop";
+BUILDINGS.monument.gold = 2;
+BUILDINGS.monument.desc = BUILDINGS.monument.desc.replace("+1 Or/tour", "+2 Or/tour");
+
+export function effectiveProdCost(kind: "unit" | "bldg" | "project", id: string, civ: CivState): number {
+  if (kind === "project") return projectCost(id, civ);
+  const doubledWonder = kind === "bldg" && !!BUILDINGS[id].wonder;
+  let cost = kind === "unit" ? UNITS[id].cost : Math.round((doubledWonder ? BUILDINGS[id].cost / 2 : BUILDINGS[id].cost) * buildingCostFactor(civ));
+  if (kind === "bldg" && civ.leaderId === "augustus") cost = Math.max(8, Math.round(cost * 0.8));
+  if (kind === "bldg" && civ.leaderId === "ramses") cost = Math.max(8, Math.round(cost * 0.75));
+  if (kind === "unit" && civ.leaderId === "brennus") cost = Math.max(8, Math.round(cost * 0.85));
+  if (kind === "bldg" && civ.firstTechDiscounts.includes(id)) cost = Math.max(4, Math.round(cost * 0.5));
+  if (civ.founder) {
+    const cut = kind === "unit" ? fb(civ, "unitCost") : BUILDINGS[id].wonder ? fb(civ, "wonderCost") : fb(civ, "buildingCost");
+    if (cut) cost = Math.max(4, Math.round(cost * (1 - cut / 100)));
+  }
+  return doubledWonder ? cost * 2 : cost;
+}
+
+export function unitStats(u: Unit, g: GameState): { atk: number; def: number } {
+  const def = UNITS[u.type];
+  const xp = unitXpBonus(u);
+  const tile = g.tiles[idx(u.q, u.r)];
+  let a = def.atk + u.atkBonus + xp.atk;
+  let d = def.def + TERRAINS[tile.terrain].def + (u.fortified ? 2 : 0) + xp.def;
+  d += u.defBonus ?? 0;
+  if (u.owner === "barbarian") return { atk: a, def: d };
+  const civ = g.civs[u.owner];
+  if (!def.civil) {
+    if (civ.spec === "war") a += 1;
+    if (civ.leaderId === "genseric" || civ.leaderId === "hilderic") a += 1;
+    for (const tid of ["drill", "siege", "logistics"]) if (civ.techs.includes(tid)) a += 1;
+    if (civ.techs.includes("tactics")) a += 1;
+    if (civ.techs.includes("imperialism")) a += 2;
+    if (civ.techs.includes("horseback") && (u.type === "cavalry" || u.type === "elephant" || u.type === "chariot")) a += 1;
+    // Strategic resources improved in empire
+    const hasIron = g.tiles.some((t) => t.owner === u.owner && t.res === "iron" && t.imp === "mine");
+    const hasHorses = g.tiles.some((t) => t.owner === u.owner && t.res === "horses" && t.imp === "pasture");
+    if (hasIron && !def.naval) a += 1;
+    if (hasHorses && (u.type === "cavalry" || u.type === "chariot")) a += 1;
+    // Leader & unique bonuses
+    if (civ.leaderId === "caesar" && !def.naval) a += 1;
+    if (civ.leaderId === "hannibal" && tile.terrain === "hills") a += 1;
+    if (civ.leaderId === "alexander" && (u.type === "hoplite" || u.type === "cavalry")) a += 1;
+    if (civ.leaderId === "vercingetorix" && (tile.terrain === "forest" || tile.owner === u.owner)) d += 2;
+    if (u.type === "gallic_warrior" && tile.terrain === "forest") a += 1;
+    a += fb(civ, "atk") + (def.naval ? fb(civ, "navalAtk") : 0);
+    d += fb(civ, "def");
+  }
+  return { atk: a, def: d };
+}
+
+export function createUnit(type: string, owner: CivId, q: number, r: number, civ: CivState, city?: City, g?: GameState): Unit {
+  const ud = UNITS[type];
+  let mov = ud.mov;
+  let maxHp = ud.hp;
+  let atkBonus = 0;
+  if (!ud.naval && !ud.civil && civ.leaderId === "hannibal") mov += 1;
+  if (civ.leaderId === "alexander" && (type === "hoplite" || type === "cavalry")) mov += 1;
+  if (ud.naval && civ.techs.includes("navigation")) mov += 1;
+  if (ud.naval && g?.worldWondersBuilt["w_lighthouse"] === owner) mov += 1;
+  if (ud.naval && city?.buildings.includes("cothon")) maxHp += 2;
+  if (!ud.civil && city?.buildings.includes("barracks")) { atkBonus += 1; maxHp += 2; }
+  if (!ud.civil && city?.buildings.includes("forge")) atkBonus += 1;
+  if (!ud.civil && city?.buildings.includes("oppidum")) atkBonus += 2;
+  if (!ud.civil && city) for (const id of city.greatPeople ?? []) atkBonus += GREAT_PEOPLE[id]?.atk ?? 0;
+  if (!ud.civil && city) {
+    for (const id of ["barracks_2", "barracks_3"]) if (city.buildings.includes(id)) { atkBonus += 1; maxHp += 2; }
+    if (city.buildings.includes("imperial_arsenal")) { atkBonus += 1; maxHp += 2; }
+    if (city.buildings.includes("royal_stables") && (type === "cavalry" || type === "chariot")) { atkBonus += 1; mov += 1; }
+    if (city.buildings.includes("iron_foundry") && !ud.naval && ud.range === 1) atkBonus += 2;
+  }
+  mov += founderMoveBonus(type, civ);
+  if (!ud.civil) maxHp += fb(civ, "hp");
+  const workerCharges = type === "worker" ? (3 + (g?.worldWondersBuilt["w_pyramids"] === owner ? 1 : 0) + fb(civ, "workerCharges")) : undefined;
+  let startingKills = 0;
+  if (city && !ud.civil) {
+    if (ud.naval && city.buildings.includes("shipyard")) startingKills = 3;
+    else if ((type === "cavalry" || type === "chariot") && city.buildings.includes("royal_stables")) startingKills = 1;
+  }
+  if (startingKills >= 3) maxHp += 2;
+  return {
+    id: nextId("u"), type, owner, q, r, hp: maxHp, maxHp,
+    moves: mov + (ud.civil && civ.spec === "explore" ? 1 : 0), maxMoves: mov + (ud.civil && civ.spec === "explore" ? 1 : 0),
+    logistics: !!ud.civil && civ.spec === "explore",
+    atkBonus, charges: workerCharges, kills: startingKills, ruinsFound: 0, loyalty: 100,
+  };
+}
+
+
+// ─── V7 : RECHERCHE, HYGIÈNE, ENTRETIEN, ILLUSTRES ─────────────────────────
+// V9.1 : Science attendue d'un joueur standard pour chacune des 48 technologies.
+export const RESEARCH_PACE = "Une technologie demande environ 10 tours à un joueur standard, soit environ 120 tours par ère. Comptez 7 à 8 tours (85 à 95 tours par ère) en privilégiant la Science, et 11 à 12 tours (135 à 145 tours par ère) si vous vous y consacrez moins. Les coûts augmentent progressivement et modérément.";
+export const TECH_EXPECTED_SCI: number[] = [2, 2.04, 2.52, 3.67, 4, 4, 4, 4.36, 5.64, 6, 6, 6.6, 8.62, 9.19, 9.33, 10.61, 15.47, 18.37, 21.05, 24.25, 26.5, 27.64, 29.04, 32.65, 36.79, 39.31, 47.63, 67.5, 83.7, 97.5, 109.35, 118.25, 125.35, 134, 143.57, 153.75, 163.98, 170.65, 174.35, 177.93, 189.8, 210.8, 224.72, 231.05, 240.6, 253.43, 266.05, 276];
+export function researchRate(sci: number, t: TechDef | null | undefined): number {
+  if (!t) return Math.max(0, sci);
+  const n = Math.max(0, TECHS.findIndex((x) => x.id === t.id));
+  const ref = t.cost / 10;
+  const expected = TECH_EXPECTED_SCI[n];
+  if (sci <= 0) return ref * 0.82;
+  const ratio = sci / expected;
+  // Environ 10 tours par technologie pour un joueur standard, 7–8 en privilégiant la Science.
+  const sensitivity = 0.24 + 2.16 * Math.min(1, n / 12);
+  const speed = ratio >= 1
+    ? 1 + 0.43 * (1 - Math.exp(-sensitivity * (ratio - 1) / 0.43))
+    : 1 - 0.18 * (1 - Math.pow(ratio, 1.5));
+  return ref * speed;
+}
+export function syncFounderHygiene(g: GameState): void {
+  for (const c of g.cities) {
+    const h = fb(g.civs[c.owner], "hygiene");
+    if (h || c.founderHygiene) c.founderHygiene = h;
+  }
+}
+export function syncEconomy(g: GameState): void {
+  syncFounderHygiene(g);
+  for (const cid of ALL_CIVS) {
+    g.civs[cid].econTurn = g.turn;
+    g.civs[cid].econCities = g.cities.filter((c) => c.owner === cid).length;
+  }
+}
+export function buildingCostFactor(civ: CivState): number {
+  const era = getCivEra(civ);
+  const eraFactor = [0, 1.2, 1.6, 2.2, 3.0][era];
+  const cityInflation = 0.03 * Math.max(0, (civ.econCities ?? 1) - 1);
+  const timeInflation = 0.01 * Math.floor(Math.max(0, (civ.econTurn ?? 1) - 1) / 40);
+  return eraFactor * (1 + cityInflation + timeInflation);
+}
+export function cityHygiene(city: City): number {
+  let h = 5 + (city.founderHygiene ?? 0) + (city.eventHygiene ?? 0);
+  for (const id of city.buildings) h += BUILDINGS[id]?.hygiene ?? 0;
+  for (const id of city.greatPeople ?? []) h += GREAT_PEOPLE[id]?.hygiene ?? 0;
+  return h;
+}
+export function hygienePenalty(city: City): number {
+  const excess = Math.max(0, city.pop - cityHygiene(city));
+  return Math.min(1, excess * 0.25);
+}
+export function hygieneLabel(city: City): string {
+  const penalty = hygienePenalty(city);
+  if (penalty >= 1) return "Croissance bloquée (-100 %)";
+  if (penalty > 0) return "Croissance freinée (-" + Math.round(penalty * 100) + " %)";
+  return "Croissance normale (0 %)";
+}
+export function cityGrowth(city: City, food: number, civ?: CivState): number {
+  return food > 0 ? Math.round(food * (1 - hygienePenalty(city)) * (1 + fb(civ, "growth") / 100) * 100) / 100 : food;
+}
+export function expandCityTerritory(g: GameState, city: City, limit = 18): void {
+  const candidates: Tile[] = [];
+  for (let r = Math.max(0, city.r - 2); r <= Math.min(MAP_H - 1, city.r + 2); r++) {
+    for (let q = Math.max(0, city.q - 2); q <= Math.min(MAP_W - 1, city.q + 2); q++) {
+      const d = hexDist(city.q, city.r, q, r);
+      const t = g.tiles[idx(q, r)];
+      if (d >= 1 && d <= 2 && !t.owner && !TERRAINS[t.terrain].impassable) candidates.push(t);
+    }
+  }
+  candidates.sort((a, b) => hexDist(city.q, city.r, a.q, a.r) - hexDist(city.q, city.r, b.q, b.r));
+  for (const t of candidates) {
+    if (city.ownedTiles.length >= limit) break;
+    t.owner = city.owner;
+    city.ownedTiles.push(idx(t.q, t.r));
+  }
+}
+export const isMilitary = (u: Unit): boolean => !UNITS[u.type].civil;
+export const roundGold = (n: number): number => Math.round(n * 100) / 100;
+export const fmtGold = (n: number): string => String(Math.round(n * 10) / 10);
+
+export function militaryUpkeep(g: GameState, cid: CivId): { count: number; cap: number; barracks: number; reduction: number; total: number; multiplier: number; units: { unit: Unit; cost: number }[]; civilians: { unit: Unit; cost: number }[] } {
+  const cities = g.cities.filter((c) => c.owner === cid);
+  const cap = Math.floor(cities.reduce((a, c) => a + c.pop, 0) / 2);
+  const barracks = cities.reduce((a, c) => a + c.buildings.filter((b) => b === "barracks").length, 0);
+  const upgradedBarracks = cities.reduce((a, c) => a + c.buildings.filter((b) => b === "barracks_2" || b === "barracks_3").length, 0);
+  const reduction = Math.min(0.8, barracks * 0.1 + upgradedBarracks * 0.05);
+  const army = g.units.filter((u) => u.owner === cid && isMilitary(u));
+  const multiplier = army.length > cap * 1.5 ? 5 : army.length > cap ? 2 : 1;
+  const beforeFirstCity = cities.length === 0 && (g.civs[cid].cityIdx ?? 0) === 0;
+  const units = army.map((unit, i) => {
+    const surplus = i >= cap;
+    const base = beforeFirstCity ? 0 : 1;
+    return { unit, cost: roundGold(base * (surplus ? multiplier : 1) * (1 - reduction) * (1 - fb(g.civs[cid], "upkeep") / 100)) };
+  });
+  const civilians = g.units.filter((u) => u.owner === cid && !isMilitary(u)).map((unit) => ({ unit, cost: beforeFirstCity ? 0 : 1 }));
+  return { count: army.length, cap, barracks, reduction, total: roundGold(units.reduce((a, x) => a + x.cost, 0) + civilians.reduce((a, x) => a + x.cost, 0)), multiplier, units, civilians };
+}
+
+export function rebelAttack(g: GameState, rebel: Unit, former: CivId): void {
+  const range = Math.max(1, UNITS[rebel.type].range);
+  let targetUnit: Unit | undefined = g.units.filter((t) => t.owner === former && hexDist(rebel.q, rebel.r, t.q, t.r) <= range)
+    .sort((a, b) => hexDist(rebel.q, rebel.r, a.q, a.r) - hexDist(rebel.q, rebel.r, b.q, b.r))[0];
+  let targetCity: City | undefined = g.cities.filter((c) => c.owner === former && hexDist(rebel.q, rebel.r, c.q, c.r) <= range)
+    .sort((a, b) => hexDist(rebel.q, rebel.r, a.q, a.r) - hexDist(rebel.q, rebel.r, b.q, b.r))[0];
+
+  // Le rebelle marche vers la cible la plus proche s'il n'est pas encore à portée.
+  if (!targetUnit && !targetCity) {
+    const targets: { q: number; r: number }[] = [
+      ...g.units.filter((t) => t.owner === former),
+      ...g.cities.filter((c) => c.owner === former),
+    ].sort((a, b) => hexDist(rebel.q, rebel.r, a.q, a.r) - hexDist(rebel.q, rebel.r, b.q, b.r));
+    const target = targets[0];
+    if (target) {
+      for (let step = 0; step < Math.max(1, rebel.maxMoves); step++) {
+        const d = hexDist(rebel.q, rebel.r, target.q, target.r);
+        if (d <= range) break;
+        const options = neighbors(rebel.q, rebel.r).filter(([q, r]) => {
+          const t = g.tiles[idx(q, r)];
+          const td = TERRAINS[t.terrain];
+          if (td.impassable) return false;
+          if (UNITS[rebel.type].naval ? !td.water : (td.water && !TERRAINS[g.tiles[idx(rebel.q, rebel.r)].terrain].water)) return false;
+          return !g.units.some((o) => o.q === q && o.r === r) && !g.cities.some((c) => c.q === q && c.r === r);
+        }).sort((a, b) => hexDist(a[0], a[1], target.q, target.r) - hexDist(b[0], b[1], target.q, target.r));
+        if (!options.length || hexDist(options[0][0], options[0][1], target.q, target.r) >= d) break;
+        [rebel.q, rebel.r] = options[0];
+      }
+    }
+    targetUnit = g.units.find((t) => t.owner === former && hexDist(rebel.q, rebel.r, t.q, t.r) <= range);
+    targetCity = g.cities.find((c) => c.owner === former && hexDist(rebel.q, rebel.r, c.q, c.r) <= range);
+  }
+
+  const name = "Rebelle (" + UNITS[rebel.type].name + ")";
+  if (targetUnit) {
+    const dmg = Math.max(2, Math.round(unitStats(rebel, g).atk * 1.6 - unitStats(targetUnit, g).def * 0.55));
+    targetUnit.hp -= dmg;
+    if (targetUnit.plannedPath?.length) cancelPlannedPath(g, targetUnit, "unité attaquée");
+    const destroyed = targetUnit.hp <= 0;
+    if (former === g.playerCiv) g.attackAlerts.push({ attackerCiv: rebel.owner, attackerName: name, targetName: UNITS[targetUnit.type].name, targetKind: "unit", dmg, destroyed, q: targetUnit.q, r: targetUnit.r });
+    if (destroyed) {
+      const dead = targetUnit;
+      g.units = g.units.filter((x) => x.id !== dead.id);
+    }
+    g.log.unshift("🔥 " + name + " attaque " + UNITS[targetUnit.type].name + " (-" + dmg + " PV).");
+  } else if (targetCity) {
+    const dmg = Math.max(2, Math.round(unitStats(rebel, g).atk * 1.6 - cityYields(targetCity, g.tiles, g.civs[former]).def * 0.45));
+    targetCity.hp -= dmg;
+    const destroyed = targetCity.hp <= 0;
+    if (former === g.playerCiv) g.attackAlerts.push({ attackerCiv: rebel.owner, attackerName: name, targetName: targetCity.name, targetKind: "city", dmg, destroyed, q: targetCity.q, r: targetCity.r });
+    if (destroyed) {
+      if (rebel.owner !== "barbarian") transferCity(g, targetCity, rebel.owner);
+      else targetCity.hp = 1;
+    }
+    g.log.unshift("🔥 " + name + " attaque " + targetCity.name + " (-" + dmg + " PV).");
+  }
+}
+
+export function payMilitaryUpkeep(g: GameState, cid: CivId): void {
+  const civ = g.civs[cid];
+  const up = militaryUpkeep(g, cid);
+  let unpaid = 0;
+  let unpaidCivilians = 0;
+  const rebels: Unit[] = [];
+  for (const { unit, cost } of up.units) {
+    const loyalty = unit.loyalty ?? 100;
+    if (cost <= 0 || civ.gold + 0.000001 >= cost) {
+      civ.gold = roundGold(civ.gold - cost);
+      unit.loyalty = Math.min(100, loyalty + 25);
+    } else {
+      unpaid++;
+      unit.loyalty = Math.max(0, loyalty - 25);
+      if (unit.loyalty <= 0) rebels.push(unit);
+    }
+  }
+  for (const { cost } of up.civilians) {
+    if (cost <= 0) continue;
+    if (civ.gold + 0.000001 >= cost) civ.gold = roundGold(civ.gold - cost);
+    else unpaidCivilians++;
+  }
+  if (unpaidCivilians > 0 && unpaid === 0) {
+    civ.gold = 0;
+    if (cid === g.playerCiv) {
+      g.loyaltyAlert = "⚠ Trésor vide : " + unpaidCivilians + " unité(s) civile(s) non entretenue(s).";
+      g.log.unshift(g.loyaltyAlert);
+    }
+  }
+  if (unpaid > 0) {
+    // Le reste du trésor ne suffit à entretenir aucune autre unité.
+    civ.gold = 0;
+    if (cid === g.playerCiv) {
+      g.loyaltyAlert = "⚠ Trésor vide : " + unpaid + " unité(s) militaire(s) non entretenue(s) perdent 25 % de loyauté.";
+      g.log.unshift(g.loyaltyAlert);
+    }
+  }
+  for (const rebel of rebels) {
+    rebel.rebelFrom = cid;
+    rebel.rebelTurn = g.turn;
+    rebel.owner = "barbarian";
+    rebel.fortified = false;
+    rebel.skipped = false;
+    rebel.loyalty = 100;
+    rebel.moves = 0;
+    const msg = UNITS[rebel.type].name + " de " + CIVS[cid].name + " se rebelle faute d'entretien et rejoint les Barbares !";
+    g.log.unshift("🔥 " + msg);
+    if (cid === g.playerCiv) {
+      g.loyaltyAlert = "🔥 Rébellion ! " + msg;
+      g.discovery = { title: "🔥 Rébellion militaire !", body: msg + " L'unité attaque immédiatement ses anciens alliés." };
+    }
+    rebelAttack(g, rebel, cid);
+  }
+}
+
+export function armyBonusText(id: string): string {
+  const p = GREAT_PEOPLE[id];
+  if (!p?.canMergeArmy || !p.army) return "";
+  const a = p.army;
+  return [a.atk ? "+" + a.atk + " ATT" : "", a.def ? "+" + a.def + " DÉF" : "", a.mov ? "+" + a.mov + " Mvt" : "", a.hp ? "+" + a.hp + " PV max" : ""].filter(Boolean).join(", ");
+}
+export function buildingEffects(b: BldgDef): string {
+  const effects = [
+    b.food ? "+" + b.food + " Nourr" : "", b.prod ? "+" + b.prod + " Prod" : "", b.gold ? "+" + b.gold + " Or" : "",
+    b.sci ? "+" + b.sci + " Sci" : "", b.def ? "+" + b.def + " DÉF" : "", b.hygiene ? "+" + b.hygiene + " Hygiène" : "",
+  ].filter(Boolean).join(", ");
+  return effects || b.desc;
+}
+export function cloneForFusion(prev: GameState): GameState {
+  return {
+    ...prev,
+    units: prev.units.map((u) => ({ ...u })),
+    cities: prev.cities.map((c) => ({ ...c, greatPeople: [...(c.greatPeople ?? [])] })),
+    civs: { ...prev.civs, [prev.playerCiv]: { ...prev.civs[prev.playerCiv], greatPeople: [...prev.civs[prev.playerCiv].greatPeople] } },
+    fusions: [...(prev.fusions ?? [])],
+    log: [...prev.log],
+  };
+}
+export function fuseGreatPerson(g: GameState, unitId: string, kind: "city" | "army", targetId: string): boolean {
+  const u = g.units.find((x) => x.id === unitId && x.type === "great_person");
+  if (!u || !u.greatPersonId || u.owner === "barbarian") return false;
+  const owner = u.owner;
+  const id = u.greatPersonId;
+  const p = GREAT_PEOPLE[id];
+  if (!p) return false;
+  let targetName = "";
+  let bonus = "";
+  if (kind === "city") {
+    const c = g.cities.find((x) => x.id === targetId && x.owner === owner);
+    if (!c || hexDist(u.q, u.r, c.q, c.r) > 1) return false;
+    c.greatPeople = [...(c.greatPeople ?? []), id];
+    targetName = c.name;
+    bonus = greatPersonText(id);
+  } else {
+    const a = g.units.find((x) => x.id === targetId && x.owner === owner && isMilitary(x));
+    if (!a || !p.canMergeArmy || !p.army || hexDist(u.q, u.r, a.q, a.r) > 1) return false;
+    a.atkBonus += p.army.atk;
+    a.defBonus = (a.defBonus ?? 0) + p.army.def;
+    a.maxMoves += p.army.mov;
+    if (!a.fortified && a.moves > 0) a.moves += p.army.mov;
+    a.armyMov = (a.armyMov ?? 0) + p.army.mov;
+    a.maxHp += p.army.hp;
+    a.hp += p.army.hp;
+    a.mergedGreatPeople = [...(a.mergedGreatPeople ?? []), id];
+    targetName = UNITS[a.type].name;
+    bonus = armyBonusText(id);
+  }
+  g.units = g.units.filter((x) => x.id !== u.id);
+  g.civs[owner].greatPeople = g.civs[owner].greatPeople.filter((x) => x !== id);
+  g.fusions = [...(g.fusions ?? []), { id, owner, kind, targetId, targetName, bonus, turn: g.turn }];
+  if (owner === g.playerCiv) g.log.unshift("✨ " + p.name + " fusionne avec " + targetName + " : " + bonus + ".");
+  return true;
+}
+export function syncGreatPeople(g: GameState): void {
+  for (const cid of ALL_CIVS) {
+    const civ = g.civs[cid];
+    civ.greatPeople = g.units.filter((u) => u.owner === cid && u.type === "great_person" && !!u.greatPersonId).map((u) => u.greatPersonId!);
+  }
+}
+
+export function applyLogistics(g: GameState, u: Unit): void {
+  const want = u.owner !== "barbarian" && !!UNITS[u.type].civil && g.civs[u.owner].spec === "explore";
+  if (want && !u.logistics) { u.maxMoves += 1; if (!u.fortified) u.moves += 1; u.logistics = true; }
+  else if (!want && u.logistics) { u.maxMoves = Math.max(1, u.maxMoves - 1); u.moves = Math.min(u.moves, u.maxMoves); u.logistics = false; }
+}
+
+export function recomputeFog(g: GameState): FogState[] {
+  const fog: FogState[] = g.fog.map((f) => (f === 2 ? 1 : f));
+  const reveal = (cq: number, cr: number, rad: number) => {
+    for (let r = Math.max(0, cr - rad); r <= Math.min(MAP_H - 1, cr + rad); r++) {
+      for (let q = Math.max(0, cq - rad); q <= Math.min(MAP_W - 1, cq + rad); q++) {
+        if (hexDist(cq, cr, q, r) <= rad) fog[idx(q, r)] = 2;
+      }
+    }
+  };
+  for (const u of g.units) if (u.owner === g.playerCiv) reveal(u.q, u.r, (UNITS[u.type].naval ? 3 : 2) + (isDiscoverer(u) ? 1 : 0) + (g.civs[g.playerCiv].spec === "explore" ? 1 : 0));
+  for (const c of g.cities) if (c.owner === g.playerCiv) reveal(c.q, c.r, 3 + c.buildings.reduce((a, id) => a + (BUILDINGS[id]?.vision ?? 0), 0));
+  return fog;
+}
+
+export function checkMeetings(g: GameState): void {
+  const p = g.civs[g.playerCiv];
+  for (const cid of ALL_CIVS) {
+    if (cid === g.playerCiv || !g.civs[cid].alive || p.diplo[cid].met) continue;
+    const seen =
+      g.units.some((u) => u.owner === cid && g.fog[idx(u.q, u.r)] === 2) ||
+      g.cities.some((c) => c.owner === cid && g.fog[idx(c.q, c.r)] === 2);
+    if (seen) {
+      p.diplo[cid].met = true;
+      g.civs[cid].diplo[g.playerCiv].met = true;
+      g.log.unshift(`🤝 Vous rencontrez ${CIVS[cid].name} (${CIVS[cid].leaders.find((l) => l.id === g.civs[cid].leaderId)?.name}).`);
+    }
+  }
+}
+
+export function foundCity(g: GameState, owner: CivId, q: number, r: number, settlerId?: string): City {
+  const civ = g.civs[owner];
+  const def = CIVS[owner];
+  const name = def.cities[civ.cityIdx] ?? `Colonie ${civ.cityIdx + 1}`;
+  civ.cityIdx += 1;
+  const isCapital = !g.cities.some((c) => c.owner === owner);
+  const owned: number[] = [];
+  const cIdx = idx(q, r);
+  g.tiles[cIdx].owner = owner;
+  for (let radius = 1; radius <= 2; radius++) {
+    for (let tr = Math.max(0, r - radius); tr <= Math.min(MAP_H - 1, r + radius); tr++) {
+      for (let tq = Math.max(0, q - radius); tq <= Math.min(MAP_W - 1, q + radius); tq++) {
+        const ni = idx(tq, tr);
+        if (hexDist(q, r, tq, tr) === radius && !g.tiles[ni].owner && !TERRAINS[g.tiles[ni].terrain].impassable && owned.length < 18) {
+          g.tiles[ni].owner = owner;
+          owned.push(ni);
+        }
+      }
+    }
+  }
+  // Auto-pick best worked tile for pop 1
+  const bestTile = [...owned].sort((a, b) => {
+    const ya = tileYields(g.tiles[a], civ), yb = tileYields(g.tiles[b], civ);
+    return (yb[0] * 2 + yb[1] + yb[2]) - (ya[0] * 2 + ya[1] + ya[2]);
+  })[0];
+  const city: City = {
+    id: nextId("c"), name, owner, q, r, isCapital, loyalty: 100, loyaltyOwner: owner, foundedBy: owner, founderHygiene: fb(civ, "hygiene"), pop: 1, food: 0, hp: 20, maxHp: 20,
+    buildings: [], ownedTiles: owned, workedTiles: bestTile !== undefined ? [bestTile] : [], prod: null,
+  };
+  g.tiles[cIdx].cityId = city.id;
+  g.cities.push(city);
+  if (isAtlantis(q, r) && owner === g.playerCiv) g.atlantisDiscovered = true;
+  syncEconomy(g);
+  if (settlerId) g.units = g.units.filter((u) => u.id !== settlerId);
+
+  // Diplomatic grievance if player founds too close (<= 6 hexes) to a met rival
+  if (owner === g.playerCiv) {
+    for (const cid of ALL_CIVS) {
+      if (cid === owner || !g.civs[cid].alive) continue;
+      const near = g.cities.some((c) => c.owner === cid && hexDist(c.q, c.r, q, r) <= 6);
+      if (near) {
+        const rel = g.civs[owner].diplo[cid];
+        rel.met = true; g.civs[cid].diplo[owner].met = true;
+        rel.tension = Math.min(100, rel.tension + 40);
+        if (!rel.grievances.includes("Ville fondée trop près de leurs frontières")) {
+          rel.grievances.push("Ville fondée trop près de leurs frontières");
+        }
+        g.log.unshift(`⚠ ${CIVS[cid].name} s'indigne de la fondation de ${name} près de ses frontières !`);
+      }
+    }
+  }
+  return city;
+}
+
+export function initGame(playerCiv: CivId, playerLeader: string, founder?: FounderProfile): GameState {
+  uidCounter = 1;
+  const tiles = generateMap(753 + Math.floor(Math.random() * 500));
+  const civs = {} as Record<CivId, CivState>;
+  for (const cid of ALL_CIVS) {
+    const diplo = {} as Record<CivId, DiploRel>;
+    for (const o of ALL_CIVS) diplo[o] = { met: false, status: "peace", tension: CIVS[o].personality === "aggressive" ? 25 : 5, grievances: [] };
+    const leaderId = cid === playerCiv ? playerLeader : CIVS[cid].leaders[0].id;
+    civs[cid] = {
+      id: cid, leaderId, isPlayer: cid === playerCiv, alive: cid !== "vandals",
+      gold: 40, sci: 0, techs: [], currentTech: "agriculture", techProgress: 0, cityIdx: 0, diplo,
+      firstTechDiscounts: [], greatPeople: [], raceMod: 0,
+      spec: cid === playerCiv ? undefined : "build",
+      ...(cid === playerCiv && founder ? { founder } : {}),
+    };
+  }
+  const units: Unit[] = [];
+  for (const cid of CIV_IDS) {
+    const [sq, sr] = CIVS[cid].start;
+    const nb = neighbors(sq, sr).find(([nq, nr]) => !TERRAINS[tiles[idx(nq, nr)].terrain].water && !TERRAINS[tiles[idx(nq, nr)].terrain].impassable) ?? [sq, sr];
+    units.push(createUnit("settler", cid, sq, sr, civs[cid]));
+    units.push(createUnit("warrior", cid, nb[0], nb[1], civs[cid]));
+  }
+  for (const t of tiles) {
+    if (t.poi === "barb_camp" && !units.some((u) => u.q === t.q && u.r === t.r)) {
+      units.push({ id: nextId("b"), type: "barb_warrior", owner: "barbarian", q: t.q, r: t.r, hp: 10, maxHp: 10, moves: 1, maxMoves: 1, atkBonus: 0, kills: 0, ruinsFound: 0, loyalty: 100 });
+    }
+  }
+  const g: GameState = {
+    turn: 1, w: MAP_W, h: MAP_H, tiles, units, cities: [], civs, playerCiv,
+    fog: new Array<FogState>(MAP_W * MAP_H).fill(0),
+    firstDiscovererByTech: {},
+    worldWondersBuilt: {},
+    eraRace: {},
+    claimedGreatPeople: [],
+    attackAlerts: [],
+    darkAge: initialDarkAge(),
+    log: [`🏛 753 av. J.-C. — Vous guidez ${CIVS[playerCiv].name}. Fondez votre capitale avec votre Colon !`, "🗺 Explorez le brouillard : ruines antiques sur terre et épaves en mer."],
+    discovery: null, warAlert: null, victory: null,
+  };
+  if (founder) g.log.unshift("👑 " + founder.name + ", " + founder.title + ", prend la tête de " + CIVS[playerCiv].name + ".");
+  g.fog = recomputeFog(g);
+  return g;
+}
+
+export function healAmount(u: Unit, g: GameState): number {
+  const city = g.cities.find((c) => c.owner === u.owner && c.q === u.q && c.r === u.r);
+  if (!city) return 2;
+  return city.buildings.includes("aqueduct") ? 8 : 4;
+}
+
+export function triggerPoi(g: GameState, u: Unit, tile: Tile): void {
+  const kind = tile.poi;
+  if (!kind || u.owner === "barbarian") return;
+  tile.poi = undefined;
+  const civ = g.civs[u.owner];
+  if (kind === "atlantis") {
+    grantGreatPerson(g, u.owner, "gp_atlas", u);
+    const body = `${CIVS[u.owner].name} découvre le Sanctuaire de l'Atlantide et recrute Atlas d'Atlantide (+4 Science, +4 Prod, +4 Or une fois fusionné dans une ville).`;
+    g.discovery = { title: "✨ Sanctuaire de l'Atlantide", body };
+    g.log.unshift(`✨ ${body}`);
+    return;
+  }
+  if (kind === "barb_camp") {
+    civ.gold += 35;
+    awardKillXp(u, g);
+    if (u.owner === g.playerCiv) {
+      g.discovery = { title: "🔥 Campement barbare détruit !", body: "+35 Or pillés et +1 victoire d'XP pour votre unité !" };
+      g.log.unshift(`🔥 ${UNITS[u.type].name} détruit un campement barbare (+35 Or, +1 victoire) !`);
+    }
+    return;
+  }
+  const wasDisc = isDiscoverer(u);
+  u.ruinsFound = (u.ruinsFound ?? 0) + 1;
+  if (!wasDisc && isDiscoverer(u)) {
+    u.maxMoves += 1; u.moves += 1;
+    if (u.owner === g.playerCiv) g.log.unshift(`🧭 ${UNITS[u.type].name} devient Découvreur (+1 MOUV, +1 vision) !`);
+  }
+  const roll = Math.floor(Math.random() * 5);
+  let title = kind === "ruin" ? "🏛 Ruines antiques explorées !" : "⚓ Épave antique fouillée !";
+  let body = "";
+  if (roll === 0) {
+    const amt = 45;
+    civ.gold += amt;
+    body = `Vous découvrez un coffre antique : +${amt} Or !`;
+  } else if (roll === 1) {
+    const current = civ.currentTech ? TECH_MAP[civ.currentTech] : undefined;
+    const amt = current ? Math.max(1, Math.round(current.cost * 0.25)) : 0;
+    civ.techProgress += amt;
+    body = `Des parchemins anciens accélèrent votre recherche : +${amt} Science !`;
+  } else if (roll === 2) {
+    if (u.owner === g.playerCiv) {
+      for (let r = Math.max(0, u.r - 5); r <= Math.min(MAP_H - 1, u.r + 5); r++)
+        for (let q = Math.max(0, u.q - 5); q <= Math.min(MAP_W - 1, u.q + 5); q++)
+          if (hexDist(u.q, u.r, q, r) <= 5 && g.fog[idx(q, r)] === 0) g.fog[idx(q, r)] = 1;
+    }
+    body = "Des cartes géographiques dissipent le brouillard sur 5 cases !";
+  } else if (roll === 3) {
+    const nearCity = g.cities.find((c) => c.owner === u.owner);
+    if (nearCity) {
+      nearCity.pop += 1;
+      body = `Des survivants rejoignent ${nearCity.name} (+1 Population) !`;
+    } else {
+      civ.gold += 35;
+      body = "Des marchands errants vous offrent +35 Or !";
+    }
+  } else {
+    u.atkBonus += 1; u.hp = u.maxHp;
+    body = `Relique antique trouvée ! ${UNITS[u.type].name} gagne +1 ATT permanent et retrouve tous ses PV.`;
+  }
+  if (u.owner === g.playerCiv) {
+    g.discovery = { title, body };
+    g.log.unshift(`${title} ${body}`);
+  }
+}
+
+
+// ─── V8 : CRÉATION DU DIRIGEANT ET VICTOIRES ────────────────────────────────
+export type FounderEffect = "atk" | "def" | "hp" | "food" | "prod" | "gold" | "sci" | "foodPct" | "prodPct" | "goldPct" | "sciPct" | "trade" | "hygiene" | "growth" | "cityDef" | "upkeep" | "wonderCost" | "buildingCost" | "unitCost" | "workerMov" | "workerCharges" | "navalMov" | "navalAtk" | "range" | "captureGold" | "militaryMov";
+export interface FounderAnswer { text: string; trait: string; effects: Partial<Record<FounderEffect, number>>; }
+export interface FoundingDef {
+  identity: string; story: string; sage: string; defaultName: string; titles: string[];
+  q: { q: string; a: FounderAnswer[] }[];
+}
+export interface FounderProfile { name: string; title: string; answers: number[]; effects: Partial<Record<FounderEffect, number>>; }
+export type VictoryId = "wonders" | "military" | "atlantis" | "science" | "trade";
+export interface SetupFlow { step: 1 | 2 | 3 | 4; civ: CivId; answers: number[]; name: string; }
+
+export const FOUNDING: Record<string, FoundingDef> = {
+ "rome": {
+  "identity": "Une civilisation de lois, de discipline et de grands ouvrages, appelée à unir les peuples sous un même ordre.",
+  "story": "Sur les collines du Palatin, un groupe s'était réuni pour enfin sortir de l'âge sombre et fonder une civilisation. Quel genre de civilisation serons-nous ?",
+  "sage": "Le vieux sage du Palatin",
+  "defaultName": "Romulus",
+  "titles": [
+   "Consul",
+   "Gardien de la Loi",
+   "Bâtisseur éternel"
+  ],
+  "q": [
+   {
+    "q": "Quand la peur divise le peuple, sur quoi doit reposer l'autorité ?",
+    "a": [
+     {
+      "text": "Sur la force de ceux qui marchent en première ligne.",
+      "trait": "Conquérant",
+      "effects": {
+       "atk": 1,
+       "unitCost": 10
+      }
+     },
+     {
+      "text": "Sur la loi, qui protège chacun derrière les mêmes remparts.",
+      "trait": "Législateur",
+      "effects": {
+       "cityDef": 2,
+       "upkeep": 15
+      }
+     },
+     {
+      "text": "Sur le travail commun, qui transforme une colline en cité.",
+      "trait": "Bâtisseur",
+      "effects": {
+       "prod": 1,
+       "buildingCost": 10
+      }
+     }
+    ]
+   },
+   {
+    "q": "Que devons-nous faire des terres et des peuples que nous rencontrerons ?",
+    "a": [
+     {
+      "text": "Les conquérir et rapporter leurs richesses à Rome.",
+      "trait": "Triomphateur",
+      "effects": {
+       "captureGold": 40,
+       "atk": 1
+      }
+     },
+     {
+      "text": "Les relier à nous par des routes et des échanges.",
+      "trait": "Unificateur",
+      "effects": {
+       "trade": 20,
+       "workerMov": 1
+      }
+     },
+     {
+      "text": "Leur offrir l'eau, la santé et une vie meilleure.",
+      "trait": "Bienfaiteur",
+      "effects": {
+       "hygiene": 1,
+       "food": 1
+      }
+     }
+    ]
+   },
+   {
+    "q": "Quelle trace Rome doit-elle laisser dans mille ans ?",
+    "a": [
+     {
+      "text": "Des monuments qui défieront le temps.",
+      "trait": "Monumental",
+      "effects": {
+       "wonderCost": 20,
+       "prod": 1
+      }
+     },
+     {
+      "text": "Une armée dont la discipline ne faiblira jamais.",
+      "trait": "Invincible",
+      "effects": {
+       "def": 1,
+       "hp": 2
+      }
+     },
+     {
+      "text": "Un savoir transmis de génération en génération.",
+      "trait": "Érudit",
+      "effects": {
+       "sci": 1,
+       "sciPct": 10
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "carthage": {
+  "identity": "Une puissance maritime et marchande, maîtresse des ports, des caravanes et des routes de la Méditerranée.",
+  "story": "Sur les rivages puniques, les navigateurs phéniciens conduits par Didon ont tiré leurs navires sur le sable. Face à la mer immense, ils se demandent quelle cité nouvelle ils vont bâtir.",
+  "sage": "La sage gardienne du port",
+  "defaultName": "Didon",
+  "titles": [
+   "Suffète",
+   "Maître des mers",
+   "Prince des marchands"
+  ],
+  "q": [
+   {
+    "q": "La mer peut enrichir comme elle peut engloutir. Pourquoi lui faire confiance ?",
+    "a": [
+     {
+      "text": "Parce que le commerce rapproche ceux que la distance sépare.",
+      "trait": "Marchand",
+      "effects": {
+       "trade": 30,
+       "gold": 1
+      }
+     },
+     {
+      "text": "Parce qu'elle appartient à ceux qui osent la dominer.",
+      "trait": "Amiral",
+      "effects": {
+       "navalAtk": 2,
+       "navalMov": 1
+      }
+     },
+     {
+      "text": "Parce qu'au-delà de l'horizon se trouvent des connaissances nouvelles.",
+      "trait": "Explorateur",
+      "effects": {
+       "sci": 2
+      }
+     }
+    ]
+   },
+   {
+    "q": "Didon a acheté cette terre avec ruse. La richesse est-elle une vertu ?",
+    "a": [
+     {
+      "text": "Oui, si elle rend chaque port plus prospère.",
+      "trait": "Prospère",
+      "effects": {
+       "goldPct": 20
+      }
+     },
+     {
+      "text": "Oui, si elle permet d'entretenir une armée fidèle.",
+      "trait": "Stratège",
+      "effects": {
+       "upkeep": 20,
+       "def": 1
+      }
+     },
+     {
+      "text": "Seulement si elle est partagée avec les plus humbles.",
+      "trait": "Généreux",
+      "effects": {
+       "food": 2,
+       "hygiene": 1
+      }
+     }
+    ]
+   },
+   {
+    "q": "Que faut-il préférer : la sécurité du port ou l'appel du large ?",
+    "a": [
+     {
+      "text": "Le large : nos éléphants et nos navires porteront notre nom au loin.",
+      "trait": "Audacieux",
+      "effects": {
+       "atk": 1,
+       "navalAtk": 1
+      }
+     },
+     {
+      "text": "Le port : bâtissons des quais et des merveilles que le monde viendra admirer.",
+      "trait": "Fondateur",
+      "effects": {
+       "wonderCost": 15,
+       "prodPct": 10
+      }
+     },
+     {
+      "text": "L'équilibre : que chaque cité produise et échange selon ses talents.",
+      "trait": "Harmonieux",
+      "effects": {
+       "prod": 1,
+       "trade": 15
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "gaul": {
+  "identity": "Une union de clans guerriers, attachée aux forêts sacrées, à la liberté et au savoir des druides.",
+  "story": "Dans les clairières sacrées des druides, les clans celtes se sont rassemblés autour d'un grand chêne. Sous les branches, ils doivent décider comment vivre ensemble sans renoncer à leur liberté.",
+  "sage": "Le druide de la clairière",
+  "defaultName": "Vercingétorix",
+  "titles": [
+   "Vergobret",
+   "Protecteur des clans",
+   "Voix des forêts"
+  ],
+  "q": [
+   {
+    "q": "Qu'est-ce que la liberté pour un peuple ?",
+    "a": [
+     {
+      "text": "Le courage de frapper avant d'être soumis.",
+      "trait": "Fougueux",
+      "effects": {
+       "atk": 2
+      }
+     },
+     {
+      "text": "La certitude de pouvoir défendre sa terre.",
+      "trait": "Protecteur",
+      "effects": {
+       "def": 2
+      }
+     },
+     {
+      "text": "Le droit de vivre en harmonie avec la nature.",
+      "trait": "Sage",
+      "effects": {
+       "food": 1,
+       "growth": 15
+      }
+     }
+    ]
+   },
+   {
+    "q": "Le chêne tombe, mais la forêt demeure. Que vaut un individu face à la communauté ?",
+    "a": [
+     {
+      "text": "Chaque guerrier doit pouvoir compter sur les autres.",
+      "trait": "Fédérateur",
+      "effects": {
+       "unitCost": 15,
+       "hp": 2
+      }
+     },
+     {
+      "text": "La communauté doit prendre soin de tous ses membres.",
+      "trait": "Bienveillant",
+      "effects": {
+       "hygiene": 2
+      }
+     },
+     {
+      "text": "Chacun doit cultiver la terre et la transmettre.",
+      "trait": "Cultivateur",
+      "effects": {
+       "foodPct": 15,
+       "workerCharges": 1
+      }
+     }
+    ]
+   },
+   {
+    "q": "Les druides gardent la mémoire sans l'écrire. Quel héritage préserverons-nous ?",
+    "a": [
+     {
+      "text": "La mémoire des anciens et leurs secrets.",
+      "trait": "Initié",
+      "effects": {
+       "sci": 1,
+       "sciPct": 15
+      }
+     },
+     {
+      "text": "Des sanctuaires et des oppida inoubliables.",
+      "trait": "Gardien des sanctuaires",
+      "effects": {
+       "wonderCost": 15,
+       "cityDef": 2
+      }
+     },
+     {
+      "text": "Des chemins ouverts entre les clans.",
+      "trait": "Voyageur",
+      "effects": {
+       "workerMov": 1,
+       "trade": 20
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "greece": {
+  "identity": "Un ensemble de cités où rivalisent philosophie, art, commerce et courage militaire.",
+  "story": "Sur l'acropole, au-dessus de l'agora des cités-États helléniques, les citoyens se réunissent au lever du jour. Ils cherchent à définir ce qui fera d'eux une cité juste et admirable.",
+  "sage": "Le philosophe de l'agora",
+  "defaultName": "Périclès",
+  "titles": [
+   "Archonte",
+   "Stratège",
+   "Philosophe"
+  ],
+  "q": [
+   {
+    "q": "L'homme naît-il pour obéir ou pour questionner ?",
+    "a": [
+     {
+      "text": "Pour questionner : toute cité progresse par le savoir.",
+      "trait": "Philosophe",
+      "effects": {
+       "sci": 2,
+       "sciPct": 10
+      }
+     },
+     {
+      "text": "Pour servir sa cité lorsque le danger approche.",
+      "trait": "Hoplite",
+      "effects": {
+       "def": 1,
+       "cityDef": 3
+      }
+     },
+     {
+      "text": "Pour débattre et échanger librement sur l'agora.",
+      "trait": "Démocrate",
+      "effects": {
+       "gold": 1,
+       "trade": 25
+      }
+     }
+    ]
+   },
+   {
+    "q": "Qu'est-ce que la beauté ?",
+    "a": [
+     {
+      "text": "L'harmonie d'un temple parfait.",
+      "trait": "Artiste",
+      "effects": {
+       "wonderCost": 25
+      }
+     },
+     {
+      "text": "La précision du geste d'un archer ou d'un athlète.",
+      "trait": "Olympien",
+      "effects": {
+       "range": 1,
+       "atk": 1
+      }
+     },
+     {
+      "text": "L'équilibre d'une vie saine et heureuse.",
+      "trait": "Équilibré",
+      "effects": {
+       "hygiene": 1,
+       "growth": 20
+      }
+     }
+    ]
+   },
+   {
+    "q": "Faut-il rechercher la gloire ou la sagesse ?",
+    "a": [
+     {
+      "text": "La gloire, en menant nos armées vers la victoire.",
+      "trait": "Héroïque",
+      "effects": {
+       "atk": 1,
+       "militaryMov": 1
+      }
+     },
+     {
+      "text": "La sagesse, en apprenant de toutes les cités.",
+      "trait": "Savant",
+      "effects": {
+       "sciPct": 20
+      }
+     },
+     {
+      "text": "Les deux, en faisant prospérer nos ateliers.",
+      "trait": "Ingénieux",
+      "effects": {
+       "prod": 2
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "egypt": {
+  "identity": "Un royaume éternel nourri par le Nil, guidé par ses prêtres, ses scribes et ses bâtisseurs de monuments.",
+  "story": "Sur les rives fertiles du Nil, la crue vient de se retirer et laisse derrière elle une terre noire et généreuse. Sous l'œil des scribes et des prêtres, le peuple s'assemble pour fonder un royaume qui durera autant que le fleuve.",
+  "sage": "Le grand prêtre de Thot",
+  "defaultName": "Ramsès",
+  "titles": [
+   "Pharaon",
+   "Serviteur de Maât",
+   "Gardien du Nil"
+  ],
+  "q": [
+   {
+    "q": "Chaque année, le Nil donne puis reprend. Comment accueillir ce cycle ?",
+    "a": [
+     {
+      "text": "En cultivant chaque parcelle qu'il nous offre.",
+      "trait": "Nourricier",
+      "effects": {
+       "food": 2,
+       "growth": 10
+      }
+     },
+     {
+      "text": "En préservant la pureté de l'eau et la santé du peuple.",
+      "trait": "Purificateur",
+      "effects": {
+       "hygiene": 2,
+       "food": 1
+      }
+     },
+     {
+      "text": "En observant les étoiles pour comprendre l'ordre du monde.",
+      "trait": "Astronome",
+      "effects": {
+       "sci": 1,
+       "sciPct": 10,
+       "trade": 10
+      }
+     }
+    ]
+   },
+   {
+    "q": "Qu'est-ce que la justice, selon Maât ?",
+    "a": [
+     {
+      "text": "Maintenir l'ordre et protéger les frontières.",
+      "trait": "Protecteur",
+      "effects": {
+       "cityDef": 2,
+       "def": 1,
+       "upkeep": 10
+      }
+     },
+     {
+      "text": "Répartir justement les richesses du royaume.",
+      "trait": "Juste",
+      "effects": {
+       "gold": 2,
+       "trade": 10
+      }
+     },
+     {
+      "text": "Unir le peuple dans de grandes œuvres.",
+      "trait": "Bâtisseur",
+      "effects": {
+       "buildingCost": 15,
+       "prod": 1
+      }
+     }
+    ]
+   },
+   {
+    "q": "Pourquoi les hommes cherchent-ils l'éternité ?",
+    "a": [
+     {
+      "text": "Pour laisser des monuments visibles jusqu'à la fin des temps.",
+      "trait": "Éternel",
+      "effects": {
+       "wonderCost": 20,
+       "prodPct": 10
+      }
+     },
+     {
+      "text": "Pour que leur nom vive dans les écrits des scribes.",
+      "trait": "Scribe",
+      "effects": {
+       "sci": 2,
+       "buildingCost": 5
+      }
+     },
+     {
+      "text": "Pour défendre ceux qui viendront après eux.",
+      "trait": "Guerrier sacré",
+      "effects": {
+       "atk": 1,
+       "range": 1
+      }
+     }
+    ]
+   }
+  ]
+ }
+};
+export const FOUNDER_LABELS: Record<FounderEffect, [string, string]> = {"atk":["+"," ATT pour les unités militaires"],"def":["+"," DÉF pour les unités militaires"],"hp":["+"," PV max pour les nouvelles unités militaires"],"food":["+"," Nourriture par ville"],"prod":["+"," Production par ville"],"gold":["+"," Or par ville"],"sci":["+"," Science par ville"],"foodPct":["+"," % Nourriture"],"prodPct":["+"," % Production"],"goldPct":["+"," % Or des villes"],"sciPct":["+"," % Science"],"trade":["+"," % revenus des routes commerciales"],"hygiene":["+"," Hygiène par ville"],"growth":["+"," % croissance des villes"],"cityDef":["+"," DÉF des villes"],"upkeep":["-"," % entretien militaire"],"wonderCost":["-"," % coût des merveilles"],"buildingCost":["-"," % coût des bâtiments ordinaires"],"unitCost":["-"," % coût des unités"],"workerMov":["+"," MOUV des Ouvriers"],"workerCharges":["+"," charge(s) des Ouvriers"],"navalMov":["+"," MOUV des navires"],"navalAtk":["+"," ATT des navires"],"range":["+"," portée des unités à distance"],"captureGold":["+"," Or par ville capturée"],"militaryMov":["+"," MOUV des unités militaires terrestres"]};
+
+export function fb(civ: CivState | undefined, key: FounderEffect): number {
+  return civ?.founder?.effects[key] ?? 0;
+}
+export function founderBonusText(a: FounderAnswer): string {
+  return (Object.keys(a.effects) as FounderEffect[]).map((k) => FOUNDER_LABELS[k][0] + a.effects[k] + FOUNDER_LABELS[k][1]).join(" · ");
+}
+export function initialSetup(): SetupFlow {
+  return { step: 1, civ: "rome", answers: [], name: FOUNDING.rome.defaultName };
+}
+export function setupSelectCiv(s: SetupFlow, civ: CivId): SetupFlow {
+  if (!FOUNDING[civ]) return s;
+  return { step: 1, civ, answers: [], name: FOUNDING[civ].defaultName };
+}
+export function setupBegin(s: SetupFlow): SetupFlow {
+  return s.step === 1 ? { ...s, step: 2, answers: [] } : s;
+}
+export function setupAnswer(s: SetupFlow, answer: number): SetupFlow {
+  if (s.step !== 2 || s.answers.length >= 3 || !FOUNDING[s.civ].q[s.answers.length]?.a[answer]) return s;
+  const answers = [...s.answers, answer];
+  return { ...s, answers, step: answers.length === 3 ? 3 : 2 };
+}
+export function setupConfirmName(s: SetupFlow): SetupFlow {
+  if (s.step !== 3 || s.answers.length !== 3 || !s.name.trim()) return s;
+  return { ...s, name: s.name.trim().slice(0, 32), step: 4 };
+}
+export function setupBack(s: SetupFlow): SetupFlow {
+  if (s.step === 4) return { ...s, step: 3 };
+  if (s.step === 3 || (s.step === 2 && s.answers.length > 0)) return { ...s, step: 2, answers: s.answers.slice(0, -1) };
+  if (s.step === 2) return { ...s, step: 1, answers: [] };
+  return s;
+}
+export function makeFounder(s: SetupFlow): FounderProfile | null {
+  if (s.step !== 4 || s.answers.length !== 3 || !s.name.trim()) return null;
+  const f = FOUNDING[s.civ];
+  const chosen = s.answers.map((a, i) => f.q[i].a[a]);
+  const effects: Partial<Record<FounderEffect, number>> = {};
+  for (const a of chosen) for (const k of Object.keys(a.effects) as FounderEffect[]) effects[k] = (effects[k] ?? 0) + (a.effects[k] ?? 0);
+  const title = f.titles[s.answers[0]] + " — " + chosen[0].trait + ", " + chosen[1].trait + " et " + chosen[2].trait;
+  return { name: s.name.trim().slice(0, 32), title, answers: [...s.answers], effects };
+}
+export function startFounderGame(s: SetupFlow): GameState | null {
+  const founder = makeFounder(s);
+  return founder ? initGame(s.civ, "founder", founder) : null;
+}
+export function unitRange(u: Unit, g: GameState): number {
+  const base = UNITS[u.type].range;
+  if (u.owner === "barbarian" || base <= 1) return base;
+  return base + fb(g.civs[u.owner], "range");
+}
+export function founderMoveBonus(type: string, civ: CivState): number {
+  const ud = UNITS[type];
+  return (type === "worker" ? fb(civ, "workerMov") : 0)
+    + (ud.naval ? fb(civ, "navalMov") : 0)
+    + (!ud.naval && !ud.civil ? fb(civ, "militaryMov") : 0);
+}
+export function canFoundAt(g: GameState, q: number, r: number): boolean {
+  const t = g.tiles[idx(q, r)];
+  if (!t || TERRAINS[t.terrain].water || TERRAINS[t.terrain].impassable) return false;
+  return !g.cities.some((c) => hexDist(c.q, c.r, q, r) <= 2);
+}
+
+export const CLASSIC_WORLD_WONDERS = (): BldgDef[] => Object.values(BUILDINGS).filter((b) => b.wonder === "world");
+export function ownedWorldWonders(g: GameState, cid: CivId): number {
+  const owned = new Set<string>();
+  for (const c of g.cities) if (c.owner === cid) for (const b of c.buildings) if (BUILDINGS[b]?.wonder === "world") owned.add(b);
+  return owned.size;
+}
+export function worldTradeShare(g: GameState, cid: CivId): { mine: number; total: number; share: number } {
+  let mine = 0, total = 0;
+  for (const id of ALL_CIVS) {
+    const gold = computeTradeRoutes(g, id).totalGold;
+    total += gold;
+    if (id === cid) mine = gold;
+  }
+  return { mine, total, share: total > 0 ? mine / total : 0 };
+}
+export function knownTechCount(civ: CivState): number {
+  return TECHS.filter((t) => civ.techs.includes(t.id)).length;
+}
+export function ownsBuilding(g: GameState, cid: CivId, id: string): boolean {
+  return g.cities.some((c) => c.owner === cid && c.buildings.includes(id));
+}
+export function victoryWonderUnlocked(g: GameState, cid: CivId, id: string): boolean {
+  if (id === "w_victory_science") return knownTechCount(g.civs[cid]) === TECHS.length && TECHS.length === 48;
+  if (id === "w_victory_trade") {
+    const t = worldTradeShare(g, cid);
+    return t.total > 0 && t.share >= 0.8;
+  }
+  return false;
+}
+export function canBuildVictoryWonder(g: GameState, cid: CivId, id: string, cityId?: string): boolean {
+  if (!victoryWonderUnlocked(g, cid, id) || ownsBuilding(g, cid, id)) return false;
+  return !g.cities.some((c) => c.owner === cid && c.id !== cityId && c.prod?.kind === "bldg" && c.prod.id === id);
+}
+export function hasDiscoveredAtlantis(g: GameState): boolean {
+  return !!g.atlantisDiscovered || ATLANTIS.some(([q, r]) => g.fog[idx(q, r)] > 0)
+    || g.cities.some((c) => c.owner === g.playerCiv && isAtlantis(c.q, c.r))
+    || g.units.some((u) => u.owner === g.playerCiv && isAtlantis(u.q, u.r));
+}
+export interface VictoryProgress { id: VictoryId; name: string; short: string; desc: string; detail: string; pct: number; won: boolean; }
+export const pctText = (share: number): string => String(Math.floor(share * 1000) / 10).replace(".", ",") + " %";
+
+export function victoryProgress(g: GameState): VictoryProgress[] {
+  const cid = g.playerCiv;
+  const civ = g.civs[cid];
+  const mine = g.cities.filter((c) => c.owner === cid);
+  const wonders = ownedWorldWonders(g, cid);
+  const enemyCities = g.cities.filter((c) => c.owner !== cid).length;
+  const enemySettlers = g.units.filter((u) => u.owner !== cid && u.owner !== "barbarian" && u.type === "settler").length;
+  const military = mine.length >= 1 && enemyCities === 0 && enemySettlers === 0;
+  const discovered = hasDiscoveredAtlantis(g);
+  const atl = mine.filter((c) => isAtlantis(c.q, c.r) && (c.foundedBy === undefined || c.foundedBy === cid));
+  const atlPop = atl.reduce((m, c) => Math.max(m, c.pop), 0);
+  const techs = knownTechCount(civ);
+  const sciWonder = ownsBuilding(g, cid, "w_victory_science");
+  const trade = worldTradeShare(g, cid);
+  const tradeOk = trade.total > 0 && trade.share >= 0.8;
+  const tradeWonder = ownsBuilding(g, cid, "w_victory_trade");
+  const wonderStatus = (id: string, unlocked: boolean): string => {
+    if (ownsBuilding(g, cid, id)) return "achevée";
+    const site = mine.find((c) => c.prod?.kind === "bldg" && c.prod.id === id);
+    if (site?.prod) return (unlocked ? "en construction" : "en pause") + " (" + Math.floor(site.prod.progress) + "/" + site.prod.cost + ")";
+    return unlocked ? "débloquée" : "verrouillée";
+  };
+  return [
+    { id: "wonders", name: "🏺 Victoire des Merveilles", short: "Construire ou posséder les 24 Merveilles mondiales.", desc: "Construisez ou possédez, grâce à vos villes, les 24 Merveilles mondiales classiques. Une Merveille prise avec une ville conquise compte aussi.", detail: wonders + " / 24 Merveilles mondiales", pct: wonders / 24, won: wonders === 24 },
+    { id: "military", name: "⚔ Victoire Militaire", short: "Conquérir toutes les villes du monde.", desc: "Possédez au moins une ville et prenez toutes les villes des autres civilisations, y compris celles du Royaume Vandale. Aucun Colon adverse ne doit survivre pour fonder une nouvelle ville.", detail: mine.length + " ville(s) à vous · " + enemyCities + " ville(s) adverse(s) · " + enemySettlers + " Colon(s) adverse(s)", pct: military ? 1 : mine.length / Math.max(1, g.cities.length + enemySettlers), won: military },
+    { id: "atlantis", name: "🏝 Victoire de l'Atlantide", short: "Découvrir l'Atlantide et y fonder une ville de 30 habitants.", desc: "Découvrez l'Atlantide, fondez-y une ville avec un Colon et faites-la grandir jusqu'à 30 de population.", detail: (discovered ? "Atlantide découverte" : "Atlantide non découverte") + " · " + (atl.length ? atl[0].name + " : " + atlPop + " / 30 habitants" : "aucune ville fondée en Atlantide"), pct: (discovered ? 0.1 : 0) + (atl.length ? 0.1 : 0) + 0.8 * Math.min(1, atlPop / 30), won: discovered && atlPop >= 30 },
+    { id: "science", name: "🔬 Victoire Scientifique", short: "Découvrir les 48 technologies et construire la Merveille Scientifique.", desc: "Découvrez les 48 technologies, puis construisez le Grand Observatoire Universel (Merveille Scientifique). Cette merveille spéciale ne compte pas parmi les 24 Merveilles mondiales.", detail: techs + " / 48 technologies · Merveille Scientifique " + wonderStatus("w_victory_science", techs === 48), pct: 0.85 * techs / 48 + (sciWonder ? 0.15 : 0), won: techs === 48 && sciWonder },
+    { id: "trade", name: "🪙 Victoire Commerciale", short: "Générer 80 % du commerce mondial et construire la Merveille du Commerce.", desc: "Générez au moins 80 % des revenus mondiaux des routes commerciales, puis construisez le Grand Emporium du Monde (Merveille du Commerce). Elle n'est constructible que tant que vous atteignez ce seuil et ne compte pas parmi les 24 Merveilles mondiales.", detail: pctText(trade.share) + " du commerce mondial (" + trade.mine + " / " + trade.total + " Or par tour) · seuil 80 % · Merveille du Commerce " + wonderStatus("w_victory_trade", tradeOk), pct: 0.85 * Math.min(1, trade.share / 0.8) + (tradeWonder ? 0.15 : 0), won: tradeOk && tradeWonder },
+  ];
+}
+export function checkVictory(g: GameState): void {
+  if (hasDiscoveredAtlantis(g)) g.atlantisDiscovered = true;
+  const won = victoryProgress(g).find((v) => v.won);
+  if (!won) return;
+  const civ = g.civs[g.playerCiv];
+  const leader = civ.founder ? " sous la conduite de " + civ.founder.name : "";
+  g.victory = "win";
+  g.victoryType = won.id;
+  g.victoryMsg = won.name + " ! " + CIVS[g.playerCiv].name + leader + " entre dans la légende en " + formatYear(g.turn) + (formatYear(g.turn).endsWith(".") ? "" : ".");
+}
+
+
+export const DARK_AGE_RULE = "🌑 Âge sombre : une fois par ère (4 ères), à un moment aléatoire selon l'ère la plus avancée du monde, un Âge sombre touche toutes les civilisations pendant 10 tours. Il ne commence jamais avant le tour 12. Dès son déclenchement, une cinquantaine de guerriers barbares (50 si assez de cases sont libres) apparaissent partout sur la carte. Pendant cette période, 3 guerriers supplémentaires apparaissent tous les 2 tours, dans la limite de 100 Barbares et la croissance de toutes les villes est divisée par 2. L'indicateur 🌑 affiche les tours restants. À la fin, tout revient à la normale.";
+
+export type RuleTab = "victory" | "cities" | "army" | "tech" | "trade" | "wonders" | "barbarians" | "atlantis";
+export const RULE_TABS: [RuleTab, string][] = [
+  ["victory", "🏆 Conditions de victoire"],
+  ["cities", "🏛 Villes, Citoyens & Hygiène"],
+  ["army", "⚔ Armée, Entretien & Rébellion"],
+  ["tech", "🔬 Technologies, Ères & Spécialisations"],
+  ["trade", "🪙 Routes & Commerce"],
+  ["wonders", "🏺 Merveilles & Personnages illustres"],
+  ["barbarians", "🏴 Barbares & Royaume Vandale"],
+  ["atlantis", "🏝 L'Atlantide"],
+];
+export function ruleParagraphs(tab: RuleTab): string[] {
+  switch (tab) {
+    case "victory":
+      return ["Les cinq conditions sont vérifiées à la fin de chaque tour. La première que vous remplissez vous donne la victoire. Vous perdez si vous n'avez plus aucune ville ni aucun Colon.", DARK_AGE_RULE, INVASION_RULE];
+    case "cities":
+      return [
+        "Sélectionnez un Colon et fondez une ville sur une terre libre. Une nouvelle ville doit être à au moins 3 cases de toute autre ville. Recruter un Colon coûte 1 point de population ; la ville doit avoir au moins 2 habitants.",
+        "Chaque ville peut exploiter jusqu'à 18 cases, dans un rayon de 2 cases autour de son centre. Chaque citoyen travaille une case ; les citoyens sans case deviennent des spécialistes et apportent chacun +1 Or et +1 Science.",
+        "La nourriture excédentaire fait grandir la ville. Il faut 12 + 7 × population points de nourriture pour gagner un habitant. Les Ouvriers construisent fermes, mines, routes et autres aménagements.",
+        DARK_AGE_RULE,
+        "L'Hygiène de base est de 5. Sans bâtiment d'Hygiène, une ville de 5 habitants ou moins grandit normalement. Avec 6 habitants, la croissance est réduite de 25 % ; avec 7, de 50 % ; avec 8, de 75 %. À partir de 9 habitants, la croissance est totalement bloquée (-100 %) jusqu'à ce que l'Hygiène augmente. Chaque point d'Hygiène supplémentaire décale ces seuils d'un habitant.",
+        "Bâtiments d'Hygiène communs à toutes les civilisations : au moins +4 d'Hygiène par ère, hors Merveilles et Personnages illustres.",
+        ...([1, 2, 3, 4] as const).map((era) => {
+          const list = Object.values(BUILDINGS).filter((b) => (b.hygiene ?? 0) > 0 && !b.wonder && !b.civ && (b.era ?? (b.tech ? TECH_MAP[b.tech].era : 1)) === era);
+          const total = list.reduce((sum, b) => sum + (b.hygiene ?? 0), 0);
+          return "Ère " + era + " (+" + total + " Hygiène) : " + list.map((b) => b.name + " (+" + b.hygiene + ", " + (b.tech ? TECH_MAP[b.tech].name : "dès le départ") + ")").join(", ") + ".";
+        }),
+        "Bâtiments uniques d'Hygiène, en supplément : " + Object.values(BUILDINGS).filter((b) => (b.hygiene ?? 0) > 0 && b.civ).map((b) => b.name + " (+" + b.hygiene + ", " + CIVS[b.civ as CivId].name + ")").join(", ") + ".",
+        "Personnages illustres d'Hygiène, à fusionner avec une ville : " + Object.values(GREAT_PEOPLE).filter((p) => (p.hygiene ?? 0) > 0).map((p) => p.name + " (+" + p.hygiene + ")").join(", ") + ".",
+        "Entretien des bâtiments : tous les bâtiments, y compris le Marché, le Port et le Monument, coûtent au moins 1 Or par tour : généralement 1 Or aux Ères 1 et 2, 2 Or à l'Ère 3 et 2 à 3 Or à l'Ère 4. Les Merveilles ne coûtent aucun entretien. Les bâtiments qui produisent de l'Or rapportent plus que leur entretien. Le Palais de la capitale apporte +" + PALACE_GOLD + " Or par tour. Le revenu net est égal aux revenus moins l'entretien des bâtiments et celui des unités.",
+        "Chaînes de bâtiments : certains bâtiments exigent le précédent dans la même ville. Nourriture : Grenier → Moulin à vent → Entrepôts impériaux → Réserves annonaires. Production : Atelier → Forge → Fonderie → Arsenal impérial. Science : École ou Bibliothèque → Scriptorium → Observatoire → Université antique. Défense : Remparts → Tours de guet → Citadelle. Loyauté : Tribunal → Prétoire → Palais du gouverneur. Commerce : Comptoir → Bourse / Banque antique → Chambre de commerce.",
+        "Bâtiments géographiques : le Phare et le Chantier naval exigent une ville côtière ; le Moulin à eau, une rivière sur la ville ou dans son territoire. Les Écuries royales, le Pressoir impérial, la Fonderie de fer et l'Atelier de marbre exigent respectivement des Chevaux, du Vin, du Fer et du Marbre dans le territoire de la ville.",
+        "Niveaux : Grenier, Caserne, Marché et Bibliothèque s'améliorent du niveau I au niveau II, puis au niveau III. Chaque amélioration ajoute ses bonus aux précédents et augmente l'entretien.",
+        "Projets de ville : dans l'onglet Production, quatre projets sont toujours disponibles et se répètent automatiquement jusqu'à ce que vous choisissiez une autre production. Foires commerciales : Or selon l'ère et la population. Mécénat savant : Science pour la technologie en cours. Jeux du cirque : +25 % de loyauté et Nourriture. Grandes manœuvres : +1 victoire d'XP et +2 PV aux unités militaires alliées à 2 cases ou moins.",
+        "Loyauté des villes : votre première ville est la capitale et reste toujours à 100 %. Si vous la perdez, votre ville la plus peuplée devient la nouvelle capitale. Toute autre ville sans unité militaire alliée fortifiée perd 10 % de loyauté par tour. Une unité militaire alliée fortifiée lui rend 10 % par tour, jusqu'à 100 %. Le Tribunal, le Prétoire, le Palais du gouverneur et le Pressoir impérial réduisent cette perte (minimum 2 % par tour). À 0 %, la ville se rebelle et rejoint le Royaume Vandale avec une garnison rebelle.",
+"Catastrophes : chaque civilisation, joueur comme IA, subit une catastrophe propre à chacune des 4 ères. Elle survient à un moment aléatoire, jamais pendant les 7 premiers tours, et au plus tard lorsque la civilisation approche de la fin de l'ère ou en change. Le Royaume Vandale possède ses propres catastrophes s'il possède des villes. Vous choisissez entre payer de l'Or pour protéger la ville, subir de lourdes pertes, ou mobiliser votre armée. Les malus temporaires durent plusieurs tours et sont sauvegardés. Les catastrophes des autres civilisations sont annoncées dans le journal.",
+        ...ALL_CIVS.map((cid) => "Catastrophes — " + CIVS[cid].name + " : " + CATASTROPHES.filter((c) => c.civ === cid).map((c) => "Ère " + c.era + " " + c.title).join(" ; ") + "."),
+        "Événements à choix : environ 7 à 8 événements par ère, généralement tous les 14 à 17 tours. Ils concernent les crises sanitaires et climatiques, la politique et l'armée, l'économie, la culture ou votre propre civilisation. Certains choix entraînent une suite 8 à 12 tours plus tard. Un choix trop coûteux ne peut pas être sélectionné.",
+        "Touchez une case explorée pour afficher son terrain, sa ressource, son aménagement, ses rendements et son propriétaire. Les aménagements des Ouvriers sont dessinés sur la carte. Si une unité est sélectionnée, toucher une destination la déplace en priorité.",
+        "Le menu ☰ → Villes donne une vue de toutes vos villes. L'onglet Construits d'une ville liste ses bâtiments. Le coût des bâtiments augmente avec l'ère, le temps et le nombre de villes. Un achat immédiat coûte 3 Or par point de Production."
+      ];
+    case "army":
+      return [
+        "Cap militaire : 1 unité pour 2 habitants, en additionnant la population de toutes vos villes et en arrondissant à l'entier inférieur. Les unités civiles (Colons, Ouvriers, Illustres) ne comptent pas.",
+        "Chaque unité coûte 1 Or par tour de base, y compris les Guerriers dans la limite du cap. Les unités civiles (Colons, Ouvriers, Illustres) coûtent également 1 Or par tour, sans compter dans le cap militaire. Aucun entretien n'est facturé tant que la civilisation n'a pas fondé sa première ville.",
+        "Au-delà du cap, chaque unité militaire excédentaire coûte ×2, soit 2 Or. Si votre armée dépasse le cap de plus de 50 %, les unités excédentaires coûtent ×5, soit 5 Or, avant réductions.",
+        "Chaque Caserne réduit l'entretien militaire de 10 %, jusqu'à −80 %. Les Casernes II et III ajoutent chacune 5 % de réduction. Certains dirigeants réduisent encore cet entretien.",
+        "Une unité qui ne reçoit pas sa solde perd 25 % de loyauté par tour. Au 4e tour sans solde, elle se rebelle : elle devient barbare et attaque immédiatement. Une unité payée récupère 25 % de loyauté par tour.",
+        "Les unités alliées peuvent traverser les cases de vos unités militaires fortifiées. Fortifiez un soldat dans chaque ville hors capitale pour préserver sa loyauté. Touchez une case connue éloignée pour programmer un déplacement sur plusieurs tours.",
+        "Les combats donnent de l'expérience : Élite à 3 victoires, Vétéran d'élite à 6, Héros à 10. Forêts, collines et fortifications améliorent la défense. Suivez votre armée dans ☰ → Armée et entretien."
+      ];
+    case "tech":
+      return [
+        "L'arbre compte 48 technologies, réparties en 4 ères de 12 : Archaïque, Classique, République et Empire. Il faut découvrir les 12 technologies d'une ère pour passer à la suivante.",
+        RESEARCH_PACE + " La Science de vos villes est convertie en points de recherche selon l'avancement de la technologie, avec des rendements décroissants. Un tour correspond à un an.",
+        "Au début de chaque ère, choisissez une spécialisation active jusqu'à la fin de cette ère : " + Object.values(SPECS).map((s) => s.name + " (" + s.desc + ")").join(" ; ") + ".",
+        "Le premier découvreur d'une technologie obtient −50 % de Production sur un premier bâtiment débloqué par celle-ci, ou +40 Or si elle n'en débloque aucun. Certaines technologies offrent aussi un Personnage illustre.",
+        "Course aux ères : le premier à atteindre une nouvelle ère reçoit un Personnage illustre et +10 % de Production, jusqu'à ce qu'une deuxième civilisation l'atteigne. Dès que deux civilisations sont dans une ère supérieure, les civilisations en retard subissent −10 % de Production."
+      ];
+    case "trade":
+      return [
+        "La technologie Routes permet aux Ouvriers de construire des routes. Entrer sur une case avec une route divise par 2 le coût de déplacement du terrain : 0,5 point en plaine, 1 point en forêt, colline ou marais. Un Guerrier (2 Mvt) parcourt ainsi 4 cases de plaine avec route, et une Cavalerie (3 Mvt) en parcourt 6. Une route ne rapporte pas d'Or à elle seule.",
+        "Trajets programmés : sélectionnez une unité puis touchez une case connue lointaine. L'unité suit le chemin le moins coûteux et continue automatiquement aux tours suivants. Le trajet s'annule avec ✖ Annuler trajet, si un ennemi apparaît à 2 cases ou moins, si l'unité est attaquée, si le chemin est bloqué ou si vous choisissez une nouvelle destination.",
+        "Une unité alliée peut traverser une case occupée par une unité militaire alliée fortifiée, en ville comme en rase campagne, et peut s'y arrêter. Pour entrer dans une ville où se trouve déjà une unité alliée, touchez ➜ Déplacer puis la ville. Touchez plusieurs fois une case contenant plusieurs unités alliées pour passer de l'une à l'autre ; la première sélection privilégie une unité non fortifiée.",
+        "Avec Routes commerciales, deux villes reliées par un chemin continu de routes créent une route commerciale automatique.",
+        "Le revenu dépend de la richesse des deux villes : population, ressources, aménagements et certains Illustres. Une route internationale rapporte ×1,5.",
+        "Pour commercer avec une autre civilisation, concluez un accord d'accès routier dans Diplomatie. La guerre interrompt ces échanges.",
+        "La spécialisation Réseaux marchands et certains dirigeants augmentent les revenus commerciaux. Votre part du commerce mondial est le total de vos revenus de routes commerciales divisé par celui de toutes les civilisations."
+      ];
+    case "wonders":
+      return [
+        "Il existe 24 Merveilles mondiales, uniques dans le monde. Si une autre ville achève la même avant vous, votre chantier est annulé et partiellement remboursé. Conquérir une ville vous donne ses Merveilles.",
+        "Chaque civilisation jouable dispose de Merveilles nationales, constructibles uniquement pendant leur ère. Certaines invoquent un Personnage illustre.",
+        "Les Merveilles (mondiales, nationales et de victoire) coûtent deux fois plus de Production qu'auparavant. Leur achat en Or reste égal à 3 fois leur coût en Production, et elles ne coûtent aucun entretien.",
+        "Deux Merveilles de victoire spéciales existent en plus : le Grand Observatoire Universel (48 technologies requises) et le Grand Emporium du Monde (au moins 80 % du commerce mondial). Elles ne comptent pas parmi les 24.",
+        "Les Personnages illustres sont des unités mobiles. Placez-en un sur une ville ou une unité militaire, ou juste à côté, pour le fusionner. La fusion est définitive.",
+        "Tous les Illustres peuvent fusionner avec une ville et lui apporter leurs bonus. Seuls certains, comme les chefs militaires, peuvent fusionner avec une armée pour renforcer cette unité."
+      ];
+    case "barbarians":
+      return [
+        "La carte contient au départ 39 campements barbares, chacun avec un guerrier, et 168 ruines antiques dont les 3 de l'Atlantide. Chaque civilisation a trois campements à 6–12 cases de son départ, jamais à moins de 5 cases. Les campements font apparaître des guerriers tous les 15 tours, dans la limite de 45 Barbares hors Âge sombre. Détruire un campement rapporte 35 Or et de l'expérience.",
+        DARK_AGE_RULE,
+        INVASION_RULE,
+        "Les Barbares attaquent les unités proches et, à partir du tour 8, les villes voisines. Les soldats rebelles non payés rejoignent les Barbares.",
+        "Si des Barbares prennent une ville, ils fondent le Royaume Vandale, dirigé par Genséric. Cette nouvelle civilisation agressive hérite des technologies de sa victime et peut conquérir d'autres villes.",
+        "Vous pouvez négocier avec le Royaume Vandale dans Diplomatie. Pour la victoire militaire, vous devez aussi prendre toutes ses villes."
+      ];
+    case "atlantis":
+      return [
+        "L'Atlantide est une île de 4 cases à l'ouest de la carte. Trois cases abritent des ruines et la quatrième un sanctuaire.",
+        "La Navigation côtière permet aux unités terrestres de s'embarquer en mer côtière. La Construction navale ou la Haute mer permet de traverser la haute mer.",
+        "Les ruines donnent des récompenses. Le sanctuaire recrute Atlas d'Atlantide, un Personnage illustre qui apporte +4 Production, +4 Or, +4 Science et +4 Hygiène à une ville, ou peut rejoindre une armée. Une Galère adjacente peut explorer ces lieux depuis la mer.",
+        "Un Colon embarqué peut débarquer sur n'importe laquelle des 4 cases et y fonder une ville, même si la ruine ou le sanctuaire a déjà été ramassé. L'île est trop petite pour accueillir une deuxième ville.",
+        "Faites atteindre 30 habitants à votre ville d'Atlantide pour remporter la victoire de l'Atlantide. Construisez suffisamment de bâtiments d'Hygiène pour soutenir sa croissance."
+      ];
+  }
+}
+
+export function safeCamera(c: { x: number; y: number; zoom: number }): { x: number; y: number; zoom: number } {
+  const [maxX, maxY] = hexToPixel(MAP_W - 1, MAP_H - 1);
+  const zoom = Number.isFinite(c.zoom) && c.zoom > 0 ? Math.max(0.45, Math.min(2, c.zoom)) : 1;
+  const x = Number.isFinite(c.x) ? Math.max(-100, Math.min(maxX + 100, c.x)) : maxX / 2;
+  const y = Number.isFinite(c.y) ? Math.max(-100, Math.min(maxY + 100, c.y)) : maxY / 2;
+  return { x, y, zoom };
+}
+
+// ─── V10 : ENTRETIEN, LOYAUTÉ, DÉPLACEMENTS ────────────────────────────────
+export const fmtMove = (n: number): string => String(Math.round(n * 100) / 100).replace(".", ",");
+
+export function buildingUpkeep(b: BldgDef | undefined): number {
+  if (!b || b.wonder) return 0;
+  if (b.upkeep === undefined) initBuildingUpkeep();
+  return b.upkeep ?? 0;
+}
+export function initBuildingUpkeep(): void {
+  for (const b of Object.values(BUILDINGS)) {
+    const era = b.era ?? (b.tech ? TECH_MAP[b.tech]?.era ?? 1 : 1);
+    b.upkeep = b.wonder ? 0 : b.upkeep ?? (era <= 2 ? 1 : era === 3 ? 2 : 3);
+  }
+}
+initBuildingUpkeep();
+for (const b of Object.values(BUILDINGS)) {
+  if (!b.wonder && (b.gold ?? 0) > 0 && (b.gold ?? 0) <= (b.upkeep ?? 0)) {
+    const oldGold = b.gold ?? 0;
+    b.gold = (b.upkeep ?? 0) + 1;
+    b.desc = b.desc.replace("+" + oldGold + " Or", "+" + b.gold + " Or");
+  }
+}
+export function cityBuildingUpkeep(c: City): number {
+  return c.buildings.reduce((sum, id) => sum + buildingUpkeep(BUILDINGS[id]), 0);
+}
+export function civBuildingUpkeep(g: GameState, cid: CivId): number {
+  return g.cities.reduce((sum, c) => sum + (c.owner === cid ? cityBuildingUpkeep(c) : 0), 0);
+}
+export function upkeepLabel(b: BldgDef): string {
+  const up = buildingUpkeep(b);
+  const base = up > 0 ? "Entretien : -" + up + " Or/t" : "Entretien : 0 Or/t";
+  return (b.gold ?? 0) > 0 ? base + " · Bilan Or : " + ((b.gold ?? 0) - up >= 0 ? "+" : "") + fmtGold((b.gold ?? 0) - up) + " Or/t" : base;
+}
+export function goldBreakdown(g: GameState): { revenue: number; buildings: number; army: number; net: number } {
+  const civ = g.civs[g.playerCiv];
+  const revenue = roundGold(g.cities.filter((c) => c.owner === g.playerCiv).reduce((a, c) => a + cityYields(c, g.tiles, civ).gold, 0) + computeTradeRoutes(g, g.playerCiv).totalGold);
+  const buildings = civBuildingUpkeep(g, g.playerCiv);
+  const army = militaryUpkeep(g, g.playerCiv).total;
+  return { revenue, buildings, army, net: roundGold(revenue - buildings - army) };
+}
+export function goldBreakdownText(g: GameState): string {
+  const b = goldBreakdown(g);
+  return "Revenus " + fmtGold(b.revenue) + " − Entretien bâtiments " + fmtGold(b.buildings) + " − Entretien unités " + fmtGold(b.army) + " = " + (b.net >= 0 ? "+" : "") + fmtGold(b.net) + " Or/tour";
+}
+
+
+// ─── V11 : CONDITIONS, NIVEAUX ET PROJETS ──────────────────────────────────
+export const PALACE_GOLD = 4;
+
+export function cityTerritoryTiles(city: City, tiles: Tile[]): Tile[] {
+  const ids = new Set<number>([idx(city.q, city.r), ...city.ownedTiles]);
+  const out: Tile[] = [];
+  for (const i of ids) {
+    const t = tiles[i];
+    if (t && (i === idx(city.q, city.r) || !t.owner || t.owner === city.owner)) out.push(t);
+  }
+  return out;
+}
+
+export function buildingCondition(b: BldgDef): string {
+  if (b.coastal) return "Ville côtière";
+  if (b.geo === "river") return "Rivière sur la ville ou dans son territoire";
+  if (b.geo) return RESOURCES[b.geo].icon + " " + RESOURCES[b.geo].name + " dans le territoire de la ville";
+  return "";
+}
+
+export function cityMeetsBuildingCondition(city: City, b: BldgDef, tiles: Tile[]): boolean {
+  if (b.coastal && !isCityCoastal(city, tiles)) return false;
+  if (!b.geo) return true;
+  const territory = cityTerritoryTiles(city, tiles);
+  if (b.geo === "river") return territory.some((t) => !!t.river || t.terrain === "river_valley");
+  return territory.some((t) => t.res === b.geo);
+}
+
+export function buildingRequirementIssue(city: City, b: BldgDef, tiles: Tile[], civ: CivState): string | null {
+  if (!cityMeetsBuildingCondition(city, b, tiles)) return buildingCondition(b);
+  if (b.id === "scriptorium") {
+    if (!city.buildings.includes("library") && !city.buildings.includes("school")) return "Prérequis : École ou Bibliothèque";
+  } else if (b.requiresBldg && !city.buildings.includes(b.requiresBldg)) return "Prérequis : " + BUILDINGS[b.requiresBldg].name;
+  if (b.v11 && (b.era ?? 1) > getCivEra(civ)) return "Ère " + b.era + " requise";
+  return null;
+}
+
+export function romanLevel(n: number): string {
+  return n === 3 ? "III" : n === 2 ? "II" : "I";
+}
+
+export function buildingLevelInfo(city: City, b: BldgDef): string {
+  const root = b.upgradeOf ?? b.id;
+  const upgrades = Object.values(BUILDINGS).filter((x) => x.upgradeOf === root);
+  if (upgrades.length === 0) return "";
+  let level = city.buildings.includes(root) ? 1 : 0;
+  const chain = [BUILDINGS[root], ...upgrades];
+  for (const x of upgrades) if (city.buildings.includes(x.id)) level = Math.max(level, x.level ?? 1);
+  const built = chain.filter((x) => city.buildings.includes(x.id));
+  const totalUpkeep = built.reduce((a, x) => a + buildingUpkeep(x), 0);
+  const sum = (key: "food" | "prod" | "gold" | "sci" | "def"): number => built.reduce((a, x) => a + (x[key] ?? 0), 0);
+  const effects = [
+    sum("food") ? "+" + sum("food") + " Nourr" : "",
+    sum("prod") ? "+" + sum("prod") + " Prod" : "",
+    sum("gold") ? "+" + sum("gold") + " Or" : "",
+    sum("sci") ? "+" + sum("sci") + " Sci" : "",
+    sum("def") ? "+" + sum("def") + " DÉF" : "",
+  ].filter(Boolean).join(", ");
+  return "Niveau " + (level ? romanLevel(level) : "—") + " / III" + (built.length ? " · Cumul : " + effects + " · Entretien cumulé -" + totalUpkeep + " Or/t" : "");
+}
+
+export function cityLoyaltyLoss(c: City): number {
+  const reduction = c.buildings.reduce((a, id) => a + (BUILDINGS[id]?.loyaltyLoss ?? 0), 0);
+  return Math.max(2, 10 - reduction);
+}
+export function cityLoyaltyGain(c: City): number {
+  return 10 + c.buildings.reduce((a, id) => a + (BUILDINGS[id]?.loyaltyGain ?? 0), 0);
+}
+
+export function applyBuildingCompletion(city: City, b: BldgDef | undefined): void {
+  if (b?.bonusHp) {
+    city.maxHp += b.bonusHp;
+    city.hp += b.bonusHp;
+  }
+}
+
+export interface CityProject { id: string; name: string; icon: string; desc: string; }
+export const CITY_PROJECTS: Record<string, CityProject> = {
+  project_fair: { id: "project_fair", name: "Foires commerciales", icon: "🪙", desc: "Gros gain d'Or selon l'ère et la population" },
+  project_science: { id: "project_science", name: "Mécénat savant", icon: "🔬", desc: "Gros gain de Science pour la technologie en cours" },
+  project_games: { id: "project_games", name: "Jeux du cirque", icon: "🎭", desc: "+25 % de loyauté et réserve de Nourriture" },
+  project_drills: { id: "project_drills", name: "Grandes manœuvres", icon: "⚔", desc: "+1 victoire d'XP et +2 PV aux unités militaires alliées à 2 cases ou moins" },
+};
+
+export function projectCost(id: string, civ: CivState): number {
+  const era = getCivEra(civ);
+  const base = id === "project_games" ? 30 : 36;
+  return Math.round(base * [1, 1, 1.5, 2, 2.5][era]);
+}
+
+export function projectReward(id: string, city: City, civ: CivState): { gold: number; sci: number; food: number; text: string } {
+  const era = getCivEra(civ);
+  let gold = 0, sci = 0, food = 0;
+  if (id === "project_fair") {
+    gold = 20 + 15 * era + 6 * city.pop;
+    return { gold, sci, food, text: "+" + gold + " Or" };
+  }
+  if (id === "project_science") {
+    const tech = civ.currentTech ? TECH_MAP[civ.currentTech] : undefined;
+    if (tech) {
+      sci = Math.max(1, Math.round(tech.cost * Math.min(0.4, 0.2 + city.pop * 0.01)));
+      return { gold, sci, food, text: "+" + sci + " Science" };
+    }
+    gold = 20 + 15 * era + 6 * city.pop;
+    return { gold, sci, food, text: "+" + gold + " Or (aucune recherche en cours)" };
+  }
+  if (id === "project_games") {
+    food = 8 + 4 * era + 2 * city.pop;
+    return { gold, sci, food, text: (city.isCapital ? "Capitale : loyauté 100 %" : "+25 % loyauté") + " · +" + food + " Nourriture" };
+  }
+  return { gold, sci, food, text: "+1 victoire d'XP et +2 PV aux unités militaires alliées à 2 cases ou moins" };
+}
+
+export function completeCityProject(g: GameState, city: City, id: string): void {
+  const cid = city.owner;
+  const civ = g.civs[cid];
+  const p = CITY_PROJECTS[id];
+  if (!p) return;
+  const reward = projectReward(id, city, civ);
+  if (reward.gold) civ.gold = roundGold(civ.gold + reward.gold);
+  if (reward.sci) civ.techProgress = Math.round((civ.techProgress + reward.sci) * 100) / 100;
+  if (id === "project_games") {
+    city.loyalty = city.isCapital ? 100 : Math.min(100, cityLoyalty(city) + 25);
+    city.food = roundGold(city.food + reward.food);
+  }
+  if (id === "project_drills") {
+    for (const u of g.units) {
+      if (u.owner === cid && isMilitary(u) && hexDist(u.q, u.r, city.q, city.r) <= 2) {
+        awardKillXp(u, g);
+        u.hp = Math.min(u.maxHp, u.hp + 2);
+      }
+    }
+  }
+  city.projectsDone = { ...(city.projectsDone ?? {}), [id]: (city.projectsDone?.[id] ?? 0) + 1 };
+  if (cid === g.playerCiv) g.log.unshift(p.icon + " " + city.name + " termine " + p.name + " : " + reward.text + ".");
+}
+
+export function productionName(p: { kind: "unit" | "bldg" | "project"; id: string }): string {
+  if (p.kind === "unit") return UNITS[p.id]?.name ?? p.id;
+  if (p.kind === "project") return CITY_PROJECTS[p.id]?.name ?? p.id;
+  return BUILDINGS[p.id]?.name ?? p.id;
+}
+
+export function cityProduction(city: City, prod: number): number {
+  if (city.prod?.kind === "bldg" && city.buildings.includes("marble_workshop")) return Math.round(prod * 1.25 * 100) / 100;
+  return prod;
+}
+
+export function hasFortifiedGarrison(g: GameState, c: City): boolean {
+  return g.units.some((u) => u.owner === c.owner && u.q === c.q && u.r === c.r && u.fortified === true && !UNITS[u.type].civil);
+}
+export function cityLoyalty(c: City): number {
+  return c.isCapital ? 100 : c.loyalty ?? 100;
+}
+export function cityLoyaltyText(g: GameState, c: City): string {
+  if (c.isCapital) return "★ Capitale : loyauté 100 %";
+  if (c.owner === "vandals" && !hasFortifiedGarrison(g, c)) return "🏳 Ville du Royaume Vandale · Loyauté " + cityLoyalty(c) + " %";
+  if (hasFortifiedGarrison(g, c)) return "🛡 Garnison fortifiée OK · Loyauté " + cityLoyalty(c) + " %" + (cityLoyalty(c) < 100 ? " (+" + cityLoyaltyGain(c) + " %/tour)" : "");
+  return "⚠ Sans garnison fortifiée : -" + cityLoyaltyLoss(c) + " % loyauté/tour · Loyauté " + cityLoyalty(c) + " %";
+}
+
+export function syncCapitals(g: GameState): void {
+  for (const c of g.cities) {
+    if (c.loyaltyOwner !== undefined && c.loyaltyOwner !== c.owner) {
+      c.isCapital = false;
+      c.loyalty = 100;
+    }
+    c.loyaltyOwner = c.owner;
+    if (typeof c.loyalty !== "number" || !Number.isFinite(c.loyalty)) c.loyalty = 100;
+  }
+  for (const cid of ALL_CIVS) {
+    const cities = g.cities.filter((c) => c.owner === cid);
+    if (cities.length === 0) continue;
+    let cap = cities.find((c) => c.isCapital);
+    if (!cap) {
+      cap = [...cities].sort((a, b) => b.pop - a.pop)[0];
+      cap.isCapital = true;
+      if (cid === g.playerCiv && g.turn > 1) g.log.unshift("★ " + cap.name + " devient votre nouvelle capitale.");
+    }
+    for (const c of cities) {
+      if (c === cap) c.loyalty = 100;
+      else c.isCapital = false;
+    }
+  }
+}
+
+export function findFreeSpot(g: GameState, anchor: { q: number; r: number }, maxRadius = 5): [number, number] | null {
+  for (let radius = 1; radius <= maxRadius; radius++) {
+    for (let r = anchor.r - radius; r <= anchor.r + radius; r++) {
+      for (let q = anchor.q - radius; q <= anchor.q + radius; q++) {
+        if (!inBounds(q, r) || hexDist(anchor.q, anchor.r, q, r) !== radius) continue;
+        const td = TERRAINS[g.tiles[idx(q, r)].terrain];
+        if (td.water || td.impassable) continue;
+        if (g.units.some((u) => u.q === q && u.r === r)) continue;
+        if (g.cities.some((c) => c.q === q && c.r === r)) continue;
+        return [q, r];
+      }
+    }
+  }
+  return null;
+}
+
+export function manageAIGarrisons(g: GameState, cid: CivId): void {
+  syncCapitals(g);
+  const assigned = new Set<string>();
+  const cities = g.cities.filter((c) => c.owner === cid && !c.isCapital).sort((a, b) => cityLoyalty(a) - cityLoyalty(b));
+  for (const c of cities) {
+    const here = g.units.find((u) => u.owner === cid && u.q === c.q && u.r === c.r && isMilitary(u) && !UNITS[u.type].naval);
+    if (here) {
+      here.fortified = true; here.moves = 0;
+      assigned.add(here.id);
+      continue;
+    }
+    const candidates = g.units.filter((u) => u.owner === cid && isMilitary(u) && !UNITS[u.type].naval && !u.fortified && !assigned.has(u.id) && hexDist(u.q, u.r, c.q, c.r) <= 6)
+      .sort((a, b) => hexDist(a.q, a.r, c.q, c.r) - hexDist(b.q, b.r, c.q, c.r));
+    const u = candidates[0];
+    if (u) {
+      assigned.add(u.id);
+      // Recherche d'un chemin terrestre vers la ville.
+      const start = idx(u.q, u.r), goal = idx(c.q, c.r);
+      const prev = new Map<number, number>([[start, -1]]);
+      const queue = [start];
+      for (let k = 0; k < queue.length && !prev.has(goal); k++) {
+        const cur = g.tiles[queue[k]];
+        for (const [nq, nr] of neighbors(cur.q, cur.r)) {
+          const ni = idx(nq, nr), t = g.tiles[ni], td = TERRAINS[t.terrain];
+          if (prev.has(ni) || td.water || td.impassable || hexDist(nq, nr, c.q, c.r) > 8) continue;
+          if (g.cities.some((o) => o.q === nq && o.r === nr && o.owner !== cid)) continue;
+          if (g.units.some((o) => o.q === nq && o.r === nr)) continue;
+          prev.set(ni, queue[k]); queue.push(ni);
+        }
+      }
+      if (prev.has(goal)) {
+        const path: number[] = [];
+        for (let k = goal; k !== start; k = prev.get(k)!) path.unshift(k);
+        let left = Math.max(1, u.maxMoves);
+        for (const ni of path) {
+          if (left <= 0) break;
+          const t = g.tiles[ni];
+          u.q = t.q; u.r = t.r;
+          left -= Math.min(left, tileMoveCost(t));
+        }
+        if (u.q === c.q && u.r === c.r) u.fortified = true;
+        u.moves = 0;
+        u.aiGarrisonTurn = g.turn;
+        continue;
+      }
+      assigned.delete(u.id);
+    }
+    // Si la ville risque de se révolter, l'IA lève une milice locale.
+    if (cityLoyalty(c) <= 50) {
+      const occupied = g.units.some((o) => o.q === c.q && o.r === c.r);
+      if (!occupied) {
+        const guard = createUnit("warrior", cid, c.q, c.r, g.civs[cid], c, g);
+        guard.fortified = true; guard.moves = 0;
+        g.units.push(guard);
+        g.civs[cid].gold = Math.max(0, roundGold(g.civs[cid].gold - Math.min(20, Math.max(0, g.civs[cid].gold))));
+      }
+    }
+  }
+}
+
+export function rebelCity(g: GameState, c: City): void {
+  const former = c.owner;
+  const v = g.civs.vandals;
+  transferCity(g, c, "vandals");
+  if (!v.alive || !g.cities.some((o) => o.owner === "vandals" && o.id !== c.id)) {
+    if (!v.alive) {
+      v.alive = true;
+      v.techs = [...g.civs[former].techs];
+      v.currentTech = nextResearch(v)?.id ?? null;
+      v.spec = "war";
+      for (let e = 2; e <= getCivEra(v); e++) if (!(g.eraRace[e] ?? []).includes("vandals")) g.eraRace = { ...g.eraRace, [e]: [...(g.eraRace[e] ?? []), "vandals"] };
+      for (const cid of CIV_IDS) {
+        v.diplo[cid] = { met: cid === former || cid === g.playerCiv, status: "peace", tension: 35, grievances: [] };
+        g.civs[cid].diplo.vandals = { met: cid === former || cid === g.playerCiv, status: "peace", tension: 35, grievances: [] };
+      }
+    }
+  }
+  v.alive = true;
+  v.diplo[former] = { ...v.diplo[former], met: true, status: "war", tension: 100, grievances: ["Révolte urbaine"] };
+  g.civs[former].diplo.vandals = { ...g.civs[former].diplo.vandals, met: true, status: "war", tension: 100, grievances: ["Révolte urbaine"] };
+
+  for (const u of g.units.filter((x) => x.q === c.q && x.r === c.r)) {
+    const spot = findFreeSpot(g, c, 8);
+    if (spot) { u.q = spot[0]; u.r = spot[1]; }
+    else { const n = neighbors(c.q, c.r).find(([q, r]) => !TERRAINS[g.tiles[idx(q, r)].terrain].impassable); if (n) { u.q = n[0]; u.r = n[1]; } }
+    u.fortified = false;
+    delete u.plannedPath;
+  }
+  const guard = createUnit("vandal_raider", "vandals", c.q, c.r, v, c, g);
+  guard.fortified = true; guard.moves = 0;
+  g.units.push(guard);
+  const extra = findFreeSpot(g, c, 2);
+  if (extra) g.units.push(createUnit("warrior", "vandals", extra[0], extra[1], v, c, g));
+  c.loyaltyOwner = "vandals";
+  c.isCapital = false;
+  c.loyalty = 100;
+  const msg = c.name + " (" + CIVS[former].name + ") s'est rebellée faute de garnison fortifiée et rejoint le Royaume Vandale. Une garnison rebelle défend désormais la ville.";
+  g.log.unshift("🔥 Rébellion ! " + msg);
+  if (former === g.playerCiv) {
+    g.cityRebellionAlerts = [...(g.cityRebellionAlerts ?? []), msg];
+    g.loyaltyAlert = "🔥 Rébellion ! " + msg;
+  }
+  syncCapitals(g);
+}
+
+export function updateCityLoyalty(g: GameState): void {
+  syncCapitals(g);
+  for (const c of [...g.cities]) {
+    if (c.isCapital) { c.loyalty = 100; continue; }
+    if (hasFortifiedGarrison(g, c)) {
+      c.loyalty = Math.min(100, cityLoyalty(c) + cityLoyaltyGain(c));
+    } else if (c.owner === "vandals") {
+      // Le Royaume Vandale maintient ses propres villes rebelles.
+      c.loyalty = cityLoyalty(c);
+    } else {
+      const beforeLoyalty = cityLoyalty(c);
+      c.loyalty = Math.max(0, beforeLoyalty - cityLoyaltyLoss(c));
+      if (c.loyalty <= 0) rebelCity(g, c);
+      else if (c.owner === g.playerCiv && ((beforeLoyalty > 50 && c.loyalty <= 50) || (beforeLoyalty > 20 && c.loyalty <= 20))) {
+        g.log.unshift("⚠ " + c.name + " : loyauté " + c.loyalty + " %. Fortifiez une unité militaire dans cette ville pour éviter une rébellion.");
+      }
+    }
+  }
+  syncCapitals(g);
+}
+
+export function tileMoveCost(t: Tile): number {
+  const base = TERRAINS[t.terrain].move;
+  return t.road || t.imp === "road" ? base / 2 : base;
+}
+export function stepMoveCost(t: Tile, left: number): number {
+  // Un dernier point de mouvement partiel permet encore d'entrer sur un terrain difficile.
+  return Math.min(left, tileMoveCost(t));
+}
+export const fmtMovePair = (u: Unit): string => fmtMove(u.moves) + "/" + fmtMove(u.maxMoves);
+
+export function stackAllows(u: Unit, occupants: Unit[] | undefined): boolean {
+  if (!occupants || occupants.length === 0) return true;
+  let any = false;
+  let fortified = false;
+  for (const o of occupants) {
+    if (o.id === u.id) continue;
+    any = true;
+    if (o.owner !== u.owner) return false;
+    if (o.fortified === true && !UNITS[o.type].civil) fortified = true;
+  }
+  return !any || fortified;
+}
+export function canPassUnits(g: GameState, u: Unit, q: number, r: number): boolean {
+  return stackAllows(u, g.units.filter((o) => o.q === q && o.r === r));
+}
+export function canStopWithUnits(g: GameState, u: Unit, q: number, r: number): boolean {
+  const others = g.units.filter((o) => o.id !== u.id && o.q === q && o.r === r);
+  if (others.length === 0) return true;
+  return stackAllows(u, others);
+}
+
+export function movementMap(g: GameState, u: Unit): { pass: (q: number, r: number) => boolean } {
+  const occ = new Map<number, Unit[]>();
+  for (const o of g.units) {
+    const k = idx(o.q, o.r);
+    const list = occ.get(k);
+    if (list) list.push(o); else occ.set(k, [o]);
+  }
+  const foreign = new Set<number>();
+  for (const c of g.cities) if (c.owner !== u.owner) foreign.add(idx(c.q, c.r));
+  return {
+    pass: (q: number, r: number): boolean => {
+      if (!inBounds(q, r)) return false;
+      const k = idx(q, r);
+      return canEnterTile(u, g.tiles[k], g) && !foreign.has(k) && stackAllows(u, occ.get(k));
+    },
+  };
+}
+
+export function reachableThisTurn(g: GameState, u: Unit): Map<number, { left: number; path: [number, number][] }> {
+  const result = new Map<number, { left: number; path: [number, number][] }>();
+  if (!Number.isFinite(u.moves) || u.moves <= 0) return result;
+  const map = movementMap(g, u);
+  const start = idx(u.q, u.r);
+  const best = new Map<number, number>([[start, u.moves]]);
+  const queue: { q: number; r: number; left: number; path: [number, number][] }[] = [{ q: u.q, r: u.r, left: u.moves, path: [] }];
+  while (queue.length > 0) {
+    let bi = 0;
+    for (let i = 1; i < queue.length; i++) if (queue[i].left > queue[bi].left) bi = i;
+    const cur = queue.splice(bi, 1)[0];
+    if (cur.left <= 0) continue;
+    const ck = idx(cur.q, cur.r);
+    if ((best.get(ck) ?? -1) > cur.left) continue;
+    if (cur.path.length > 0 && g.tiles[ck].poi) continue;
+    for (const [nq, nr] of neighbors(cur.q, cur.r)) {
+      if (!map.pass(nq, nr)) continue;
+      const k = idx(nq, nr);
+      if (k === start) continue;
+      const left = Math.max(0, Math.round((cur.left - stepMoveCost(g.tiles[k], cur.left)) * 100) / 100);
+      if ((best.get(k) ?? -1) >= left) continue;
+      best.set(k, left);
+      const path: [number, number][] = [...cur.path, [nq, nr]];
+      result.set(k, { left, path });
+      if (left > 0) queue.push({ q: nq, r: nr, left, path });
+    }
+  }
+  return result;
+}
+
+export function findUnitPath(g: GameState, u: Unit, q: number, r: number): [number, number][] | null {
+  if (!inBounds(q, r) || !Number.isFinite(u.moves) || u.moves <= 0) return null;
+  if (u.q === q && u.r === r) return null;
+  return reachableThisTurn(g, u).get(idx(q, r))?.path ?? null;
+}
+
+export function findLongPath(g: GameState, u: Unit, q: number, r: number): [number, number][] | null {
+  if (!inBounds(q, r) || (u.q === q && u.r === r)) return null;
+  const map = movementMap(g, u);
+  if (!map.pass(q, r) || g.fog[idx(q, r)] === 0) return null;
+  const start = idx(u.q, u.r), goal = idx(q, r);
+  const dist = new Float64Array(g.tiles.length).fill(Infinity);
+  const prev = new Int32Array(g.tiles.length).fill(-1);
+  const heap: { k: number; f: number }[] = [];
+  const push = (k: number, f: number) => {
+    heap.push({ k, f });
+    let i = heap.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (heap[p].f <= heap[i].f) break;
+      [heap[p], heap[i]] = [heap[i], heap[p]]; i = p;
+    }
+  };
+  const pop = (): { k: number; f: number } => {
+    const top = heap[0];
+    const last = heap.pop()!;
+    if (heap.length > 0) {
+      heap[0] = last;
+      let i = 0;
+      for (;;) {
+        const l = i * 2 + 1, rr = l + 1;
+        let m = i;
+        if (l < heap.length && heap[l].f < heap[m].f) m = l;
+        if (rr < heap.length && heap[rr].f < heap[m].f) m = rr;
+        if (m === i) break;
+        [heap[m], heap[i]] = [heap[i], heap[m]]; i = m;
+      }
+    }
+    return top;
+  };
+  dist[start] = 0;
+  push(start, 0);
+  while (heap.length > 0) {
+    const cur = pop();
+    if (cur.k === goal) break;
+    const t = g.tiles[cur.k];
+    if (cur.f > dist[cur.k] + hexDist(t.q, t.r, q, r) * 0.5 + 1e-9) continue;
+    if (cur.k !== start && t.poi) continue;
+    for (const [nq, nr] of neighbors(t.q, t.r)) {
+      const k = idx(nq, nr);
+      if (g.fog[k] === 0 || !map.pass(nq, nr)) continue;
+      const nd = dist[cur.k] + tileMoveCost(g.tiles[k]);
+      if (nd < dist[k]) {
+        dist[k] = nd; prev[k] = cur.k;
+        push(k, nd + hexDist(nq, nr, q, r) * 0.5);
+      }
+    }
+  }
+  if (!Number.isFinite(dist[goal])) return null;
+  const path: [number, number][] = [];
+  for (let k = goal; k !== start; k = prev[k]) {
+    if (k < 0) return null;
+    path.push([g.tiles[k].q, g.tiles[k].r]);
+  }
+  return path.reverse();
+}
+
+export function isHostileTo(g: GameState, u: Unit, o: Unit): boolean {
+  if (o.owner === u.owner) return false;
+  if (o.owner === "barbarian" || u.owner === "barbarian") return true;
+  return g.civs[u.owner].diplo[o.owner]?.status === "war" || g.civs[o.owner].diplo[u.owner]?.status === "war";
+}
+export function nearbyThreats(g: GameState, u: Unit): Unit[] {
+  return g.units.filter((o) => hexDist(u.q, u.r, o.q, o.r) <= 2 && isHostileTo(g, u, o) && (u.owner !== g.playerCiv || g.fog[idx(o.q, o.r)] === 2));
+}
+export function clearPlannedPath(u: Unit): void {
+  delete u.plannedPath;
+  delete u.pathKnownThreats;
+  delete u.pathTurn;
+}
+export function cancelPlannedPath(g: GameState, u: Unit, reason: string): void {
+  if (!u.plannedPath?.length) return;
+  clearPlannedPath(u);
+  if (u.owner === g.playerCiv) g.log.unshift("✖ Trajet annulé (" + UNITS[u.type].name + ") : " + reason + ".");
+}
+
+export function stepUnit(g: GameState, u: Unit, q: number, r: number): boolean {
+  const t = g.tiles[idx(q, r)];
+  const cost = stepMoveCost(t, u.moves);
+  u.q = q; u.r = r;
+  u.moves = Math.max(0, Math.round((u.moves - cost) * 100) / 100);
+  u.acted = true; u.fortified = false; u.skipped = false;
+  const naval = UNITS[u.type].naval;
+  if (((t.poi === "ruin" || t.poi === "barb_camp" || t.poi === "atlantis") && !naval) || (t.poi === "wreck" && (naval || TERRAINS[t.terrain].water))) {
+    triggerPoi(g, u, t);
+    return true;
+  }
+  return false;
+}
+
+export function checkPathThreats(g: GameState, u: Unit): boolean {
+  if (!u.plannedPath?.length) return false;
+  const known = new Set(u.pathKnownThreats ?? []);
+  const fresh = nearbyThreats(g, u).filter((o) => !known.has(o.id));
+  if (fresh.length > 0) {
+    cancelPlannedPath(g, u, "ennemi en vue à proximité");
+    return true;
+  }
+  return false;
+}
+
+export function advancePlannedPath(g: GameState, u: Unit): void {
+  if (!u.plannedPath?.length) return;
+  if (u.owner !== g.playerCiv || u.fortified) { clearPlannedPath(u); return; }
+  g.fog = recomputeFog(g);
+  if (checkPathThreats(g, u)) return;
+  const remaining = [...u.plannedPath];
+  while (remaining.length > 0) {
+    const [q, r] = remaining[0];
+    if (!inBounds(q, r) || hexDist(u.q, u.r, q, r) !== 1) {
+      cancelPlannedPath(g, u, "chemin interrompu"); return;
+    }
+    const t = g.tiles[idx(q, r)];
+    if (!canEnterTile(u, t, g) || !canPassUnits(g, u, q, r) || g.cities.some((c) => c.q === q && c.r === r && c.owner !== u.owner)) {
+      cancelPlannedPath(g, u, "la prochaine case est bloquée"); return;
+    }
+    if (u.moves <= 0) break;
+    const discovered = stepUnit(g, u, q, r);
+    remaining.shift();
+    u.pathTurn = g.turn;
+    u.plannedPath = [...remaining];
+    g.fog = recomputeFog(g);
+    if (remaining.length === 0) { clearPlannedPath(u); return; }
+    if (discovered) { cancelPlannedPath(g, u, "découverte sur le chemin"); return; }
+    if (checkPathThreats(g, u)) return;
+  }
+  u.plannedPath = remaining;
+}
+
+export function plannedTurns(g: GameState, u: Unit): number {
+  if (!u.plannedPath?.length) return 0;
+  let turns = 0;
+  let left = u.moves;
+  if (left <= 0) { turns = 1; left = Math.max(1, u.maxMoves); }
+  else turns = 1;
+  for (const [q, r] of u.plannedPath) {
+    if (left <= 0) { turns++; left = Math.max(1, u.maxMoves); }
+    left = Math.max(0, Math.round((left - stepMoveCost(g.tiles[idx(q, r)], left)) * 100) / 100);
+  }
+  return turns;
+}
+
+// ─── V10 : ÉVÉNEMENTS À CHOIX ──────────────────────────────────────────────
+export type EventFamily = "crisis" | "politics" | "economy" | "culture" | "civ";
+export interface EventEffect {
+  gold?: number; sci?: number; food?: number; pop?: number; hygiene?: number;
+  prod?: number; loyalty?: number; allLoyalty?: number; army?: number;
+  recruit?: number; great?: boolean; sea?: boolean; atlantis?: boolean;
+  diplo?: number; damage?: number; fleet?: number;
+  follow?: string; delay?: number;
+}
+export interface EventChoice { label: string; effect: EventEffect; }
+export interface ChoiceEvent {
+  id: string; family: EventFamily; icon: string; title: string; text: string;
+  civ?: CivId; era?: number; needsProd?: boolean; followOnly?: boolean;
+  choices: EventChoice[];
+}
+export interface ChoiceEventState {
+  era: number; eraStart: number; count: number; target: number;
+  nextTurn: number; lastTurn: number; lastRandomTurn: number;
+  seen: string[];
+  pending: { id: string; cityId: string; era: number; turn: number } | null;
+  followups: { id: string; due: number; cityId: string }[];
+  history: { id: string; turn: number; era: number }[];
+}
+
+export const EVENT_FAMILIES: Record<EventFamily, string> = {
+  crisis: "Crise sanitaire ou climatique",
+  politics: "Dilemme politique et militaire",
+  economy: "Économie et commerce",
+  culture: "Rencontre culturelle ou mystique",
+  civ: "Affaire de votre civilisation",
+};
+
+export const CHOICE_EVENTS: ChoiceEvent[] = [
+  // Crises sanitaires et climatiques
+  { id: "epidemic", family: "crisis", icon: "🤒", title: "Une épidémie se propage", text: "À {city}, les médecins ne suffisent plus. La fièvre passe de maison en maison et les habitants réclament des mesures urgentes.", choices: [
+    { label: "Payer des médecins et des remèdes", effect: { gold: -40, hygiene: 1 } },
+    { label: "Imposer une quarantaine", effect: { food: -12 } },
+    { label: "Laisser les savants étudier le mal", effect: { pop: -1, sci: 20 } },
+  ] },
+  { id: "drought", family: "crisis", icon: "☀", title: "Sécheresse persistante", text: "Depuis des semaines, aucune pluie n'est tombée sur {city}. Les puits s'assèchent et les champs se craquellent.", choices: [
+    { label: "Acheter de l'eau et creuser des citernes", effect: { gold: -35, hygiene: 2 } },
+    { label: "Rationner les réserves", effect: { food: -10, loyalty: -10 } },
+    { label: "Financer l'étude de l'irrigation", effect: { gold: -20, sci: 15 } },
+  ] },
+  { id: "harvest", family: "crisis", icon: "🌾", title: "Mauvaise récolte", text: "Les paysans de {city} rentrent des champs les mains presque vides. Les greniers ne suffiront pas à nourrir tout le monde.", choices: [
+    { label: "Importer du grain", effect: { gold: -30, food: 8 } },
+    { label: "Accepter la disette", effect: { pop: -1 } },
+    { label: "Consulter les agronomes", effect: { food: -6, sci: 12 } },
+  ] },
+  { id: "water", family: "crisis", icon: "💧", title: "Eau contaminée", text: "L'eau des fontaines de {city} est trouble. Les anciens soupçonnent les déchets accumulés près de la source.", choices: [
+    { label: "Nettoyer les canalisations", effect: { gold: -40, hygiene: 2 } },
+    { label: "Ignorer les plaintes", effect: { pop: -1, loyalty: -10 } },
+    { label: "Faire bouillir l'eau et observer", effect: { food: -8, sci: 10, hygiene: 1 } },
+  ] },
+  { id: "locusts", family: "crisis", icon: "🦗", title: "Nuée de sauterelles", text: "Un nuage de sauterelles obscurcit le ciel au-dessus de {city}. Les récoltes disparaissent sous les yeux des cultivateurs.", choices: [
+    { label: "Organiser la lutte contre les insectes", effect: { gold: -25 } },
+    { label: "Subir les pertes", effect: { food: -15 } },
+    { label: "Distribuer les réserves aux plus pauvres", effect: { food: -8, loyalty: 10, allLoyalty: 10 } },
+  ] },
+  { id: "flood", family: "crisis", icon: "🌧", title: "Inondations", text: "Des pluies torrentielles ont envahi les quartiers bas de {city}. Les eaux stagnantes menacent la santé des habitants.", choices: [
+    { label: "Reconstruire et assainir", effect: { gold: -45, hygiene: 2 } },
+    { label: "Mobiliser les habitants", effect: { prod: -20, hygiene: 1 } },
+    { label: "Attendre le retrait des eaux", effect: { food: -10, pop: -1 } },
+  ] },
+
+  // Politique et armée
+  { id: "general", family: "politics", icon: "⚔", title: "Un général ambitieux", text: "Un général victorieux est acclamé à {city}. Sa popularité grandit, et certains murmures lui prêtent des ambitions politiques.", choices: [
+    { label: "Lui offrir un triomphe", effect: { gold: -40, army: 25, follow: "general_return", delay: 10 } },
+    { label: "Le nommer gouverneur", effect: { loyalty: 20, gold: -20 } },
+    { label: "Le rappeler et réduire son commandement", effect: { army: -15, loyalty: 10 } },
+  ] },
+  { id: "mercenaries", family: "politics", icon: "🛡", title: "Mercenaires barbares", text: "Une troupe de guerriers venus d'au-delà des frontières campe près de {city}. Leur chef propose de vendre ses services.", choices: [
+    { label: "Recruter les mercenaires", effect: { gold: -50, recruit: 1 } },
+    { label: "Recruter deux compagnies", effect: { gold: -90, recruit: 2, follow: "mercenary_demand", delay: 9 } },
+    { label: "Refuser leur offre", effect: {} },
+  ] },
+  { id: "bonus", family: "politics", icon: "🪙", title: "Les légions réclament une prime", text: "Les soldats de {city} se plaignent de la dureté des campagnes. Une prime exceptionnelle apaiserait les tensions dans toute l'armée.", choices: [
+    { label: "Verser une prime généreuse", effect: { gold: -45, army: 25, allLoyalty: 10 } },
+    { label: "Promettre des terres aux vétérans", effect: { food: -8, army: 15 } },
+    { label: "Maintenir la solde actuelle", effect: { army: -20 } },
+  ] },
+  { id: "guard", family: "politics", icon: "🏛", title: "Réforme de la garde", text: "Les magistrats de {city} proposent de réorganiser la garde urbaine. Les anciennes milices sont divisées sur cette réforme.", choices: [
+    { label: "Créer une garde professionnelle", effect: { gold: -40, recruit: 1, loyalty: 10 } },
+    { label: "Confier la garde aux citoyens", effect: { loyalty: 20, prod: -15 } },
+    { label: "Conserver l'organisation actuelle", effect: { gold: 15, loyalty: -10 } },
+  ] },
+  { id: "tax", family: "politics", icon: "📜", title: "Contestation des impôts", text: "Sur la place de {city}, des artisans protestent contre les taxes. Les collecteurs attendent vos instructions.", choices: [
+    { label: "Réduire les impôts", effect: { gold: -30, allLoyalty: 20 } },
+    { label: "Exiger le paiement intégral", effect: { gold: 45, allLoyalty: -10 } },
+    { label: "Négocier avec les artisans", effect: { prod: -10, loyalty: 10 } },
+  ] },
+  { id: "deserters", family: "politics", icon: "🏕", title: "Déserteurs ennemis", text: "Des soldats ayant fui une armée étrangère demandent l'asile à {city}. Ils connaissent des secrets militaires.", choices: [
+    { label: "Les accueillir dans notre armée", effect: { recruit: 1, diplo: 8 } },
+    { label: "Les renvoyer contre une récompense", effect: { gold: 30, diplo: -8 } },
+    { label: "Les interroger puis les libérer", effect: { sci: 12 } },
+  ] },
+
+  // Économie
+  { id: "caravan", family: "economy", icon: "🐪", title: "Une caravane rare", text: "Une caravane chargée d'épices, de soie et de pierres précieuses arrive à {city}. Ses marchands cherchent un protecteur.", choices: [
+    { label: "Acheter une partie des marchandises", effect: { gold: -35, food: 10, sci: 10 } },
+    { label: "Investir dans son prochain voyage", effect: { gold: -30, follow: "caravan_return", delay: 10 } },
+    { label: "Prélever un droit de passage", effect: { gold: 25, diplo: 5 } },
+  ] },
+  { id: "delay", family: "economy", icon: "⚒", title: "Retard sur un chantier", needsProd: true, text: "À {city}, la livraison des matériaux a pris du retard. Les ouvriers du chantier attendent, et le contremaître demande une décision.", choices: [
+    { label: "Acheter des matériaux en urgence", effect: { gold: -35, prod: 15 } },
+    { label: "Accepter le retard", effect: { prod: -25 } },
+    { label: "Imposer des journées supplémentaires", effect: { loyalty: -10, prod: -5 } },
+  ] },
+  { id: "smugglers", family: "economy", icon: "🗝", title: "Contrebandiers", text: "Des contrebandiers proposent aux autorités de {city} une somme discrète en échange de leur silence. Une cité voisine se plaint déjà de leurs trafics.", choices: [
+    { label: "Fermer les yeux", effect: { gold: 55, diplo: 15 } },
+    { label: "Les arrêter et prévenir nos voisins", effect: { diplo: -12 } },
+    { label: "Confisquer une partie du butin", effect: { gold: 25, diplo: 5 } },
+  ] },
+  { id: "fair", family: "economy", icon: "⚖", title: "Foire méditerranéenne", text: "Des marchands de toute la Méditerranée souhaitent organiser une grande foire à {city}. Ils demandent la protection de la cité.", choices: [
+    { label: "Financer une grande foire", effect: { gold: -30, follow: "fair_return", delay: 8, diplo: -5 } },
+    { label: "Louer les emplacements", effect: { gold: 35 } },
+    { label: "Accueillir les savants voyageurs", effect: { gold: -15, sci: 15 } },
+  ] },
+  { id: "mine", family: "economy", icon: "⛏", title: "Nouveau filon", text: "Des prospecteurs ont découvert un filon métallique près de {city}. Plusieurs familles se disputent le droit de l'exploiter.", choices: [
+    { label: "Vendre la concession", effect: { gold: 50 } },
+    { label: "Exploiter le filon pour la cité", effect: { gold: -20, prod: 30 } },
+    { label: "Partager les revenus avec les habitants", effect: { gold: 20, loyalty: 10 } },
+  ] },
+  { id: "artisans", family: "economy", icon: "🏺", title: "Guilde d'artisans", text: "Les artisans de {city} demandent un prêt pour agrandir leurs ateliers. Ils promettent de meilleures techniques et davantage de production.", choices: [
+    { label: "Accorder le prêt", effect: { gold: -30, prod: 25 } },
+    { label: "Envoyer des apprentis", effect: { food: -5, sci: 12 } },
+    { label: "Refuser poliment", effect: { gold: 10 } },
+  ] },
+
+  // Culture
+  { id: "philosopher", family: "culture", icon: "📜", title: "Un philosophe étranger", text: "Un philosophe venu de lointaines contrées enseigne sous les portiques de {city}. Une foule curieuse se rassemble autour de lui.", choices: [
+    { label: "Lui offrir une école", effect: { gold: -60, great: true } },
+    { label: "Financer quelques conférences", effect: { gold: -20, sci: 25 } },
+    { label: "Taxer ses auditeurs", effect: { gold: 25 } },
+  ] },
+  { id: "oracle", family: "culture", icon: "🔮", title: "La prophétie de l'oracle", text: "Un oracle annonce que les dieux observent {city}. Les habitants veulent savoir comment vous interprétez ce présage.", choices: [
+    { label: "Faire une offrande", effect: { gold: -25, allLoyalty: 10, follow: "oracle_return", delay: 12 } },
+    { label: "Étudier les textes sacrés", effect: { sci: 12 } },
+    { label: "Ignorer la prophétie", effect: { loyalty: -10, gold: 10 } },
+  ] },
+  { id: "navigators", family: "culture", icon: "🧭", title: "Navigateurs et carte marine", text: "Des navigateurs accostent près de {city}. Ils prétendent posséder une carte des mers et connaître la légende d'une île engloutie à l'ouest.", choices: [
+    { label: "Acheter la carte des mers", effect: { gold: -25, sea: true } },
+    { label: "Acheter le secret de l'Atlantide", effect: { gold: -45, atlantis: true } },
+    { label: "Écouter seulement leurs récits", effect: { sci: 8 } },
+  ] },
+  { id: "festival", family: "culture", icon: "🎭", title: "Festival des arts", text: "Poètes, musiciens et acteurs affluent à {city} pour célébrer le retour des beaux jours.", choices: [
+    { label: "Parrainer le festival", effect: { gold: -30, allLoyalty: 10, sci: 10 } },
+    { label: "Organiser une fête modeste", effect: { food: -5, loyalty: 10 } },
+    { label: "Annuler les festivités", effect: { gold: 15, loyalty: -10 } },
+  ] },
+  { id: "library_fire", family: "culture", icon: "🔥", title: "Incendie aux archives", text: "Un incendie s'est déclaré dans les archives de {city}. Des rouleaux précieux peuvent encore être sauvés.", choices: [
+    { label: "Payer les sauveteurs", effect: { gold: -25, sci: 20 } },
+    { label: "Mobiliser les citoyens", effect: { prod: -15, sci: 12 } },
+    { label: "Protéger seulement les bâtiments", effect: { sci: -10 } },
+  ] },
+  { id: "pilgrims", family: "culture", icon: "🕯", title: "Pèlerins mystérieux", text: "Des pèlerins arrivent à {city} en portant une relique. Ils demandent un lieu où s'installer.", choices: [
+    { label: "Les accueillir durablement", effect: { gold: -20, pop: 1 } },
+    { label: "Écouter leurs connaissances", effect: { sci: 12, hygiene: 1 } },
+    { label: "Leur demander de poursuivre leur route", effect: { gold: 10 } },
+  ] },
+
+  // Civilisations
+  { id: "rome_senate", family: "civ", civ: "rome", icon: "🏛", title: "Débat au Sénat", text: "Les sénateurs s'opposent vivement au sujet des dépenses publiques. Deux factions attendent votre arbitrage à {city}.", choices: [
+    { label: "Soutenir les projets du peuple", effect: { gold: -35, allLoyalty: 20 } },
+    { label: "Soutenir les patriciens", effect: { gold: 45, loyalty: -10 } },
+    { label: "Chercher un compromis", effect: { sci: 10, loyalty: 10 } },
+  ] },
+  { id: "rome_slaves", family: "civ", civ: "rome", icon: "⛓", title: "Révolte d'esclaves", text: "Des esclaves se sont soulevés dans les domaines autour de {city}. Ils réclament de meilleures conditions de vie.", choices: [
+    { label: "Racheter leur liberté", effect: { gold: -40, pop: 1, loyalty: 10 } },
+    { label: "Réprimer la révolte", effect: { pop: -1, army: 10 } },
+    { label: "Améliorer leurs conditions", effect: { prod: -15, hygiene: 1 } },
+  ] },
+  { id: "carthage_storm", family: "civ", civ: "carthage", icon: "⛈", title: "Tempête sur la flotte punique", text: "Une violente tempête a surpris les navires carthaginois au large de {city}. Les équipages luttent pour sauver leurs cargaisons.", choices: [
+    { label: "Financer les secours", effect: { gold: -40 } },
+    { label: "Sacrifier les cargaisons", effect: { gold: 0, food: -12 } },
+    { label: "Laisser les capitaines se débrouiller", effect: { fleet: 5, gold: -10 } },
+  ] },
+  { id: "carthage_suffetes", family: "civ", civ: "carthage", icon: "⚖", title: "Conseil des Suffètes", text: "Les Suffètes et les grandes familles marchandes de Carthage se réunissent à {city} pour décider de la politique commerciale.", choices: [
+    { label: "Accorder des privilèges aux marchands", effect: { gold: 50, diplo: 5 } },
+    { label: "Renforcer la défense des comptoirs", effect: { gold: -35, recruit: 1 } },
+    { label: "Ouvrir le conseil à de nouvelles familles", effect: { allLoyalty: 10, sci: 8 } },
+  ] },
+  { id: "gaul_druids", family: "civ", civ: "gaul", icon: "🌿", title: "Grand rassemblement des druides", text: "Les druides de toutes les tribus se réunissent dans un bois sacré près de {city}. Ils souhaitent transmettre leur savoir et soigner les malades.", choices: [
+    { label: "Offrir des présents aux druides", effect: { gold: -30, hygiene: 2, sci: 10 } },
+    { label: "Envoyer des disciples", effect: { sci: 20 } },
+    { label: "Organiser un banquet", effect: { food: -6, allLoyalty: 10 } },
+  ] },
+  { id: "gaul_clans", family: "civ", civ: "gaul", icon: "🪓", title: "Défi des chefs de clan", text: "Un chef de clan lance un défi à votre autorité devant les guerriers de {city}. Les autres chefs observent votre réaction.", choices: [
+    { label: "Offrir un banquet de réconciliation", effect: { gold: -30, allLoyalty: 10, army: 15 } },
+    { label: "Relever le défi par un tournoi", effect: { damage: 2, recruit: 1 } },
+    { label: "Exiger sa soumission", effect: { gold: 25, loyalty: -10 } },
+  ] },
+  { id: "greece_games", family: "civ", civ: "greece", icon: "🏅", title: "Jeux panhelléniques", text: "Les cités grecques annoncent les Jeux panhelléniques. Les athlètes de {city} rêvent de remporter la couronne d'olivier.", choices: [
+    { label: "Financer les athlètes", effect: { gold: -35, allLoyalty: 10, diplo: -10 } },
+    { label: "Envoyer une délégation de savants", effect: { gold: -15, sci: 20 } },
+    { label: "Ne pas participer", effect: { gold: 10 } },
+  ] },
+  { id: "greece_agora", family: "civ", civ: "greece", icon: "🗣", title: "Débat de l'Agora", text: "Sur l'Agora de {city}, les citoyens débattent de l'éducation et de la répartition des richesses.", choices: [
+    { label: "Financer les écoles publiques", effect: { gold: -30, sci: 25 } },
+    { label: "Distribuer des vivres", effect: { food: -8, loyalty: 20 } },
+    { label: "Écouter sans intervenir", effect: { sci: 6 } },
+  ] },
+  { id: "egypt_nile", family: "civ", civ: "egypt", icon: "🌊", title: "Grande crue du Nil", text: "Le Nil monte plus haut que d'habitude. À {city}, les paysans espèrent un limon fertile mais craignent pour leurs maisons.", choices: [
+    { label: "Renforcer les digues", effect: { gold: -30, food: 15, hygiene: 1 } },
+    { label: "Profiter des terres fertilisées", effect: { food: 20 } },
+    { label: "Stocker le surplus de grain", effect: { gold: 30, food: 5 } },
+  ] },
+  { id: "egypt_priests", family: "civ", civ: "egypt", icon: "☥", title: "Offrande aux prêtres", text: "Les prêtres de {city} demandent des offrandes pour honorer les dieux et assurer la protection du royaume.", choices: [
+    { label: "Offrir de l'or aux temples", effect: { gold: -35, allLoyalty: 10, hygiene: 1 } },
+    { label: "Offrir une partie des récoltes", effect: { food: -10, sci: 12 } },
+    { label: "Limiter les privilèges des temples", effect: { gold: 35, loyalty: -10 } },
+  ] },
+
+  // Événements propres à certaines ères
+  { id: "era1_settlers", family: "economy", era: 1, icon: "🏕", title: "Familles nomades", text: "Des familles nomades demandent à s'établir près de {city}. Elles apportent du bétail et connaissent les terres environnantes.", choices: [
+    { label: "Les installer", effect: { gold: -20, pop: 1 } },
+    { label: "Échanger du bétail", effect: { food: 8 } },
+    { label: "Refuser leur installation", effect: {} },
+  ] },
+  { id: "era2_envoys", family: "politics", era: 2, icon: "🤝", title: "Ambassade étrangère", text: "Des ambassadeurs arrivent à {city} avec des présents. Ils proposent de renforcer les liens entre nos peuples.", choices: [
+    { label: "Organiser une réception", effect: { gold: -25, diplo: -15 } },
+    { label: "Accepter leurs présents", effect: { gold: 30, diplo: -5 } },
+    { label: "Échanger des manuscrits", effect: { sci: 18 } },
+  ] },
+  { id: "era3_veterans", family: "politics", era: 3, icon: "🦅", title: "Retour des vétérans", text: "Des vétérans reviennent à {city} après de longues années de service et demandent une récompense.", choices: [
+    { label: "Leur verser une pension", effect: { gold: -40, army: 25, loyalty: 10 } },
+    { label: "Leur confier l'entraînement des recrues", effect: { recruit: 1, gold: -20 } },
+    { label: "Les remercier sans dépense", effect: { army: -10 } },
+  ] },
+  { id: "era4_frontier", family: "politics", era: 4, icon: "🏰", title: "Tensions aux frontières", text: "Des messagers annoncent des mouvements de peuples aux frontières. Les habitants de {city} s'inquiètent.", choices: [
+    { label: "Renforcer les défenses", effect: { gold: -50, recruit: 2 } },
+    { label: "Envoyer des présents diplomatiques", effect: { gold: -25, diplo: -15 } },
+    { label: "Accueillir les réfugiés", effect: { pop: 1, food: -10 } },
+  ] },
+
+  // Suites
+  { id: "general_return", family: "politics", followOnly: true, icon: "⚔", title: "Le retour du général", text: "Le général que vous avez honoré revient à {city} avec de nouveaux partisans. Il vous offre le butin de sa campagne et attend une marque de confiance.", choices: [
+    { label: "Accepter son butin", effect: { gold: 60, army: 10 } },
+    { label: "Lui confier de nouvelles troupes", effect: { gold: -20, recruit: 1, army: 15 } },
+  ] },
+  { id: "mercenary_demand", family: "politics", followOnly: true, icon: "🛡", title: "Les mercenaires renégocient", text: "Les mercenaires recrutés auparavant réclament un nouveau paiement. Ils menacent de quitter {city}.", choices: [
+    { label: "Payer leur nouvelle solde", effect: { gold: -35, army: 15 } },
+    { label: "Refuser et les laisser partir", effect: { army: -20, loyalty: -10 } },
+  ] },
+  { id: "caravan_return", family: "economy", followOnly: true, icon: "🐪", title: "Retour de la caravane", text: "La caravane dans laquelle vous avez investi revient à {city}. Le voyage a été profitable et les marchands vous apportent votre part.", choices: [
+    { label: "Recevoir votre part en or", effect: { gold: 75 } },
+    { label: "Prendre des marchandises et des livres", effect: { gold: 30, sci: 20 } },
+  ] },
+  { id: "fair_return", family: "economy", followOnly: true, icon: "⚖", title: "Les fruits de la foire", text: "La foire de {city} a attiré des partenaires durables. Les marchands reviennent avec des contrats et des nouvelles des autres cités.", choices: [
+    { label: "Encaisser les taxes commerciales", effect: { gold: 65 } },
+    { label: "Développer les échanges culturels", effect: { sci: 20, diplo: -10 } },
+  ] },
+  { id: "oracle_return", family: "culture", followOnly: true, icon: "🔮", title: "L'oracle s'accomplit", text: "Les habitants de {city} estiment que la prophétie s'est réalisée. Une source nouvelle a été découverte, et la population célèbre votre piété.", choices: [
+    { label: "Aménager la source", effect: { hygiene: 2 } },
+    { label: "Célébrer avec le peuple", effect: { food: 10, allLoyalty: 10 } },
+  ] },
+];
+
+export const CHOICE_EVENT_MAP: Record<string, ChoiceEvent> = Object.fromEntries(CHOICE_EVENTS.map((e) => [e.id, e]));
+export const randInt = (min: number, max: number): number => min + Math.floor(Math.random() * (max - min + 1));
+
+export function initialChoiceEvents(g: GameState): ChoiceEventState {
+  return {
+    era: getCivEra(g.civs[g.playerCiv]), eraStart: g.turn, count: 0, target: randInt(7, 8),
+    nextTurn: Math.max(2, g.turn + randInt(9, 12)), lastTurn: 0, lastRandomTurn: 0,
+    seen: [], pending: null, followups: [], history: [],
+  };
+}
+export function cloneChoiceEvents(s: ChoiceEventState): ChoiceEventState {
+  return { ...s, seen: [...s.seen], pending: s.pending ? { ...s.pending } : null, followups: s.followups.map((f) => ({ ...f })), history: s.history.map((h) => ({ ...h })) };
+}
+
+export function eventCity(g: GameState, cityId: string): City | undefined {
+  return g.cities.find((c) => c.id === cityId && c.owner === g.playerCiv)
+    ?? g.cities.find((c) => c.owner === g.playerCiv && c.isCapital)
+    ?? g.cities.find((c) => c.owner === g.playerCiv);
+}
+
+export function availableEventGreatPerson(g: GameState): string | undefined {
+  const preferred = ["gp_thales", "gp_homer", "gp_herodotus", "gp_hippocrates", "gp_euclid", "gp_archimedes", "gp_eratosthenes", "gp_ptolemy", "gp_galen"];
+  return preferred.find((id) => !!GREAT_PEOPLE[id] && !g.claimedGreatPeople.includes(id));
+}
+
+export function resolvedEventEffect(g: GameState, e: EventEffect, city: City, era: number): EventEffect {
+  const scale = [1, 1, 1.5, 2, 2.5][era] ?? 1;
+  const out: EventEffect = { ...e };
+  if (e.gold) out.gold = Math.sign(e.gold) * Math.round(Math.abs(e.gold) * scale / 5) * 5;
+  if (e.food) out.food = Math.sign(e.food) * Math.round(Math.abs(e.food) * (1 + (era - 1) * 0.5));
+  const civ = g.civs[g.playerCiv];
+  if (e.sci) {
+    const tech = civ.currentTech ? TECH_MAP[civ.currentTech] : undefined;
+    if (tech) out.sci = Math.sign(e.sci) * Math.max(1, Math.round(tech.cost * Math.abs(e.sci) / 100));
+    else {
+      delete out.sci;
+      if (e.sci > 0) out.gold = (out.gold ?? 0) + Math.round(e.sci * scale / 2);
+    }
+    if (out.sci && out.sci < 0) out.sci = -Math.min(civ.techProgress, -out.sci);
+  }
+  if (e.pop && e.pop < 0) out.pop = -Math.min(city.pop - 1, -e.pop);
+  if (e.prod) {
+    if (!city.prod) delete out.prod;
+    else {
+      const amount = Math.max(1, Math.round(city.prod.cost * Math.abs(e.prod) / 100));
+      out.prod = e.prod < 0 ? -Math.min(city.prod.progress, amount) : Math.min(amount, Math.max(0, city.prod.cost - city.prod.progress));
+    }
+  }
+  if (e.great && !availableEventGreatPerson(g)) {
+    delete out.great;
+    const tech = civ.currentTech ? TECH_MAP[civ.currentTech] : undefined;
+    if (tech) out.sci = (out.sci ?? 0) + Math.max(1, Math.round(tech.cost * 0.5));
+    else out.gold = (out.gold ?? 0) + Math.round(40 * scale);
+  }
+  if (e.fleet && !g.units.some((u) => u.owner === g.playerCiv && UNITS[u.type].naval)) {
+    delete out.fleet;
+    out.food = (out.food ?? 0) - 8;
+  }
+  if (e.follow && e.delay === undefined) out.delay = 10;
+  return out;
+}
+
+export function eventEffectText(g: GameState, e: EventEffect, city: City): string {
+  const parts: string[] = [];
+  const sign = (n: number): string => (n > 0 ? "+" : "") + fmtGold(n);
+  if (e.gold) parts.push(sign(e.gold) + " Or");
+  if (e.sci) parts.push(sign(e.sci) + " Science");
+  if (e.food) parts.push(sign(e.food) + " Nourriture à " + city.name);
+  if (e.pop) parts.push(sign(e.pop) + " Population à " + city.name);
+  if (e.hygiene) parts.push(sign(e.hygiene) + " Hygiène à " + city.name);
+  if (e.prod) parts.push(sign(e.prod) + " Production à " + city.name);
+  if (e.loyalty) {
+    if (city.isCapital) parts.push("Capitale : loyauté inchangée");
+    else parts.push(sign(e.loyalty) + " % loyauté à " + city.name);
+  }
+  if (e.allLoyalty) parts.push(sign(e.allLoyalty) + " % loyauté des autres villes");
+  if (e.army) parts.push(sign(e.army) + " % loyauté de l'armée");
+  if (e.recruit) parts.push("+" + e.recruit + " Guerrier" + (e.recruit > 1 ? "s" : ""));
+  if (e.great) { const id = availableEventGreatPerson(g); if (id) parts.push("Illustre : " + GREAT_PEOPLE[id].name); }
+  if (e.sea) parts.push("Révèle une zone maritime");
+  if (e.atlantis) parts.push("Indice et carte vers l'Atlantide");
+  if (e.diplo) parts.push((e.diplo > 0 ? "+" : "") + e.diplo + " tension diplomatique");
+  if (e.damage) parts.push("-" + e.damage + " PV à une unité militaire");
+  if (e.fleet) parts.push("-" + e.fleet + " PV à chaque navire");
+  if (e.follow) parts.push("Suite dans environ " + (e.delay ?? 10) + " tours");
+  return parts.length ? parts.join(" · ") : "Aucun changement";
+}
+
+export function eventEligible(g: GameState, e: ChoiceEvent, era: number): boolean {
+  if (e.followOnly) return false;
+  if (e.civ && e.civ !== g.playerCiv) return false;
+  if (e.era && e.era !== era) return false;
+  if (e.needsProd && !g.cities.some((c) => c.owner === g.playerCiv && c.prod?.kind === "bldg")) return false;
+  return true;
+}
+
+export function pickEventCity(g: GameState, e: ChoiceEvent): City {
+  let cities = g.cities.filter((c) => c.owner === g.playerCiv);
+  if (e.needsProd) cities = cities.filter((c) => c.prod?.kind === "bldg");
+  // Privilégier parfois une ville secondaire pour rendre les effets de loyauté utiles.
+  return cities[Math.floor(Math.random() * cities.length)];
+}
+
+export function updateChoiceEvents(g: GameState): void {
+  if (g.turn <= 1 || g.victory) return;
+  const era = getCivEra(g.civs[g.playerCiv]);
+  const s = g.choiceEvents ? cloneChoiceEvents(g.choiceEvents) : initialChoiceEvents(g);
+  g.choiceEvents = s;
+  if (s.era !== era) {
+    s.era = era; s.eraStart = g.turn; s.count = 0; s.target = randInt(7, 8);
+    s.nextTurn = Math.max(g.turn + randInt(8, 11), s.lastTurn + 10);
+  }
+  const cities = g.cities.filter((c) => c.owner === g.playerCiv);
+  if (cities.length === 0 || s.pending) return;
+
+  const due = s.followups.findIndex((f) => f.due <= g.turn);
+  if (due >= 0) {
+    const f = s.followups.splice(due, 1)[0];
+    const city = eventCity(g, f.cityId)!;
+    s.pending = { id: f.id, cityId: city.id, era, turn: g.turn };
+    s.count++; s.lastTurn = g.turn;
+    s.history = [...s.history.slice(-39), { id: f.id, turn: g.turn, era }];
+    s.nextTurn = Math.max(s.nextTurn, g.turn + 10);
+    return;
+  }
+
+  // Adapter légèrement le rythme à la vitesse de progression dans l'ère.
+  const civ = g.civs[g.playerCiv];
+  const progress = eraTechCount(civ, era);
+  const expected = Math.floor(progress / 12 * s.target);
+  if (s.count < expected && g.turn >= s.lastTurn + 10 && s.nextTurn > g.turn + 2 && s.followups.length === 0) {
+    s.nextTurn = Math.max(g.turn, s.lastTurn + 10, s.eraStart + 3);
+  }
+
+  if (g.turn < s.nextTurn) return;
+  if (s.lastRandomTurn > 0 && g.turn - s.lastRandomTurn < 10) return;
+  if (s.lastTurn > 0 && g.turn - s.lastTurn < 10) return;
+  if (s.count + s.followups.length >= s.target) return;
+  // Ne pas déclencher un événement aléatoire juste avant une suite.
+  if (s.followups.some((f) => f.due - g.turn < 10)) return;
+
+  const eligible = CHOICE_EVENTS.filter((e) => eventEligible(g, e, era));
+  let pool = eligible.filter((e) => !s.seen.includes(e.id));
+  if (pool.length === 0) { s.seen = []; pool = eligible; }
+  // Réserver une place pour une éventuelle suite afin de rester à 7–8 événements.
+  if (s.count + s.followups.length >= s.target - 1) {
+    const simple = pool.filter((e) => !e.choices.some((c) => c.effect.follow));
+    if (simple.length) pool = simple;
+  }
+  const families = (Object.keys(EVENT_FAMILIES) as EventFamily[]).filter((f) => pool.some((e) => e.family === f));
+  if (families.length === 0) return;
+  const recentFamilies = s.history.slice(-3).map((h) => CHOICE_EVENT_MAP[h.id]?.family);
+  const freshFamilies = families.filter((f) => !recentFamilies.includes(f));
+  const choices = freshFamilies.length ? freshFamilies : families;
+  let family = choices[Math.floor(Math.random() * choices.length)];
+  const civSeenThisEra = s.history.some((h) => h.era === era && h.turn >= s.eraStart && CHOICE_EVENT_MAP[h.id]?.family === "civ");
+  if (!civSeenThisEra && s.count >= 2) {
+    const civEvents = eligible.filter((e) => e.family === "civ");
+    if (civEvents.length) {
+      family = "civ";
+      const unseen = civEvents.filter((e) => !s.seen.includes(e.id));
+      const pickFrom = unseen.length ? unseen : civEvents;
+      pool = [...pool.filter((e) => e.family !== "civ"), pickFrom[Math.floor(Math.random() * pickFrom.length)]];
+    }
+  }
+  const familyPool = pool.filter((e) => e.family === family);
+  const ev = familyPool[Math.floor(Math.random() * familyPool.length)];
+  const city = pickEventCity(g, ev);
+  s.pending = { id: ev.id, cityId: city.id, era, turn: g.turn };
+  s.count++; s.lastTurn = g.turn; s.lastRandomTurn = g.turn;
+  s.seen.push(ev.id);
+  s.history = [...s.history.slice(-39), { id: ev.id, turn: g.turn, era }];
+  s.nextTurn = g.turn + randInt(14, 17);
+}
+
+export function revealEventArea(g: GameState, cq: number, cr: number, radius: number): void {
+  for (let r = Math.max(0, cr - radius); r <= Math.min(MAP_H - 1, cr + radius); r++)
+    for (let q = Math.max(0, cq - radius); q <= Math.min(MAP_W - 1, cq + radius); q++)
+      if (hexDist(cq, cr, q, r) <= radius && g.fog[idx(q, r)] === 0) g.fog[idx(q, r)] = 1;
+}
+
+export function resolveChoiceEvent(prev: GameState, choiceIndex: number): GameState {
+  const pending = prev.choiceEvents?.pending;
+  if (!pending || !prev.choiceEvents) return prev;
+  const ev = CHOICE_EVENT_MAP[pending.id];
+  if (!ev || !ev.choices[choiceIndex]) return prev;
+  const originalCity = eventCity(prev, pending.cityId);
+  if (!originalCity) {
+    return { ...prev, choiceEvents: { ...cloneChoiceEvents(prev.choiceEvents), pending: null } };
+  }
+  const effect = resolvedEventEffect(prev, ev.choices[choiceIndex].effect, originalCity, pending.era);
+  if ((effect.gold ?? 0) < 0 && prev.civs[prev.playerCiv].gold < -(effect.gold ?? 0)) return prev;
+
+  const g: GameState = {
+    ...prev,
+    tiles: prev.tiles,
+    units: prev.units.map((u) => ({ ...u })),
+    cities: prev.cities.map((c) => ({ ...c, prod: c.prod ? { ...c.prod } : null, workedTiles: [...c.workedTiles] })),
+    civs: Object.fromEntries(ALL_CIVS.map((id) => [id, {
+      ...prev.civs[id],
+      diplo: Object.fromEntries(ALL_CIVS.map((o) => [o, { ...prev.civs[id].diplo[o] }])) as Record<CivId, DiploRel>,
+    }])) as Record<CivId, CivState>,
+    fog: [...prev.fog],
+    claimedGreatPeople: [...prev.claimedGreatPeople],
+    choiceEvents: cloneChoiceEvents(prev.choiceEvents),
+    log: [...prev.log],
+  };
+  const cid = g.playerCiv;
+  const civ = g.civs[cid];
+  const city = g.cities.find((c) => c.id === originalCity.id)!;
+  const description = eventEffectText(prev, effect, originalCity);
+
+  if (effect.gold) civ.gold = roundGold(civ.gold + effect.gold);
+  if (effect.sci) civ.techProgress = Math.max(0, Math.round((civ.techProgress + effect.sci) * 100) / 100);
+  if (effect.food) city.food = Math.max(0, roundGold(city.food + effect.food));
+  if (effect.pop) {
+    city.pop = Math.max(1, city.pop + effect.pop);
+    if (city.workedTiles.length > city.pop) city.workedTiles = city.workedTiles.slice(0, city.pop);
+  }
+  if (effect.hygiene) city.eventHygiene = (city.eventHygiene ?? 0) + effect.hygiene;
+  if (effect.prod && city.prod) city.prod.progress = Math.max(0, Math.min(city.prod.cost, city.prod.progress + effect.prod));
+  const changeLoyalty = (c: City, delta: number) => {
+    if (c.isCapital) { c.loyalty = 100; return; }
+    // Un événement ne provoque pas à lui seul une rébellion immédiate.
+    c.loyalty = Math.max(delta < 0 ? Math.min(10, cityLoyalty(c)) : 0, Math.min(100, cityLoyalty(c) + delta));
+  };
+  if (effect.loyalty) changeLoyalty(city, effect.loyalty);
+  if (effect.allLoyalty) for (const c of g.cities) if (c.owner === cid && !c.isCapital) changeLoyalty(c, effect.allLoyalty);
+  if (effect.army) for (const u of g.units) if (u.owner === cid && isMilitary(u)) u.loyalty = Math.max(0, Math.min(100, (u.loyalty ?? 100) + effect.army));
+  if (effect.recruit) {
+    for (let i = 0; i < effect.recruit; i++) {
+      const spot = !g.units.some((u) => u.q === city.q && u.r === city.r) ? [city.q, city.r] as [number, number] : findFreeSpot(g, city, 8);
+      if (spot) {
+        const u = createUnit("warrior", cid, spot[0], spot[1], civ, city, g);
+        u.moves = 0;
+        g.units.push(u);
+      }
+    }
+  }
+  if (effect.great) {
+    const id = availableEventGreatPerson(g);
+    if (id) grantGreatPerson(g, cid, id, city);
+  }
+  if (effect.sea) {
+    const waters = g.tiles.filter((t) => TERRAINS[t.terrain].water && g.fog[idx(t.q, t.r)] === 0);
+    waters.sort((a, b) => hexDist(a.q, a.r, city.q, city.r) - hexDist(b.q, b.r, city.q, city.r));
+    if (waters.length) revealEventArea(g, waters[0].q, waters[0].r, 4);
+    else revealEventArea(g, city.q, city.r, 5);
+  }
+  if (effect.atlantis) {
+    revealEventArea(g, 3, 31, 2);
+    g.log.unshift("🧭 Les navigateurs situent l'Atlantide à l'extrême ouest de la carte, autour de la case (3, 32). Une partie de ses eaux est maintenant révélée.");
+  }
+  if (effect.diplo) {
+    const others = CIV_IDS.filter((o) => o !== cid && g.civs[o].alive);
+    const met = others.filter((o) => civ.diplo[o].met);
+    for (const o of met.length ? met : others) {
+      const rel = civ.diplo[o];
+      rel.tension = Math.max(0, Math.min(100, rel.tension + effect.diplo));
+      if (rel.status !== "war") rel.status = rel.tension >= 45 ? "tense" : "peace";
+      g.civs[o].diplo[cid].tension = rel.tension;
+    }
+  }
+  if (effect.damage) {
+    const army = g.units.filter((u) => u.owner === cid && isMilitary(u)).sort((a, b) => hexDist(a.q, a.r, city.q, city.r) - hexDist(b.q, b.r, city.q, city.r));
+    if (army[0]) army[0].hp = Math.max(1, army[0].hp - effect.damage);
+  }
+  if (effect.fleet) for (const u of g.units) if (u.owner === cid && UNITS[u.type].naval) u.hp = Math.max(1, u.hp - effect.fleet);
+  if (effect.follow) {
+    const delay = Math.max(8, Math.min(12, effect.delay ?? 10));
+    g.choiceEvents!.followups.push({ id: effect.follow, due: g.turn + delay, cityId: city.id });
+  }
+  g.choiceEvents!.pending = null;
+  g.log.unshift(ev.icon + " " + ev.title + " — " + ev.choices[choiceIndex].label + " : " + description);
+  if (effect.great) g.fog = recomputeFog(g);
+  return g;
+}
+
+// ─── WORLD EVENT: DARK AGE ──────────────────────────────────────────────────
+export const DARK_AGE_DURATION = 10;
+export const DARK_AGE_BARB_CAP = 100;
+export const NORMAL_BARB_CAP = 45;
+
+export function initialDarkAge(): DarkAgeState {
+  return { era: 1, triggered: [], nextTurn: 12 + Math.floor(Math.random() * 29), remaining: 0, activeEra: 1, cooldownUntil: 0, notice: null };
+}
+
+export function isDarkAge(g: GameState): boolean {
+  return (g.darkAge?.remaining ?? 0) > 0;
+}
+
+export function worldCityGrowth(g: GameState, city: City, food: number, civ?: CivState): number {
+  const growth = cityGrowth(city, food, civ);
+  return isDarkAge(g) && growth > 0 ? growth * 0.5 : growth;
+}
+
+export function spawnDarkAgeHorde(g: GameState): void {
+  let count = g.units.filter((u) => u.owner === "barbarian").length;
+  if (count >= DARK_AGE_BARB_CAP) return;
+  const occupied = new Set<number>(g.units.map((u) => idx(u.q, u.r)));
+  const safe = (q: number, r: number): boolean => {
+    if (!inBounds(q, r)) return false;
+    const i = idx(q, r), t = g.tiles[i], td = TERRAINS[t.terrain];
+    if (td.water || td.impassable || occupied.has(i) || isAtlantis(q, r)) return false;
+    if (t.poi && t.poi !== "barb_camp") return false;
+    if (g.cities.some((c) => hexDist(c.q, c.r, q, r) <= 2)) return false;
+    return !g.units.some((u) => u.owner === g.playerCiv && hexDist(u.q, u.r, q, r) <= 2);
+  };
+  const camps = g.tiles.filter((t) => t.poi === "barb_camp");
+  let spawned = 0;
+  const wave = 3;
+  while (spawned < wave && count < DARK_AGE_BARB_CAP) {
+    let spot: [number, number] | null = null;
+    if (camps.length > 0) {
+      const start = Math.floor(Math.random() * camps.length);
+      for (let k = 0; k < camps.length && !spot; k++) {
+        const camp = camps[(start + k) % camps.length];
+        const options: [number, number][] = [[camp.q, camp.r], ...neighbors(camp.q, camp.r)];
+        const free = options.find(([q, r]) => safe(q, r));
+        if (free) spot = free;
+      }
+    }
+    if (!spot) {
+      // Repli dans les terres sauvages, en privilégiant les bords de la carte.
+      const wild: [number, number][] = [];
+      for (const t of g.tiles) {
+        if (t.owner || TERRAINS[t.terrain].water || TERRAINS[t.terrain].impassable) continue;
+        if (t.q <= 2 || t.r <= 2 || t.q >= MAP_W - 3 || t.r >= MAP_H - 3) wild.push([t.q, t.r]);
+      }
+      const offset = wild.length ? Math.floor(Math.random() * wild.length) : 0;
+      for (let k = 0; k < wild.length && !spot; k++) {
+        const p = wild[(offset + k) % wild.length];
+        if (safe(p[0], p[1])) spot = p;
+      }
+      if (!spot) {
+        const off = Math.floor(Math.random() * g.tiles.length);
+        for (let k = 0; k < g.tiles.length && !spot; k++) {
+          const t = g.tiles[(off + k) % g.tiles.length];
+          if (!t.owner && safe(t.q, t.r)) spot = [t.q, t.r];
+        }
+      }
+    }
+    if (!spot) break;
+    occupied.add(idx(spot[0], spot[1]));
+    g.units.push({ id: nextId("b"), type: "barb_warrior", owner: "barbarian", q: spot[0], r: spot[1], hp: 10, maxHp: 10, moves: 1, maxMoves: 1, atkBonus: 0, kills: 0, ruinsFound: 0, loyalty: 100 });
+    spawned++;
+    count++;
+  }
+}
+
+export function spawnDarkAgeInvasion(g: GameState): number {
+  const occupied = new Set<number>(g.units.map((u) => idx(u.q, u.r)));
+  const regions: Tile[][] = Array.from({ length: 40 }, () => []);
+  for (const t of g.tiles) {
+    const td = TERRAINS[t.terrain];
+    if (td.water || td.impassable || occupied.has(idx(t.q, t.r)) || isAtlantis(t.q, t.r)) continue;
+    if (t.poi && t.poi !== "barb_camp") continue;
+    if (g.cities.some((c) => hexDist(c.q, c.r, t.q, t.r) < 2)) continue;
+    const cx = Math.min(7, Math.floor(t.q / 10)), cy = Math.min(4, Math.floor(t.r / 10.4));
+    regions[cy * 8 + cx].push(t);
+  }
+  let spawned = 0;
+  while (spawned < 50) {
+    const active = regions.filter((r) => r.length > 0);
+    if (!active.length) break;
+    for (let i = active.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [active[i], active[j]] = [active[j], active[i]];
+    }
+    for (const region of active) {
+      if (spawned >= 50) break;
+      const j = Math.floor(Math.random() * region.length);
+      const t = region[j];
+      region[j] = region[region.length - 1];
+      region.pop();
+      g.units.push({ id: nextId("b"), type: "barb_warrior", owner: "barbarian", q: t.q, r: t.r, hp: 10, maxHp: 10, moves: 1, maxMoves: 1, atkBonus: 0, kills: 0, ruinsFound: 0, loyalty: 100 });
+      spawned++;
+    }
+  }
+  return spawned;
+}
+
+export function updateDarkAge(g: GameState, wasActive: boolean): void {
+  const da: DarkAgeState = g.darkAge ? { ...g.darkAge, triggered: [...g.darkAge.triggered] } : initialDarkAge();
+  g.darkAge = da;
+  let era = da.era;
+  for (const cid of ALL_CIVS) {
+    if (g.civs[cid].alive) era = Math.max(era, getCivEra(g.civs[cid]));
+  }
+  if (era > da.era) {
+    da.era = era;
+    da.nextTurn = g.turn + 10 + Math.floor(Math.random() * 71);
+  }
+  if (wasActive) {
+    da.remaining = Math.max(0, da.remaining - 1);
+    if (da.remaining === 0) {
+      // Les hordes excédentaires se dispersent à la fin de l'Âge sombre.
+      let excess = g.units.filter((u) => u.owner === "barbarian").length - NORMAL_BARB_CAP;
+      if (excess > 0) {
+        const candidates = g.units.filter((u) => u.owner === "barbarian" && u.type === "barb_warrior" && !u.rebelFrom)
+          .sort((a, b) => g.fog[idx(a.q, a.r)] - g.fog[idx(b.q, b.r)]);
+        const remove = new Set(candidates.slice(0, excess).map((u) => u.id));
+        g.units = g.units.filter((u) => !remove.has(u.id));
+        excess = 0;
+      }
+      da.notice = { kind: "end", era: da.activeEra };
+      da.cooldownUntil = g.turn + 5;
+      g.log.unshift("☀ Fin de l'Âge sombre : les hordes se dispersent et les villes retrouvent leur croissance normale.");
+    }
+    return;
+  }
+  if (g.victory || g.turn < 12 || g.turn < da.cooldownUntil || isInvasion(g)) return;
+  let pending = 0;
+  for (let e = 1; e <= da.era; e++) {
+    if (!da.triggered.includes(e)) { pending = e; break; }
+  }
+  if (!pending) return;
+  if (pending === da.era && g.turn < da.nextTurn) return;
+  da.triggered.push(pending);
+  da.activeEra = pending;
+  da.remaining = DARK_AGE_DURATION;
+  da.notice = { kind: "start", era: pending };
+  const invaded = spawnDarkAgeInvasion(g);
+  g.fog = recomputeFog(g);
+  g.log.unshift(`🌑 Début de l'Âge sombre (${ERA_NAMES[pending]}) : ${invaded} guerriers barbares apparaissent partout dans le monde. Pendant 10 tours, les hordes barbares se multiplient et la croissance de toutes les villes est divisée par 2.`);
+}
+
+
+// ─── WORLD EVENT: BARBARIAN INVASIONS (ERA 4) ───────────────────────────────
+export const INVASION_DURATION = 20;
+export const INVASION_BARB_CAP = 120;
+export const INVASION_RULE = "🔥 Les Invasions Barbares : une seule fois, à un tour aléatoire après le passage du monde à l'Ère 4, et jamais en même temps qu'un Âge sombre. Pendant 20 tours, des hordes d'élite envahissent la carte : 60 unités au départ, puis 9 renforts tous les 2 tours, dans la limite de 120 Barbares. Chef de guerre barbare : 11 ATT, 9 DÉF, 34 PV, 2 MOUV. Cavalier des steppes : 9 ATT, 7 DÉF, 28 PV, 3 MOUV. Les villes prises rejoignent le Royaume Vandale. À la fin, les Barbares excédentaires se dispersent progressivement jusqu'au plafond normal de 45.";
+
+export function isInvasion(g: GameState): boolean {
+  return g.invasions?.status === "active";
+}
+export function isEliteBarbarian(u: Unit): boolean {
+  return u.type === "barb_warlord" || u.type === "barb_raider";
+}
+export function initialInvasions(): InvasionState {
+  return { status: "waiting", nextTurn: null, remaining: 0, elapsed: 0, dispersing: false, notice: null };
+}
+
+export function spawnInvasionElites(g: GameState, amount: number, initial: boolean): number {
+  const occupied = new Set<number>(g.units.map((u) => idx(u.q, u.r)));
+  const regions: Tile[][] = Array.from({ length: 40 }, () => []);
+  for (const t of g.tiles) {
+    const td = TERRAINS[t.terrain];
+    if (td.water || td.impassable || occupied.has(idx(t.q, t.r)) || isAtlantis(t.q, t.r)) continue;
+    if (t.poi && t.poi !== "barb_camp") continue;
+    if (g.cities.some((c) => hexDist(c.q, c.r, t.q, t.r) < 2)) continue;
+    const cx = Math.min(7, Math.floor(t.q / 10)), cy = Math.min(4, Math.floor(t.r / 10.4));
+    regions[cy * 8 + cx].push(t);
+  }
+  let count = g.units.filter((u) => u.owner === "barbarian").length;
+  let spawned = 0;
+  const makeType = (): string => spawned % 3 === 0 ? "barb_warlord" : "barb_raider";
+
+  // Si la carte est déjà chargée, une partie des guerriers ordinaires rejoint les hordes d'élite.
+  let toConvert = initial ? Math.max(0, amount - Math.max(0, INVASION_BARB_CAP - count)) : 0;
+  if (toConvert > 0) {
+    const candidates = g.units.filter((u) => u.owner === "barbarian" && u.type === "barb_warrior" && !u.rebelFrom
+      && !g.cities.some((c) => hexDist(c.q, c.r, u.q, u.r) < 2));
+    // Répartit les conversions sur la carte en parcourant la liste avec un pas régulier.
+    const step = Math.max(1, Math.floor(candidates.length / toConvert));
+    const chosen: Unit[] = [];
+    for (let i = 0; i < candidates.length && chosen.length < toConvert; i += step) chosen.push(candidates[i]);
+    for (const u of candidates) {
+      if (chosen.length >= toConvert) break;
+      if (!chosen.includes(u)) chosen.push(u);
+    }
+    for (const u of chosen) {
+      const type = makeType(), d = UNITS[type];
+      u.type = type; u.hp = d.hp; u.maxHp = d.hp; u.moves = d.mov; u.maxMoves = d.mov;
+      spawned++;
+    }
+    toConvert = 0;
+  }
+
+  while (spawned < amount && count < INVASION_BARB_CAP) {
+    const active = regions.filter((r) => r.length > 0);
+    if (!active.length) break;
+    for (let i = active.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [active[i], active[j]] = [active[j], active[i]];
+    }
+    for (const region of active) {
+      if (spawned >= amount || count >= INVASION_BARB_CAP) break;
+      const j = Math.floor(Math.random() * region.length);
+      const t = region[j];
+      region[j] = region[region.length - 1];
+      region.pop();
+      const type = makeType(), d = UNITS[type];
+      g.units.push({ id: nextId("b"), type, owner: "barbarian", q: t.q, r: t.r, hp: d.hp, maxHp: d.hp, moves: d.mov, maxMoves: d.mov, atkBonus: 0, kills: 0, ruinsFound: 0, loyalty: 100 });
+      spawned++;
+      count++;
+    }
+  }
+  return spawned;
+}
+
+export function updateInvasions(g: GameState, darkEndedNow: boolean): void {
+  let worldEra = g.darkAge?.era ?? 1;
+  for (const cid of ALL_CIVS) if (g.civs[cid].alive) worldEra = Math.max(worldEra, getCivEra(g.civs[cid]));
+  if (!g.invasions && worldEra < 4) return;
+  const inv: InvasionState = g.invasions ? { ...g.invasions } : initialInvasions();
+  g.invasions = inv;
+
+  if (inv.status === "active") {
+    inv.remaining = Math.max(0, inv.remaining - 1);
+    inv.elapsed++;
+    if (inv.remaining === 0) {
+      inv.status = "ended";
+      inv.dispersing = true;
+      inv.notice = { kind: "end", count: 0 };
+      if (g.darkAge) g.darkAge.cooldownUntil = Math.max(g.darkAge.cooldownUntil, g.turn + 3);
+      g.log.unshift("☀ Fin des Invasions Barbares : les hordes d'élite commencent à se disperser.");
+      disperseInvasions(g);
+    } else if (inv.elapsed % 2 === 0) {
+      const added = spawnInvasionElites(g, 9, false);
+      if (added > 0) g.log.unshift("🔥 Invasions Barbares : " + added + " renforts d'élite arrivent sur la carte.");
+    }
+    return;
+  }
+
+  if (inv.status === "ended") {
+    if (inv.dispersing) disperseInvasions(g);
+    return;
+  }
+
+  if (worldEra < 4 || g.victory) return;
+  if (inv.nextTurn === null) {
+    inv.nextTurn = g.turn + 5 + Math.floor(Math.random() * 16);
+    return;
+  }
+  if (g.turn < inv.nextTurn) return;
+  if (isDarkAge(g) || darkEndedNow) {
+    inv.nextTurn = g.turn + 1;
+    return;
+  }
+  inv.status = "active";
+  inv.remaining = INVASION_DURATION;
+  inv.elapsed = 0;
+  const added = spawnInvasionElites(g, 60, true);
+  inv.notice = { kind: "start", count: added };
+  g.log.unshift("🔥 Les Invasions Barbares ! " + added + " unités barbares d'élite envahissent le monde pendant 20 tours.");
+}
+
+export function disperseInvasions(g: GameState): void {
+  const inv = g.invasions;
+  if (!inv) return;
+  const excess = g.units.filter((u) => u.owner === "barbarian").length - NORMAL_BARB_CAP;
+  if (excess <= 0) { inv.dispersing = false; return; }
+  const candidates = g.units.filter((u) => u.owner === "barbarian" && !u.rebelFrom
+    && (isEliteBarbarian(u) || (!isDarkAge(g) && u.type === "barb_warrior")))
+    .sort((a, b) => {
+      const ea = isEliteBarbarian(a) ? 0 : 1, eb = isEliteBarbarian(b) ? 0 : 1;
+      return ea - eb || g.fog[idx(a.q, a.r)] - g.fog[idx(b.q, b.r)];
+    });
+  const remove = new Set(candidates.slice(0, Math.min(15, excess)).map((u) => u.id));
+  g.units = g.units.filter((u) => !remove.has(u.id));
+  if (excess - remove.size <= 0 || remove.size === 0) inv.dispersing = false;
+}
+
+// ─── SAVES ──────────────────────────────────────────────────────────────────
+export type SaveSlot = "autosave" | "slot1" | "slot2" | "slot3";
+export const SAVE_SLOTS: SaveSlot[] = ["autosave", "slot1", "slot2", "slot3"];
+export const SAVE_PREFIX = "imperium-romanum-v9-";
+export interface SaveCamera { x: number; y: number; zoom: number; }
+export interface SaveMeta { civ: CivId; leader: string; era: number; turn: number; savedAt: number; }
+export interface SaveData {
+  game: GameState;
+  cam: SaveCamera;
+  selUnitId: string | null;
+  selCityId: string | null;
+  cityOpen: boolean;
+  introStep: number;
+}
+export interface SaveEntry { meta: SaveMeta; corrupt?: boolean; temporary?: boolean; }
+export type SaveList = Partial<Record<SaveSlot, SaveEntry>>;
+
+export const memorySaves: Partial<Record<SaveSlot, string>> = {};
+
+export function saveSlotName(slot: SaveSlot): string {
+  return slot === "autosave" ? "Sauvegarde automatique" : "Emplacement " + slot.slice(4);
+}
+export function saveDate(t: number): string {
+  return new Date(t).toLocaleString("fr-FR", { timeZone: "Europe/Paris", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+export function saveMeta(g: GameState): SaveMeta {
+  const civ = g.civs[g.playerCiv];
+  return {
+    civ: g.playerCiv,
+    leader: civ.founder?.name ?? CIVS[g.playerCiv].leaders.find((l) => l.id === civ.leaderId)?.name ?? CIVS[g.playerCiv].name,
+    era: getCivEra(civ), turn: g.turn, savedAt: Date.now(),
+  };
+}
+
+export function encodeSave(data: SaveData): string {
+  const { tiles, fog, ...rest } = data.game;
+  const dictionary: Omit<Tile, "q" | "r">[] = [];
+  const lookup = new Map<string, number>();
+  const runs: number[] = [];
+  for (const tile of tiles) {
+    const { q, r, ...content } = tile;
+    const key = JSON.stringify(content);
+    let id = lookup.get(key);
+    if (id === undefined) {
+      id = dictionary.length;
+      dictionary.push(content);
+      lookup.set(key, id);
+    }
+    if (runs.length > 0 && runs[runs.length - 2] === id) runs[runs.length - 1]++;
+    else runs.push(id, 1);
+  }
+  return JSON.stringify({
+    format: "imperium-romanum", version: 1, researchVersion: 2, wonderCostVersion: 11,
+    meta: saveMeta(data.game),
+    game: { ...rest, tiles: { dictionary, runs }, fog: fog.join("") },
+    cam: safeCamera(data.cam),
+    selUnitId: data.selUnitId, selCityId: data.selCityId,
+    cityOpen: data.cityOpen, introStep: data.introStep,
+    uidCounter,
+  });
+}
+
+export function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+export function decodeSave(text: string): SaveData {
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch { throw new Error("Sauvegarde illisible : le contenu n'est pas un JSON valide."); }
+  const fail = (): never => { throw new Error("Cette sauvegarde est incompatible ou endommagée."); };
+  if (!isRecord(parsed) || parsed.format !== "imperium-romanum" || parsed.version !== 1 || !isRecord(parsed.game)) return fail();
+  const raw = parsed.game;
+  if (raw.w !== MAP_W || raw.h !== MAP_H || !Number.isInteger(raw.turn) || (raw.turn as number) < 1) return fail();
+  if (!CIV_IDS.includes(raw.playerCiv as CivId)) return fail();
+  if (!isRecord(raw.tiles) || !Array.isArray(raw.tiles.dictionary) || !Array.isArray(raw.tiles.runs)) return fail();
+  const dictionary = raw.tiles.dictionary as unknown[];
+  const runs = raw.tiles.runs as unknown[];
+  if (runs.length % 2 !== 0) return fail();
+  const tiles: Tile[] = [];
+  for (let k = 0; k < runs.length; k += 2) {
+    const id = runs[k], count = runs[k + 1];
+    if (!Number.isInteger(id) || !Number.isInteger(count) || (id as number) < 0 || (id as number) >= dictionary.length || (count as number) < 1 || tiles.length + (count as number) > MAP_W * MAP_H) return fail();
+    const content = dictionary[id as number];
+    if (!isRecord(content) || typeof content.terrain !== "string" || !Object.prototype.hasOwnProperty.call(TERRAINS, content.terrain)) return fail();
+    for (let j = 0; j < (count as number); j++) {
+      const i = tiles.length;
+      tiles.push({ q: i % MAP_W, r: Math.floor(i / MAP_W), ...(content as unknown as Omit<Tile, "q" | "r">) });
+    }
+  }
+  if (tiles.length !== MAP_W * MAP_H) return fail();
+  if (typeof raw.fog !== "string" || raw.fog.length !== MAP_W * MAP_H || !/^[012]+$/.test(raw.fog)) return fail();
+  const fog = Array.from(raw.fog, (c) => Number(c) as FogState);
+  if (!isRecord(raw.civs) || !Array.isArray(raw.units) || !Array.isArray(raw.cities) || !Array.isArray(raw.log) || !Array.isArray(raw.attackAlerts)) return fail();
+  for (const cid of ALL_CIVS) {
+    const c = raw.civs[cid];
+    if (!isRecord(c) || !Array.isArray(c.techs) || !isRecord(c.diplo)) return fail();
+  }
+  const validPos = (v: unknown): v is Record<string, unknown> =>
+    isRecord(v) && typeof v.id === "string" && Number.isInteger(v.q) && Number.isInteger(v.r) && inBounds(v.q as number, v.r as number);
+  for (const u of raw.units) {
+    if (!validPos(u) || typeof u.type !== "string" || !Object.prototype.hasOwnProperty.call(UNITS, u.type)) return fail();
+  }
+  for (const c of raw.cities) {
+    if (!validPos(c) || !ALL_CIVS.includes(c.owner as CivId) || !Array.isArray(c.buildings) || !Array.isArray(c.ownedTiles) || !Array.isArray(c.workedTiles)) return fail();
+  }
+  if (raw.invasions !== undefined) {
+    const inv = raw.invasions;
+    if (!isRecord(inv) || !["waiting", "active", "ended"].includes(inv.status as string)
+      || !(inv.nextTurn === null || (Number.isInteger(inv.nextTurn) && (inv.nextTurn as number) >= 0))
+      || !Number.isInteger(inv.remaining) || (inv.remaining as number) < 0 || (inv.remaining as number) > INVASION_DURATION
+      || !Number.isInteger(inv.elapsed) || (inv.elapsed as number) < 0
+      || typeof inv.dispersing !== "boolean") return fail();
+    if (inv.notice !== null && (!isRecord(inv.notice) || !["start", "end"].includes(inv.notice.kind as string) || typeof inv.notice.count !== "number")) return fail();
+  }
+  if (!isRecord(raw.firstDiscovererByTech) || !isRecord(raw.worldWondersBuilt) || !isRecord(raw.eraRace) || !Array.isArray(raw.claimedGreatPeople)) return fail();
+  const game = { ...raw, tiles, fog } as unknown as GameState;
+  migrateV10(game);
+  for (const c of game.cities) {
+    if (c.prod?.kind === "project" && !CITY_PROJECTS[c.prod.id]) c.prod = null;
+    if (c.projectsDone !== undefined && !isRecord(c.projectsDone)) delete c.projectsDone;
+    // Les chantiers de Merveilles des anciennes parties conservent leur pourcentage d'avancement.
+    if ((parsed as Record<string, unknown>).wonderCostVersion !== 11 && c.prod?.kind === "bldg" && BUILDINGS[c.prod.id]?.wonder) {
+      c.prod = { ...c.prod, cost: c.prod.cost * 2, progress: c.prod.progress * 2 };
+    }
+  }
+  // Conserve le pourcentage de recherche des sauvegardes antérieures à la v9.1.
+  if (parsed.researchVersion !== 2) {
+    const legacyCosts = [40, 48, 59, 74, 93, 117, 145, 179, 219, 264, 315, 373, 437, 509, 589, 676, 771, 875, 987, 1109, 1240, 1381, 1532, 1694, 1866, 2049, 2244, 2451, 2670, 2901, 3145, 3402, 3673, 3957, 4255, 4568, 4896, 5238, 5596, 5970, 6360, 6766, 7189, 7629, 8087, 8562, 9055, 9567];
+    for (const cid of ALL_CIVS) {
+      const civ = game.civs[cid];
+      const n = TECHS.findIndex((t) => t.id === civ.currentTech);
+      if (n >= 0 && typeof civ.techProgress === "number" && Number.isFinite(civ.techProgress)) {
+        civ.techProgress = Math.round(civ.techProgress * TECHS[n].cost / legacyCosts[n] * 100) / 100;
+      }
+    }
+  }
+  const cam = isRecord(parsed.cam) ? safeCamera({ x: Number(parsed.cam.x), y: Number(parsed.cam.y), zoom: Number(parsed.cam.zoom) }) : safeCamera({ x: NaN, y: NaN, zoom: 1 });
+  return {
+    game, cam,
+    selUnitId: typeof parsed.selUnitId === "string" && game.units.some((u) => u.id === parsed.selUnitId) ? parsed.selUnitId : null,
+    selCityId: typeof parsed.selCityId === "string" && game.cities.some((c) => c.id === parsed.selCityId) ? parsed.selCityId : null,
+    cityOpen: parsed.cityOpen === true,
+    introStep: typeof parsed.introStep === "number" ? parsed.introStep : 0,
+  };
+}
+
+export function restoreSaveIds(text: string, g: GameState): void {
+  let max = 0;
+  try {
+    const p = JSON.parse(text) as { uidCounter?: unknown };
+    if (typeof p.uidCounter === "number" && Number.isSafeInteger(p.uidCounter)) max = p.uidCounter - 1;
+  } catch { /* déjà validé */ }
+  for (const item of [...g.units, ...g.cities]) {
+    const m = /_(\d+)$/.exec(item.id);
+    if (m) max = Math.max(max, Number(m[1]));
+  }
+  uidCounter = max + 1;
+}
+
+export function readSaveText(slot: SaveSlot): string | null {
+  if (memorySaves[slot] !== undefined) return memorySaves[slot]!;
+  try { return window.localStorage.getItem(SAVE_PREFIX + slot); }
+  catch { return null; }
+}
+
+export function listSaves(): SaveList {
+  const list: SaveList = {};
+  for (const slot of SAVE_SLOTS) {
+    const text = readSaveText(slot);
+    if (text === null) continue;
+    try {
+      const p = JSON.parse(text) as { meta?: SaveMeta };
+      const m = p.meta;
+      if (!m || !CIV_IDS.includes(m.civ) || typeof m.leader !== "string" || !Number.isFinite(m.turn) || !Number.isFinite(m.savedAt)) throw new Error("meta");
+      list[slot] = { meta: m, temporary: memorySaves[slot] !== undefined };
+    } catch {
+      list[slot] = { meta: { civ: "rome", leader: "", era: 1, turn: 0, savedAt: 0 }, corrupt: true };
+    }
+  }
+  return list;
+}
+
+export function writeSaveText(slot: SaveSlot, text: string): { ok: boolean; message: string } {
+  try {
+    window.localStorage.setItem(SAVE_PREFIX + slot, text);
+    delete memorySaves[slot];
+    return { ok: true, message: saveSlotName(slot) + " : partie enregistrée." };
+  } catch (e) {
+    memorySaves[slot] = text;
+    const quota = isRecord(e) && (e.name === "QuotaExceededError" || e.name === "NS_ERROR_DOM_QUOTA_REACHED") || (e instanceof Error && /quota/i.test(e.name));
+    return {
+      ok: false,
+      message: (quota ? "Espace de stockage du navigateur insuffisant." : "Le stockage local est indisponible dans ce navigateur.") + " La partie est conservée uniquement pendant cette session. Utilisez Exporter / Importer pour la garder.",
+    };
+  }
+}
+
+export function deleteSave(slot: SaveSlot): { ok: boolean; message: string } {
+  try {
+    window.localStorage.removeItem(SAVE_PREFIX + slot);
+    delete memorySaves[slot];
+    return { ok: true, message: saveSlotName(slot) + " : sauvegarde supprimée." };
+  } catch {
+    if (memorySaves[slot] !== undefined) {
+      delete memorySaves[slot];
+      return { ok: true, message: saveSlotName(slot) + " : sauvegarde supprimée." };
+    }
+    return { ok: false, message: "Impossible de supprimer cette sauvegarde : le stockage local est indisponible." };
+  }
+}
+
+export function latestSave(list: SaveList): SaveSlot | null {
+  let best: SaveSlot | null = null;
+  for (const slot of SAVE_SLOTS) {
+    const e = list[slot];
+    if (!e || e.corrupt) continue;
+    if (!best || e.meta.savedAt > list[best]!.meta.savedAt) best = slot;
+  }
+  return best;
+}
+
+
+
+// ─── V11 : CATASTROPHES PROPRES À CHAQUE CIVILISATION ──────────────────────
+export type CatastropheKind = "fire" | "revolt" | "quake" | "plague" | "sea" | "farm" | "flood";
+export interface CatastropheDef {
+  id: string; civ: CivId; era: number; icon: string; title: string; text: string;
+  kind: CatastropheKind; labels: [string, string, string];
+}
+export interface CatastrophePending {
+  civ?: CivId; id: string; cityId: string; era: number; turn: number; }
+export interface CatastropheCivState { done: number[]; scheduled: Record<string, number>; startEra: number; eraStart: Record<string, number>; }
+export interface CatastropheState {
+  civs: Partial<Record<CivId, CatastropheCivState>>;
+  pending: CatastrophePending[];
+  history: { id: string; civ: CivId; era: number; turn: number; choice: number; cityId: string }[];
+  notices: string[];
+}
+export interface CatastropheDebuff { id: string; remaining: number; food: number; prod: number; gold: number; }
+export interface CatastropheEffect {
+  gold: number; pop: number; loyalty: number; improvements: number; building: number;
+  armyDamage: number; cityDamage: number; turns: number; food: number; prod: number; goldLoss: number;
+}
+
+export const CATASTROPHE_DATA: Record<CivId, string[][]> = {"rome":[["🌊","Crue du Tibre et incendie du Palatin","Le Tibre déborde et les flammes gagnent les maisons de bois. À {city}, les habitants fuient entre l'eau et la fumée.","fire","Financer les secours et la reconstruction","Abandonner les quartiers menacés","Mobiliser les soldats pour éteindre l'incendie"],["⛓","Révolte servile de Spartacus","Des esclaves révoltés marchent sur {city}. Les domaines agricoles sont désertés et les notables réclament une réponse immédiate.","revolt","Racheter la paix et affranchir des captifs","Laisser les insurgés ravager les campagnes","Envoyer l'armée affronter les révoltés"],["🌋","Éruption du Vésuve","Un nuage de cendres obscurcit le ciel. Les retombées volcaniques ensevelissent les champs et menacent {city}.","quake","Organiser l'évacuation et payer des abris","Laisser la population affronter les cendres","Mobiliser les troupes pour évacuer les habitants"],["🤒","Peste antonine / Crise du IIIe siècle","Une épidémie venue des frontières frappe {city}. Le commerce s'effondre et l'autorité de l'État vacille.","plague","Financer médecins et distributions de vivres","Accepter les pertes et laisser la crise suivre son cours","Imposer une quarantaine militaire"]],"carthage":[["🌪","Tempête du détroit de Sicile","Une violente tempête disperse les navires marchands. Les quais de {city} sont endommagés et les cargaisons ont disparu.","sea","Indemniser les armateurs et réparer les quais","Abandonner les cargaisons perdues","Envoyer les soldats secourir les naufragés"],["⚔","Révolte des Mercenaires","Les mercenaires impayés se soulèvent et assiègent les environs de {city}. Ils exigent leur solde sous la menace.","revolt","Verser immédiatement la solde réclamée","Négocier en cédant des terres et des vivres","Opposer les troupes fidèles aux mercenaires"],["☀","Sécheresse du Sahel","Les pluies ont cessé depuis des mois. Autour de {city}, les puits tarissent et les récoltes brûlent au soleil.","farm","Acheter de l'eau et faire creuser des citernes","Rationner sévèrement la population","Mobiliser l'armée pour transporter de l'eau"],["⚓","Blocus maritime et famine","Des flottes ennemies bloquent les routes maritimes. À {city}, les greniers se vident et la faim provoque des émeutes.","sea","Acheter un passage et importer du grain","Subir la famine derrière les murs","Forcer le blocus avec nos forces"]],"greece":[["🏚","Séisme de la mer Égée","La terre tremble violemment. Plusieurs édifices de {city} s'effondrent et des habitants restent prisonniers des décombres.","quake","Payer architectes et équipes de secours","Laisser les citoyens reconstruire eux-mêmes","Mobiliser les soldats pour déblayer les ruines"],["🤒","Peste d'Athènes","Une fièvre mortelle se répand dans les rues bondées de {city}. Les médecins eux-mêmes succombent.","plague","Financer des soins et isoler les malades","Laisser l'épidémie suivre son cours","Faire garder les portes par l'armée"],["🛡","Guerre civile des cités","Les factions rivales prennent les armes à {city}. Les voisins deviennent ennemis et la cité se divise.","revolt","Financer une assemblée de réconciliation","Laisser les factions s'affronter","Rétablir l'ordre avec l'armée"],["🌊","Tsunami de Crète","Une vague immense frappe les côtes et les campagnes proches de {city}. Les survivants cherchent refuge sur les hauteurs.","sea","Financer les digues et l'accueil des survivants","Abandonner les zones submergées","Mobiliser les troupes pour les secours"]],"egypt":[["🏜","Étiage catastrophique du Nil","Le Nil ne monte presque pas cette année. Les terres de {city} restent sèches et la récolte est compromise.","farm","Ouvrir les réserves et acheter du grain","Réduire les rations des habitants","Mobiliser l'armée pour creuser des canaux"],["🦗","Nuée de criquets","Des millions de criquets recouvrent les champs autour de {city}. En quelques jours, il ne reste presque rien à moissonner.","farm","Payer des batteurs pour protéger les récoltes","Subir la destruction des cultures","Envoyer les soldats défendre les champs"],["🌪","Tempête de sable du Sahara","Le vent du désert ensevelit routes, canaux et maisons. À {city}, personne ne peut sortir sans risquer de se perdre.","quake","Financer le déblaiement et protéger les bâtiments","Attendre que le vent retombe","Mobiliser les troupes pour dégager la ville"],["🌊","Crue destructrice du Delta","Le Nil rompt les digues et inonde le territoire de {city}. Les villages sont isolés au milieu des eaux.","flood","Payer la réparation urgente des digues","Laisser les eaux emporter les aménagements","Mobiliser l'armée pour renforcer les digues"]],"gaul":[["❄","Hiver glaciaire de la forêt hercynienne","Un froid sans précédent frappe {city}. Le bois manque et les familles se serrent autour des derniers feux.","farm","Acheter du bois et des provisions","Laisser chaque famille survivre à l'hiver","Envoyer les guerriers chercher du bois"],["🔥","Incendie des oppida","Le feu se propage entre les remparts de bois et les toits de chaume de {city}. Tout l'oppidum est menacé.","fire","Payer des équipes pour arrêter le feu","Sacrifier les quartiers extérieurs","Mobiliser les guerriers contre les flammes"],["🐄","Épizootie des troupeaux","Une maladie décime les troupeaux autour de {city}. Les éleveurs redoutent de perdre tous leurs animaux.","farm","Indemniser les éleveurs et isoler les bêtes","Laisser la maladie décimer les troupeaux","Mobiliser les guerriers pour abattre les bêtes malades"],["🪓","Razzia germanique du Rhin","Des pillards venus d'au-delà du Rhin attaquent les campagnes de {city}. Ils emportent vivres et captifs.","revolt","Payer un tribut pour éloigner les pillards","Se replier et abandonner les campagnes","Rassembler les guerriers pour repousser la razzia"]],"vandals":[["🔥","Incendie du camp des exilés","Un incendie ravage les abris de {city}. Les familles déplacées perdent leurs maigres réserves.","fire","Financer de nouveaux abris","Abandonner les biens aux flammes","Mobiliser les guerriers pour éteindre le feu"],["⚔","Mutinerie des chefs de guerre","Plusieurs chefs contestent l'autorité du roi à {city}. Leurs partisans sont prêts à combattre.","revolt","Distribuer de l'or aux chefs mécontents","Laisser la discorde affaiblir la ville","Réprimer la mutinerie avec les fidèles"],["🤒","Fièvre des grandes migrations","Une maladie contagieuse accompagne les colonnes de voyageurs et atteint {city}.","plague","Financer les guérisseurs","Laisser la fièvre se propager","Isoler les malades avec l'armée"],["🐎","Soulèvement contre le royaume","Les populations soumises se soulèvent à {city} et refusent de livrer leurs récoltes.","revolt","Accorder des compensations aux habitants","Laisser le soulèvement gagner du terrain","Envoyer l'armée rétablir l'autorité"]]};
+export const CATASTROPHES: CatastropheDef[] = ALL_CIVS.flatMap((civ) => CATASTROPHE_DATA[civ].map((x, i) => ({
+  id: "cat_" + civ + "_" + (i + 1), civ, era: i + 1, icon: x[0], title: x[1], text: x[2],
+  kind: x[3] as CatastropheKind, labels: [x[4], x[5], x[6]] as [string, string, string],
+})));
+export const CATASTROPHE_MAP: Record<string, CatastropheDef> = Object.fromEntries(CATASTROPHES.map((c) => [c.id, c]));
+
+export function cloneCatastrophes(s: CatastropheState): CatastropheState {
+  return JSON.parse(JSON.stringify(s)) as CatastropheState;
+}
+
+export function catastropheCity(g: GameState, p: CatastrophePending, cid: CivId): City | undefined {
+  return g.cities.find((c) => c.id === p.cityId && c.owner === cid)
+    ?? g.cities.find((c) => c.owner === cid && c.isCapital)
+    ?? g.cities.find((c) => c.owner === cid);
+}
+
+export function catastropheRemovableBuilding(c: City): string | undefined {
+  // Ne détruit ni Merveille ni bâtiment dont dépend une construction existante.
+  return [...c.buildings].reverse().find((id) => {
+    const b = BUILDINGS[id];
+    return b && !b.wonder && id !== "walls" && !c.buildings.some((other) => BUILDINGS[other]?.requiresBldg === id)
+      && !(c.buildings.includes("scriptorium") && (id === "school" || id === "library"));
+  });
+}
+
+export function catastropheEffect(g: GameState, p: CatastrophePending, choice: number, cid: CivId): CatastropheEffect {
+  const def = CATASTROPHE_MAP[p.id];
+  const c = catastropheCity(g, p, cid);
+  const cities = g.cities.filter((x) => x.owner === cid).length;
+  const era = p.era;
+  const e: CatastropheEffect = { gold: 0, pop: 0, loyalty: 0, improvements: 0, building: 0, armyDamage: 0, cityDamage: 0, turns: 0, food: 0, prod: 0, goldLoss: 0 };
+  if (!c) return e;
+  if (choice === 0) {
+    e.gold = -(20 + 15 * era + 8 * Math.max(0, cities - 1));
+    return e;
+  }
+  if (choice === 2) {
+    e.armyDamage = 3 + Math.floor(era / 2);
+    e.turns = 3;
+    e.prod = 1;
+    if (def.kind === "revolt") e.loyalty = -10;
+    return e;
+  }
+  e.turns = 5;
+  e.loyalty = c.isCapital ? 0 : -20;
+  switch (def.kind) {
+    case "fire":
+    case "quake":
+      e.pop = -1; e.building = 1; e.cityDamage = 6; e.prod = 2;
+      break;
+    case "plague":
+      e.pop = era >= 4 ? -2 : -1; e.food = 2; e.prod = 1;
+      break;
+    case "revolt":
+      e.improvements = 1; e.loyalty = c.isCapital ? 0 : -35; e.goldLoss = 2;
+      e.gold = -Math.min(Math.max(0, Math.floor(g.civs[cid].gold)), 5 + 5 * era);
+      break;
+    case "sea":
+      e.improvements = 1; e.goldLoss = 3; e.food = 1;
+      break;
+    case "farm":
+    case "flood":
+      e.pop = -1; e.improvements = 2; e.food = 2;
+      break;
+  }
+  e.pop = -Math.min(Math.max(0, c.pop - 1), -e.pop);
+  const improved = cityTerritoryTiles(c, g.tiles).filter((t) => !!t.imp && !(t.q === c.q && t.r === c.r)).length;
+  e.improvements = Math.min(e.improvements, improved);
+  if (!catastropheRemovableBuilding(c)) e.building = 0;
+  return e;
+}
+
+export function catastropheEffectText(g: GameState, p: CatastrophePending, choice: number, cid: CivId): string {
+  const e = catastropheEffect(g, p, choice, cid);
+  const c = catastropheCity(g, p, cid);
+  if (!c) return "";
+  const parts: string[] = [];
+  if (e.gold) parts.push(fmtGold(e.gold) + " Or");
+  if (choice === 0) parts.push("Population, bâtiments et aménagements préservés");
+  if (e.pop) parts.push(e.pop + " Population à " + c.name);
+  if (e.building) {
+    const id = catastropheRemovableBuilding(c);
+    if (id) parts.push("Destruction : " + BUILDINGS[id].name);
+  }
+  if (e.improvements) parts.push("-" + e.improvements + " aménagement" + (e.improvements > 1 ? "s" : ""));
+  if (e.cityDamage) parts.push("-" + e.cityDamage + " PV à la ville (minimum 1)");
+  if (e.loyalty) parts.push(e.loyalty + " % loyauté");
+  if (e.armyDamage) parts.push("-" + e.armyDamage + " PV à toutes vos unités militaires (minimum 1 PV)");
+  if (e.turns) {
+    const losses = [e.food ? "-" + e.food + " Nourr" : "", e.prod ? "-" + e.prod + " Prod" : "", e.goldLoss ? "-" + e.goldLoss + " Or" : ""].filter(Boolean).join(", ");
+    parts.push(c.name + " : " + losses + " par tour pendant " + e.turns + " tours");
+  }
+  return parts.join(" · ");
+}
+
+export function applyCatastrophe(g: GameState, p: CatastrophePending, choice: number, cid: CivId): void {
+  const s = g.catastrophes!;
+  const def = CATASTROPHE_MAP[p.id];
+  const c = catastropheCity(g, p, cid);
+  if (!c || !def) return;
+  const e = catastropheEffect(g, p, choice, cid);
+  const civ = g.civs[cid];
+  civ.gold = Math.max(0, roundGold(civ.gold + e.gold));
+  if (e.pop) {
+    c.pop = Math.max(1, c.pop + e.pop);
+    if (c.workedTiles.length > c.pop) c.workedTiles = c.workedTiles.slice(0, c.pop);
+  }
+  if (e.loyalty && !c.isCapital) c.loyalty = Math.max(1, cityLoyalty(c) + e.loyalty);
+  if (e.building) {
+    const id = catastropheRemovableBuilding(c);
+    if (id) c.buildings = c.buildings.filter((b) => b !== id);
+  }
+  if (e.cityDamage) c.hp = Math.max(1, c.hp - e.cityDamage);
+  if (e.improvements) {
+    const targets = cityTerritoryTiles(c, g.tiles).filter((t) => !!t.imp && !(t.q === c.q && t.r === c.r)).slice(0, e.improvements);
+    for (const t of targets) {
+      const i = idx(t.q, t.r);
+      g.tiles[i] = { ...g.tiles[i] };
+      delete g.tiles[i].imp;
+    }
+  }
+  if (e.armyDamage) {
+    for (const u of g.units) if (u.owner === cid && isMilitary(u)) u.hp = Math.max(1, u.hp - e.armyDamage);
+  }
+  if (e.turns) {
+    const next: CatastropheDebuff = { id: def.id, remaining: e.turns, food: e.food, prod: e.prod, gold: e.goldLoss };
+    const old = c.catastrophe;
+    c.catastrophe = old ? {
+      id: def.id, remaining: Math.max(old.remaining, next.remaining),
+      food: Math.max(old.food, next.food), prod: Math.max(old.prod, next.prod), gold: Math.max(old.gold, next.gold),
+    } : next;
+  }
+  s.history = [...s.history.slice(-59), { id: def.id, civ: cid, era: p.era, turn: g.turn, choice, cityId: c.id }];
+  if (cid === g.playerCiv) g.log.unshift(def.icon + " Catastrophe — " + def.title + " : " + def.labels[choice] + ".");
+}
+
+export function aiCatastropheChoice(g: GameState, p: CatastrophePending, cid: CivId): number {
+  const civ = g.civs[cid];
+  const pay = -catastropheEffect(g, p, 0, cid).gold;
+  if (civ.gold >= pay + 20) return 0;
+  const army = g.units.filter((u) => u.owner === cid && isMilitary(u));
+  const damage = catastropheEffect(g, p, 2, cid).armyDamage;
+  if (army.length > 0 && army.every((u) => u.hp > damage + 2)) return 2;
+  if (civ.gold >= pay && civ.gold >= pay * 1.5) return 0;
+  return 1;
+}
+
+export function triggerCatastrophe(g: GameState, cid: CivId, era: number): void {
+  const s = g.catastrophes!;
+  const cs = s.civs[cid]!;
+  if (cs.done.includes(era)) return;
+  const cities = g.cities.filter((c) => c.owner === cid);
+  if (!cities.length) return;
+  const def = CATASTROPHES.find((x) => x.civ === cid && x.era === era);
+  if (!def) return;
+  const secondary = cities.filter((c) => !c.isCapital);
+  const pool = secondary.length && Math.random() < 0.65 ? secondary : cities;
+  const city = pool[Math.floor(Math.random() * pool.length)];
+  const p: CatastrophePending = { id: def.id, cityId: city.id, era, turn: g.turn };
+  cs.done.push(era);
+  delete cs.scheduled[String(era)];
+  if (isHumanCiv(g, cid)) {
+    s.pending.push({ ...p, civ: cid });
+    g.log.unshift(def.icon + " Catastrophe : " + def.title + " à " + city.name + " !");
+  } else {
+    applyCatastrophe(g, p, aiCatastropheChoice(g, p, cid), cid);
+    const msg = def.icon + " Catastrophe chez " + CIVS[cid].name + " : " + def.title + " !";
+    g.log.unshift(msg);
+    s.notices.push(msg);
+  }
+}
+
+export function updateCatastrophes(g: GameState): void {
+  const s: CatastropheState = g.catastrophes
+    ? cloneCatastrophes(g.catastrophes)
+    : { civs: {}, pending: [], history: [], notices: [] };
+  s.notices = [];
+  g.catastrophes = s;
+
+  for (const c of g.cities) {
+    if (c.catastrophe) {
+      const remaining = c.catastrophe.remaining - 1;
+      if (remaining <= 0) delete c.catastrophe;
+      else c.catastrophe = { ...c.catastrophe, remaining };
+    }
+  }
+  if (g.victory) return;
+
+  for (const cid of ALL_CIVS) {
+    const civ = g.civs[cid];
+    if (!civ.alive || !g.cities.some((c) => c.owner === cid)) continue;
+    const era = getCivEra(civ);
+    let cs = s.civs[cid];
+    if (!cs) {
+      cs = { done: [], scheduled: {}, startEra: era, eraStart: {} };
+      s.civs[cid] = cs;
+    }
+    for (let e = cs.startEra; e <= era; e++) {
+      if (cs.done.includes(e)) continue;
+      const key = String(e);
+      if (cs.scheduled[key] === undefined) {
+        cs.eraStart[key] = g.turn;
+        cs.scheduled[key] = Math.max(8, g.turn + randInt(15, 75));
+      }
+      const past = e < era;
+      const nearEnd = e === era && (eraTechCount(civ, e) >= 10 || g.turn - (cs.eraStart[key] ?? g.turn) >= 100);
+      if (g.turn >= 8 && (past || nearEnd || g.turn >= cs.scheduled[key])) triggerCatastrophe(g, cid, e);
+    }
+  }
+}
+
+export function resolveCatastrophe(prev: GameState, choice: number): GameState {
+  const p = prev.catastrophes?.pending[0];
+  if (!p || !prev.catastrophes || choice < 0 || choice > 2) return prev;
+  const c = catastropheCity(prev, p, prev.playerCiv);
+  const s = cloneCatastrophes(prev.catastrophes);
+  s.pending.shift();
+  if (!c) return { ...prev, catastrophes: s };
+  const e = catastropheEffect(prev, p, choice, prev.playerCiv);
+  if (e.gold < 0 && prev.civs[prev.playerCiv].gold < -e.gold) return prev;
+  const g: GameState = {
+    ...prev,
+    tiles: [...prev.tiles],
+    units: prev.units.map((u) => ({ ...u })),
+    cities: prev.cities.map((x) => ({ ...x, buildings: [...x.buildings], workedTiles: [...x.workedTiles] })),
+    civs: { ...prev.civs, [prev.playerCiv]: { ...prev.civs[prev.playerCiv] } },
+    catastrophes: s,
+    log: [...prev.log],
+  };
+  applyCatastrophe(g, p, choice, g.playerCiv);
+  return g;
+}
+
+export function migrateCatastrophes(g: GameState): void {
+  for (const c of g.cities) {
+    const x = c.catastrophe;
+    if (x !== undefined && (!isRecord(x) || !Number.isFinite(x.remaining) || !Number.isFinite(x.food) || !Number.isFinite(x.prod) || !Number.isFinite(x.gold))) delete c.catastrophe;
+  }
+  const s = g.catastrophes;
+  if (s === undefined) return;
+  if (!isRecord(s) || !isRecord(s.civs) || !Array.isArray(s.pending)) {
+    delete g.catastrophes;
+    return;
+  }
+  s.pending = s.pending.filter((p) => p && CATASTROPHE_MAP[p.id]);
+  if (!Array.isArray(s.history)) s.history = [];
+  if (!Array.isArray(s.notices)) s.notices = [];
+  for (const cid of ALL_CIVS) {
+    const cs = s.civs[cid];
+    if (cs && (!Array.isArray(cs.done) || !isRecord(cs.scheduled) || !isRecord(cs.eraStart) || !Number.isFinite(cs.startEra))) delete s.civs[cid];
+  }
+}
+
+
+export function migrateV10(game: GameState): void {
+  migrateCatastrophes(game);
+  for (const c of game.cities) {
+    if (typeof c.loyalty !== "number" || !Number.isFinite(c.loyalty)) c.loyalty = 100;
+    c.loyalty = Math.max(0, Math.min(100, c.loyalty));
+    if (typeof c.isCapital !== "boolean") c.isCapital = false;
+  }
+  syncCapitals(game);
+  for (const u of game.units) {
+    if (u.plannedPath !== undefined) {
+      const p = u.plannedPath;
+      const valid = Array.isArray(p) && p.every((xy, i) => Array.isArray(xy) && xy.length === 2 && Number.isInteger(xy[0]) && Number.isInteger(xy[1]) && inBounds(xy[0], xy[1])
+        && (i === 0 ? hexDist(u.q, u.r, xy[0], xy[1]) === 1 : hexDist(p[i - 1][0], p[i - 1][1], xy[0], xy[1]) === 1));
+      if (!valid || p.length === 0) clearPlannedPath(u);
+    }
+    if (u.pathKnownThreats !== undefined && !Array.isArray(u.pathKnownThreats)) u.pathKnownThreats = [];
+  }
+  const e = game.choiceEvents;
+  if (e === undefined) {
+    game.choiceEvents = initialChoiceEvents(game);
+  } else if (!isRecord(e) || !Array.isArray(e.seen) || !Array.isArray(e.followups) || !Array.isArray(e.history)
+      || !Number.isFinite(e.nextTurn) || !Number.isFinite(e.era) || !Number.isFinite(e.count)) {
+    game.choiceEvents = initialChoiceEvents(game);
+  } else {
+    if (e.pending && (!CHOICE_EVENT_MAP[e.pending.id])) e.pending = null;
+    e.followups = e.followups.filter((f) => f && CHOICE_EVENT_MAP[f.id] && Number.isFinite(f.due));
+  }
+  if (game.cityRebellionAlerts !== undefined && !Array.isArray(game.cityRebellionAlerts)) game.cityRebellionAlerts = [];
+}
+
+// ─── AI & END TURN ──────────────────────────────────────────────────────────
+
+export function transferCity(g: GameState, city: City, owner: CivId): void {
+  if (city.owner !== owner) {
+    city.isCapital = false;
+    city.loyalty = 100;
+    city.loyaltyOwner = owner;
+  }
+  city.owner = owner; city.hp = 10; city.prod = null;
+  city.founderHygiene = fb(g.civs[owner], "hygiene");
+  for (const ti of city.ownedTiles) g.tiles[ti].owner = owner;
+  g.tiles[idx(city.q, city.r)].owner = owner;
+}
+
+export function runEndTurn(prev: GameState): GameState {
+  const g: GameState = {
+    ...prev,
+    turn: prev.turn + 1,
+    tiles: prev.tiles.map((t) => ({ ...t })),
+    units: prev.units.map((u) => ({ ...u })),
+    cities: prev.cities.map((c) => ({ ...c, buildings: [...c.buildings], ownedTiles: [...c.ownedTiles], workedTiles: [...c.workedTiles], prod: c.prod ? { ...c.prod } : null })),
+    civs: Object.fromEntries(ALL_CIVS.map((id) => [id, {
+      ...prev.civs[id],
+      techs: [...prev.civs[id].techs],
+      firstTechDiscounts: [...prev.civs[id].firstTechDiscounts],
+      greatPeople: [...prev.civs[id].greatPeople],
+      diplo: Object.fromEntries(ALL_CIVS.map((o) => [o, { ...prev.civs[id].diplo[o], grievances: [...prev.civs[id].diplo[o].grievances] }])) as Record<CivId, DiploRel>,
+    }])) as Record<CivId, CivState>,
+    firstDiscovererByTech: { ...prev.firstDiscovererByTech },
+    worldWondersBuilt: { ...prev.worldWondersBuilt },
+    attackAlerts: [],
+    warAlert: null,
+    loyaltyAlert: null,
+    log: prev.log.slice(0, 30),
+    discovery: null,
+  };
+  g.darkAge = prev.darkAge
+    ? { ...prev.darkAge, triggered: [...prev.darkAge.triggered] }
+    : initialDarkAge();
+  const darkTurn = isDarkAge(g);
+  if (prev.invasions) g.invasions = { ...prev.invasions, notice: prev.invasions.notice ? { ...prev.invasions.notice } : null };
+  syncCapitals(g);
+  syncEconomy(g);
+
+  // 1. Process economy, city growth, production & research for all civs
+  for (const cid of ALL_CIVS) {
+    const civ = g.civs[cid];
+    if (!civ.alive) continue;
+    let totalSci = 0;
+    const tradeInfo = computeTradeRoutes(g, cid);
+    civ.gold += tradeInfo.totalGold;
+    const myCities = g.cities.filter((c) => c.owner === cid);
+    for (const c of myCities) {
+      const y = cityYields(c, g.tiles, civ);
+      civ.gold += y.gold;
+      totalSci += y.sci;
+      if (c.hp < c.maxHp) c.hp = Math.min(c.maxHp, c.hp + 2);
+      // Growth slowed by insufficient hygiene
+      c.food = Math.round((c.food + worldCityGrowth(g, c, y.food, civ)) * 100) / 100;
+      const need = 12 + c.pop * 7;
+      if (c.ownedTiles.length < 18) expandCityTerritory(g, c);
+      if (c.food >= need && hygienePenalty(c) < 1) {
+        c.food -= need;
+        c.pop += 1;
+        // Auto-assign new citizen if free tile available
+        if (c.workedTiles.length < Math.min(18, c.pop)) {
+          const free = c.ownedTiles.filter((ti) => !c.workedTiles.includes(ti));
+          if (free.length > 0) c.workedTiles.push(free[0]);
+        }
+      }
+      // Production queue
+      const victoryPaused = !!c.prod && c.prod.kind === "bldg" && BUILDINGS[c.prod.id]?.wonder === "victory" && !victoryWonderUnlocked(g, cid, c.prod.id);
+      if (c.prod && !victoryPaused && c.prod.kind === "bldg" && BUILDINGS[c.prod.id] && !cityMeetsBuildingCondition(c, BUILDINGS[c.prod.id], g.tiles)) {
+        const lost = BUILDINGS[c.prod.id];
+        const refund = Math.round(c.prod.progress * 1.5);
+        civ.gold += refund;
+        if (cid === g.playerCiv) g.log.unshift("⚠ " + c.name + " : chantier " + lost.name + " annulé (" + buildingCondition(lost) + "), remboursement +" + refund + " Or.");
+        c.prod = null;
+      }
+      if (c.prod && !victoryPaused) {
+        c.prod.progress += cityProduction(c, y.prod);
+        if (c.prod.kind === "project") {
+          if (c.prod.progress >= c.prod.cost) {
+            const projectId = c.prod.id;
+            const overflow = c.prod.progress - c.prod.cost;
+            completeCityProject(g, c, projectId);
+            if (cid === g.playerCiv) {
+              const nextCost = projectCost(projectId, civ);
+              c.prod = { kind: "project", id: projectId, progress: Math.min(overflow, Math.max(0, nextCost - 1)), cost: nextCost };
+            } else c.prod = null;
+          }
+        } else if (c.prod.progress >= c.prod.cost) {
+          if (c.prod.kind === "bldg") {
+            const bDef = BUILDINGS[c.prod.id];
+            if (bDef?.wonder === "world" && g.worldWondersBuilt[bDef.id]) {
+              const refund = Math.round(c.prod.progress * 1.5);
+              civ.gold += refund;
+              if (cid === g.playerCiv) g.log.unshift(`⚠ ${bDef.name} a déjà été achevée ailleurs (remboursement +${refund} Or).`);
+            } else if (!c.buildings.includes(c.prod.id)) {
+              c.buildings.push(c.prod.id);
+              if (bDef?.greatPersonId) grantGreatPerson(g, cid, bDef.greatPersonId, c);
+              if (c.prod.id === "walls") { c.maxHp += 8; c.hp += 8; }
+              applyBuildingCompletion(c, bDef);
+              if (civ.firstTechDiscounts.includes(c.prod.id)) {
+                civ.firstTechDiscounts = civ.firstTechDiscounts.filter((x) => x !== c.prod!.id);
+              }
+              if (bDef?.wonder === "world") {
+                g.worldWondersBuilt[bDef.id] = cid;
+                // Annule les chantiers concurrents avec remboursement partiel
+                for (const other of g.cities) {
+                  if (other.id !== c.id && other.prod?.kind === "bldg" && other.prod.id === bDef.id) {
+                    const ref = Math.round(other.prod.progress * 1.5);
+                    g.civs[other.owner].gold += ref;
+                    if (other.owner === g.playerCiv) g.log.unshift(`⚠ Chantier ${bDef.name} à ${other.name} annulé (+${ref} Or remboursés).`);
+                    other.prod = null;
+                  }
+                }
+                if (bDef.id === "w_alexandria") {
+                  const freeT = nextResearch(civ);
+                  if (freeT) { civ.techs.push(freeT.id); recordFreeTech(g, cid, freeT); if (civ.currentTech && !canResearch(civ, TECH_MAP[civ.currentTech])) civ.currentTech = nextResearch(civ)?.id ?? null; }
+                }
+                const msg = `${CIVS[cid].name} achève la Merveille mondiale : ${bDef.name} (${bDef.desc}) !`;
+                g.discovery = { title: `🏛 Merveille mondiale : ${bDef.name} !`, body: msg };
+                g.log.unshift(`🏛 ${msg}`);
+              } else if (cid === g.playerCiv) {
+                g.log.unshift(`🏗 ${c.name} termine : ${bDef.name}.`);
+              }
+            }
+          } else {
+            const uDef = UNITS[c.prod.id];
+            if (c.prod.id === "settler" && c.pop >= 2) {
+              c.pop -= 1;
+              if (c.workedTiles.length > c.pop) c.workedTiles = c.workedTiles.slice(0, c.pop);
+            }
+            // Spawn on city or neighbor
+            let sq = c.q, sr = c.r;
+            if (uDef.naval) {
+              const sea = neighbors(c.q, c.r).find(([nq, nr]) => TERRAINS[g.tiles[idx(nq, nr)].terrain].water && !g.units.some((u) => u.q === nq && u.r === nr));
+              if (sea) { sq = sea[0]; sr = sea[1]; }
+            } else if (g.units.some((u) => u.q === sq && u.r === sr)) {
+              const free = neighbors(c.q, c.r).find(([nq, nr]) => !TERRAINS[g.tiles[idx(nq, nr)].terrain].water && !TERRAINS[g.tiles[idx(nq, nr)].terrain].impassable && !g.units.some((u) => u.q === nq && u.r === nr));
+              if (free) { sq = free[0]; sr = free[1]; }
+            }
+            g.units.push(createUnit(c.prod.id, cid, sq, sr, civ, c, g));
+            if (cid === g.playerCiv) g.log.unshift(`⚔ ${c.name} recrute : ${uDef.name}.`);
+          }
+          c.prod = null;
+        }
+      }
+    }
+    const buildingsCost = civBuildingUpkeep(g, cid);
+    if (buildingsCost > 0) {
+      if (civ.gold + 0.000001 < buildingsCost && cid === g.playerCiv) {
+        g.loyaltyAlert = "⚠ Trésor insuffisant pour payer l'entretien des bâtiments (" + fmtGold(buildingsCost) + " Or/tour).";
+        g.log.unshift(g.loyaltyAlert);
+      }
+      civ.gold = Math.max(0, roundGold(civ.gold - buildingsCost));
+    }
+    payMilitaryUpkeep(g, cid);
+
+    // Research
+    if (civ.currentTech && !canResearch(civ, TECH_MAP[civ.currentTech])) civ.currentTech = nextResearch(civ)?.id ?? null;
+    if (civ.currentTech) {
+      civ.techProgress = Math.round((civ.techProgress + researchRate(totalSci, TECH_MAP[civ.currentTech])) * 100) / 100;
+      const td = TECH_MAP[civ.currentTech];
+      if (td && civ.techProgress >= td.cost) {
+        civ.techs.push(td.id);
+        civ.techProgress -= td.cost;
+        let firstMsg = "";
+        if (!g.firstDiscovererByTech[td.id]) {
+          g.firstDiscovererByTech[td.id] = cid;
+          const unlocked = Object.values(BUILDINGS).filter((b) => b.tech === td.id && (!b.civ || b.civ === cid) && !b.wonder && !b.v11);
+          if (td.greatPersonId) grantGreatPerson(g, cid, td.greatPersonId);
+          if (unlocked.length > 0) {
+            if (!civ.firstTechDiscounts.includes(unlocked[0].id)) civ.firstTechDiscounts.push(unlocked[0].id);
+            firstMsg = `Premier découvreur ! -50 % de Production sur votre premier ${unlocked[0].name}.`;
+          } else {
+            civ.gold += 40;
+            firstMsg = "Premier découvreur ! +40 Or de récompense immédiate.";
+          }
+          if (td.greatPersonId) firstMsg += ` Personnage illustre : ${GREAT_PEOPLE[td.greatPersonId].name}.`;
+          if (cid === g.playerCiv) {
+            g.discovery = { title: `🏆 Premier découvreur : ${td.name} !`, body: firstMsg };
+          }
+        }
+        if (cid === g.playerCiv) g.log.unshift(`🔬 Technologie découverte : ${td.name} (${td.desc}).${firstMsg ? " " + firstMsg : ""}`);
+        syncEras(g);
+        const nextT = nextResearch(civ);
+        civ.currentTech = nextT ? nextT.id : null;
+      }
+    }
+  }
+
+  // 2. Refresh all unit moves (les unités fortifiées restent en garde jusqu'à réactivation)
+  for (const u of g.units) {
+    applyLogistics(g, u);
+    u.acted = false;
+    u.skipped = false;
+    if (!Number.isFinite(u.maxMoves) || u.maxMoves < 1) u.maxMoves = Math.max(1, UNITS[u.type]?.mov ?? 1);
+    u.moves = u.fortified ? 0 : u.maxMoves;
+  }
+
+  // 3. AI Turn + Diplomacy evaluation
+  for (const cid of ALL_CIVS) {
+    if (isHumanCiv(g, cid) || !g.civs[cid].alive) continue;
+    const ai = g.civs[cid];
+    const aiDef = CIVS[cid];
+    // Found city with settler
+    for (const u of g.units.filter((x) => x.owner === cid && x.type === "settler")) {
+      const tooClose = g.cities.some((c) => hexDist(c.q, c.r, u.q, u.r) <= 3);
+      const here = g.tiles[idx(u.q, u.r)];
+      if (!tooClose && !TERRAINS[here.terrain].water) foundCity(g, cid, u.q, u.r, u.id);
+      else {
+        const steps = neighbors(u.q, u.r).filter(([nq, nr]) => {
+          const t = g.tiles[idx(nq, nr)];
+          return canEnterTile(u, t, g) && (!TERRAINS[t.terrain].water || TERRAINS[here.terrain].water)
+            && !g.units.some((o) => o.q === nq && o.r === nr) && !g.cities.some((c) => c.q === nq && c.r === nr)
+            && (!t.owner || t.owner === cid);
+        });
+        const score = ([nq, nr]: [number, number]) => Math.min(4, ...g.cities.map((c) => hexDist(c.q, c.r, nq, nr))) + (TERRAINS[g.tiles[idx(nq, nr)].terrain].water ? -1 : 0) + Math.random() * 0.4;
+        steps.sort((a, b) => score(b) - score(a));
+        if (steps.length) {
+          [u.q, u.r] = steps[0];
+          const t = g.tiles[idx(u.q, u.r)];
+          if (t.poi === "ruin" || t.poi === "atlantis") triggerPoi(g, u, t);
+        }
+      }
+    }
+    // AI great people walk toward a friendly city or army and merge
+    for (const gp of g.units.filter((x) => x.owner === cid && x.type === "great_person")) {
+      const p = GREAT_PEOPLE[gp.greatPersonId ?? ""];
+      if (!p) continue;
+      for (let step = 0; step <= 3; step++) {
+        const army = p.canMergeArmy ? g.units.find((x) => x.owner === cid && isMilitary(x) && !x.mergedGreatPeople?.length && hexDist(gp.q, gp.r, x.q, x.r) <= 1) : undefined;
+        if (army && fuseGreatPerson(g, gp.id, "army", army.id)) break;
+        const city = g.cities.find((c) => c.owner === cid && hexDist(gp.q, gp.r, c.q, c.r) <= 1);
+        if (city && fuseGreatPerson(g, gp.id, "city", city.id)) break;
+        if (step === 3) break;
+        const targets: { q: number; r: number }[] = g.cities.filter((c) => c.owner === cid);
+        if (!targets.length) break;
+        const target = [...targets].sort((a, b) => hexDist(gp.q, gp.r, a.q, a.r) - hexDist(gp.q, gp.r, b.q, b.r))[0];
+        const options = neighbors(gp.q, gp.r).filter(([q, r]) => canEnterTile(gp, g.tiles[idx(q, r)], g) && !g.units.some((o) => o.q === q && o.r === r)
+          && !g.cities.some((c) => c.q === q && c.r === r && c.owner !== cid));
+        options.sort((a, b) => hexDist(a[0], a[1], target.q, target.r) - hexDist(b[0], b[1], target.q, target.r));
+        if (!options.length) break;
+        [gp.q, gp.r] = options[0];
+      }
+    }
+    {
+      const gross = g.cities.filter((x) => x.owner === cid).reduce((a, x) => a + cityYields(x, g.tiles, ai).gold, 0) + computeTradeRoutes(g, cid).totalGold;
+      const net = gross - civBuildingUpkeep(g, cid) - militaryUpkeep(g, cid).total;
+      if (net < 0 && ai.gold < 40) {
+        for (const c of g.cities.filter((x) => x.owner === cid)) {
+          if (c.prod?.kind === "bldg") {
+            const b = BUILDINGS[c.prod.id];
+            if (b && buildingUpkeep(b) > 0 && (b.gold ?? 0) <= buildingUpkeep(b) && !((b.hygiene ?? 0) > 0 && c.pop >= cityHygiene(c))) {
+              const fiscal = Object.values(BUILDINGS).find((x) => !x.wonder && (!x.civ || x.civ === cid) && (!x.tech || ai.techs.includes(x.tech))
+                && (!x.coastal || isCityCoastal(c, g.tiles)) && !buildingRequirementIssue(c, x, g.tiles, ai) && !c.buildings.includes(x.id) && (x.gold ?? 0) > buildingUpkeep(x));
+              if (fiscal) c.prod = { kind: "bldg", id: fiscal.id, progress: Math.min(c.prod.progress, effectiveProdCost("bldg", fiscal.id, ai) - 1), cost: effectiveProdCost("bldg", fiscal.id, ai) };
+              else {
+                c.prod = null;
+                ai.gold += Math.max(5, Math.ceil(-net));
+              }
+            }
+          }
+        }
+      }
+    }
+    for (const c of g.cities.filter((x) => x.owner === cid && !x.prod)) {
+      const myUnits = g.units.filter((u) => u.owner === cid && !UNITS[u.type].civil).length;
+      const up = militaryUpkeep(g, cid);
+      const income = g.cities.filter((x) => x.owner === cid).reduce((a, x) => a + cityYields(x, g.tiles, ai).gold, 0) + computeTradeRoutes(g, cid).totalGold - civBuildingUpkeep(g, cid);
+      const queuedMilitary = g.cities.filter((x) => x.owner === cid && x.prod?.kind === "unit" && !UNITS[x.prod.id].civil).length;
+      const desiredArmy = Math.max(1, up.cap);
+      const canRecruit = myUnits + queuedMilitary < desiredArmy && (ai.gold >= 20 || up.total < income);
+      const hygieneBuilding = c.pop >= cityHygiene(c) - 1 ? Object.values(BUILDINGS).find((b) => (b.hygiene ?? 0) > 0 && !buildingRequirementIssue(c, b, g.tiles, ai) && !b.wonder && (!b.civ || b.civ === cid) && (!b.tech || ai.techs.includes(b.tech)) && !c.buildings.includes(b.id)) : undefined;
+      const wonder = myUnits >= 1 && c.isCapital ? Object.values(BUILDINGS).find((b) => b.wonder && b.wonder !== "victory" && (!b.civ || b.civ === cid)
+        && (!b.tech || ai.techs.includes(b.tech)) && (b.era ?? 1) <= getCivEra(ai)
+        && (b.wonder !== "national" || (b.era === getCivEra(ai) && !g.cities.some((o) => o.owner === cid && o.buildings.includes(b.id))))
+        && (b.wonder !== "world" || !g.worldWondersBuilt[b.id]) && (!b.coastal || isCityCoastal(c, g.tiles)) && !c.buildings.includes(b.id)) : undefined;
+      const aiNet = income - up.total;
+      const queuedUpkeep = g.cities.filter((x) => x.owner === cid && x.prod?.kind === "bldg").reduce((a, x) => a + buildingUpkeep(BUILDINGS[x.prod!.id]), 0);
+      const strained = (aiNet - queuedUpkeep < 0 && ai.gold < 150) || (ai.gold < 15 && aiNet - queuedUpkeep <= 0);
+      const fiscalBuilding = Object.values(BUILDINGS).find((x) => !x.wonder && (!x.civ || x.civ === cid) && (!x.tech || ai.techs.includes(x.tech))
+        && (!x.coastal || isCityCoastal(c, g.tiles)) && !buildingRequirementIssue(c, x, g.tiles, ai) && !c.buildings.includes(x.id) && (x.gold ?? 0) > buildingUpkeep(x));
+      const needsGarrison = !c.isCapital && !hasFortifiedGarrison(g, c) && !g.units.some((u) => u.owner === cid && u.q === c.q && u.r === c.r && isMilitary(u));
+      if (needsGarrison && cityLoyalty(c) <= 70) {
+        c.prod = { kind: "unit", id: "warrior", progress: 0, cost: effectiveProdCost("unit", "warrior", ai) };
+      } else if (strained && !(hygieneBuilding && c.pop > cityHygiene(c))) {
+        if (fiscalBuilding) c.prod = { kind: "bldg", id: fiscalBuilding.id, progress: 0, cost: effectiveProdCost("bldg", fiscalBuilding.id, ai) };
+        else if (needsGarrison) c.prod = { kind: "unit", id: "warrior", progress: 0, cost: effectiveProdCost("unit", "warrior", ai) };
+        else c.prod = { kind: "project", id: "project_fair", progress: 0, cost: projectCost("project_fair", ai) };
+      } else if (hygieneBuilding) {
+        c.prod = { kind: "bldg", id: hygieneBuilding.id, progress: 0, cost: effectiveProdCost("bldg", hygieneBuilding.id, ai) };
+      } else if (wonder && (g.turn % 3 === 0)) {
+        c.prod = { kind: "bldg", id: wonder.id, progress: 0, cost: effectiveProdCost("bldg", wonder.id, ai) };
+      } else if (canRecruit) {
+        const advanced = cid === "vandals" ? "vandal_raider" : ai.techs.includes("iron") ? aiDef.uniqueUnit : ai.techs.includes("bronze") ? "spearman" : "warrior";
+        const uid = ai.gold >= 60 && up.total + 1 < income * 0.5 ? advanced : "warrior";
+        c.prod = { kind: "unit", id: uid, progress: 0, cost: effectiveProdCost("unit", uid, ai) };
+      } else if (!c.buildings.includes("granary") && ai.techs.includes("agriculture")) {
+        c.prod = { kind: "bldg", id: "granary", progress: 0, cost: effectiveProdCost("bldg", "granary", ai) };
+      } else if (c.pop >= 3 && g.cities.filter((x) => x.owner === cid).length < 4 && !g.units.some((x) => x.owner === cid && x.type === "settler") && !g.cities.some((x) => x.owner === cid && x.prod?.kind === "unit" && x.prod.id === "settler")) {
+        c.prod = { kind: "unit", id: "settler", progress: 0, cost: 30 };
+      } else {
+        const options = Object.values(BUILDINGS).filter((x) => !x.wonder && (!x.civ || x.civ === cid) && (!x.tech || ai.techs.includes(x.tech)) && !buildingRequirementIssue(c, x, g.tiles, ai) && !c.buildings.includes(x.id));
+        const oldOptions = options.filter((x) => !x.v11);
+        const newOptions = options.filter((x) => x.v11);
+        const b = newOptions.length > 0 && (oldOptions.length === 0 || (g.turn + c.buildings.length) % 2 === 0)
+          ? newOptions[(g.turn + c.q + c.r) % newOptions.length]
+          : oldOptions[0];
+        if (b) c.prod = { kind: "bldg", id: b.id, progress: 0, cost: effectiveProdCost("bldg", b.id, ai) };
+        else {
+          const projectId = !c.isCapital && cityLoyalty(c) < 70 ? "project_games" : aiNet <= 2 || ai.gold < 100 ? "project_fair" : ai.currentTech ? "project_science" : "project_drills";
+          c.prod = { kind: "project", id: projectId, progress: 0, cost: projectCost(projectId, ai) };
+        }
+      }
+    }
+    // Diplomatic evaluation vs player
+    const rel = g.civs[g.playerCiv].diplo[cid];
+    if (rel.met && rel.status !== "war") {
+      const troopsNear = g.units.filter((u) => u.owner === g.playerCiv && !UNITS[u.type].civil &&
+        g.cities.some((c) => c.owner === cid && hexDist(c.q, c.r, u.q, u.r) <= 3)).length;
+      if (troopsNear >= 2) {
+        rel.tension = Math.min(100, rel.tension + 15);
+        if (!rel.grievances.includes("Troupes massées près de leurs frontières")) rel.grievances.push("Troupes massées près de leurs frontières");
+      }
+      if (aiDef.personality === "aggressive" && g.turn > 8) rel.tension = Math.min(100, rel.tension + 1);
+      if (rel.tension >= 45 && rel.status === "peace") rel.status = "tense";
+      const warThreshold = aiDef.personality === "aggressive" ? 55 : aiDef.personality === "expansionist" ? 75 : 90;
+      if (rel.tension >= warThreshold) {
+        rel.status = "war";
+        ai.diplo[g.playerCiv].status = "war";
+        const reason = rel.grievances[0] ?? (aiDef.personality === "aggressive"
+          ? "Leur tempérament belliqueux les pousse à envahir vos terres !"
+          : "Leurs ambitions territoriales se heurtent à votre expansion.");
+        g.warAlert = { civId: cid, leaderName: aiDef.leaders.find((l) => l.id === ai.leaderId)?.name ?? aiDef.name, reason };
+        g.log.unshift(`🔥 GUERRE ! ${aiDef.name} vous déclare la guerre : ${reason}`);
+      }
+    }
+    manageAIGarrisons(g, cid);
+    // AI military movement / combat
+    const atWarWithPlayer = g.civs[g.playerCiv].diplo[cid].status === "war";
+    for (const u of g.units.filter((x) => x.owner === cid && !UNITS[x.type].civil && !UNITS[x.type].naval)) {
+      if (u.aiGarrisonTurn === g.turn) continue;
+      const targets = g.units.filter((t) => t.owner !== cid && (t.owner !== g.playerCiv || atWarWithPlayer));
+      const adjEnemy = targets.find((t) => hexDist(u.q, u.r, t.q, t.r) <= UNITS[u.type].range);
+      if (adjEnemy) {
+        const atkS = unitStats(u, g).atk;
+        const defS = unitStats(adjEnemy, g).def;
+        const dmg = Math.max(2, Math.round(atkS * 1.6 - defS * 0.6));
+        adjEnemy.hp -= dmg;
+        if (adjEnemy.plannedPath?.length) cancelPlannedPath(g, adjEnemy, "unité attaquée");
+        const destroyed = adjEnemy.hp <= 0;
+        if (adjEnemy.owner === g.playerCiv) {
+          g.attackAlerts.push({
+            attackerCiv: cid, attackerName: UNITS[u.type].name,
+            targetName: UNITS[adjEnemy.type].name, targetKind: "unit",
+            dmg, destroyed, q: adjEnemy.q, r: adjEnemy.r,
+          });
+          g.log.unshift(`🚨 ${CIVS[cid].name} (${UNITS[u.type].name}) attaque votre ${UNITS[adjEnemy.type].name} (-${dmg} PV${destroyed ? ", DÉTRUITE" : ""}) !`);
+        }
+        if (destroyed) g.units = g.units.filter((x) => x.id !== adjEnemy.id);
+        continue;
+      }
+      if (u.fortified) continue;
+      if (cid === "vandals") {
+        const otherCity = g.cities.find((c) => c.owner !== cid && c.owner !== g.playerCiv && ai.diplo[c.owner].status === "war" && hexDist(u.q, u.r, c.q, c.r) <= 1);
+        if (otherCity) {
+          otherCity.hp -= Math.max(2, Math.round(unitStats(u, g).atk * 1.5 - cityYields(otherCity, g.tiles, g.civs[otherCity.owner]).def * 0.45));
+          if (otherCity.hp <= 0) transferCity(g, otherCity, cid);
+          continue;
+        }
+      }
+      if (atWarWithPlayer) {
+        const adjCity = g.cities.find((c) => c.owner === g.playerCiv && hexDist(u.q, u.r, c.q, c.r) <= UNITS[u.type].range);
+        if (adjCity) {
+          const atkS = unitStats(u, g).atk;
+          const cDef = cityYields(adjCity, g.tiles, g.civs[g.playerCiv]).def;
+          const dmg = Math.max(2, Math.round(atkS * 1.5 - cDef * 0.45));
+          adjCity.hp -= dmg;
+          const captured = adjCity.hp <= 0;
+          if (captured) {
+            adjCity.owner = cid; adjCity.hp = 10; adjCity.founderHygiene = fb(g.civs[cid], "hygiene");
+            for (const oti of adjCity.ownedTiles) g.tiles[oti].owner = cid;
+            g.tiles[idx(adjCity.q, adjCity.r)].owner = cid;
+          }
+          g.attackAlerts.push({
+            attackerCiv: cid, attackerName: UNITS[u.type].name,
+            targetName: adjCity.name, targetKind: "city",
+            dmg, destroyed: captured, q: adjCity.q, r: adjCity.r,
+          });
+          g.log.unshift(`🚨 ${CIVS[cid].name} assiège ${adjCity.name} (-${dmg} PV${captured ? ", CAPTURÉE !" : ""}) !`);
+          continue;
+        }
+      }
+      const nbs = neighbors(u.q, u.r).filter(([nq, nr]) => {
+        const t = g.tiles[idx(nq, nr)];
+        return canEnterTile(u, t, g) && (!TERRAINS[t.terrain].water || atWarWithPlayer || TERRAINS[g.tiles[idx(u.q, u.r)].terrain].water || Math.random() < 0.08)
+          && canPassUnits(g, u, nq, nr) && !g.cities.some((c) => c.q === nq && c.r === nr && c.owner !== cid);
+      });
+      if (nbs.length > 0) {
+        let pick = nbs[Math.floor(Math.random() * nbs.length)];
+        if (atWarWithPlayer) {
+          const pCity = g.cities.find((c) => c.owner === g.playerCiv);
+          if (pCity) pick = [...nbs].sort((a, b) => hexDist(a[0], a[1], pCity.q, pCity.r) - hexDist(b[0], b[1], pCity.q, pCity.r))[0];
+        }
+        u.q = pick[0]; u.r = pick[1];
+        const aiPoi = g.tiles[idx(u.q, u.r)].poi;
+        if (aiPoi === "ruin" || aiPoi === "atlantis") triggerPoi(g, u, g.tiles[idx(u.q, u.r)]);
+      }
+    }
+  }
+
+  // 3b. Barbarian camps spawn & patrol/attack
+  const barbUnits = g.units.filter((u) => u.owner === "barbarian");
+  const barbCap = isInvasion(g) ? INVASION_BARB_CAP : darkTurn ? DARK_AGE_BARB_CAP : NORMAL_BARB_CAP;
+  if (g.turn >= 3 && g.turn % 15 === 3 && barbUnits.length < barbCap) {
+    const camps = g.tiles.filter((t) => t.poi === "barb_camp");
+    for (let i = camps.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [camps[i], camps[j]] = [camps[j], camps[i]];
+    }
+    for (const camp of camps) {
+      if (g.units.filter((u) => u.owner === "barbarian").length >= barbCap) break;
+      const spot = neighbors(camp.q, camp.r).find(([nq, nr]) => {
+        const td = TERRAINS[g.tiles[idx(nq, nr)].terrain];
+        return !td.water && !td.impassable && !g.units.some((u) => u.q === nq && u.r === nr) && !g.cities.some((c) => c.q === nq && c.r === nr);
+      });
+      if (spot) {
+        g.units.push({ id: nextId("b"), type: "barb_warrior", owner: "barbarian", q: spot[0], r: spot[1], hp: 10, maxHp: 10, moves: 1, maxMoves: 1, atkBonus: 0, kills: 0, ruinsFound: 0, loyalty: 100 });
+      }
+    }
+  }
+  if (darkTurn && g.darkAge && g.darkAge.remaining % 2 === 0) spawnDarkAgeHorde(g);
+  const barbSiegeDamage = new Map<string, number>();
+  let eliteOccupied: Set<number> | null = null;
+  for (const bu of g.units.filter((u) => u.owner === "barbarian")) {
+    if (bu.owner !== "barbarian" || bu.rebelTurn === g.turn) continue;
+    const siege = g.cities.find((c) => hexDist(bu.q, bu.r, c.q, c.r) <= 1);
+    if (siege && g.turn >= 8) {
+      const rawDmg = Math.max(3, Math.round(unitStats(bu, g).atk * 1.5 - cityYields(siege, g.tiles, g.civs[siege.owner]).def * 0.35));
+      const siegeLimit = isEliteBarbarian(bu) ? 14 : g.turn < 30 ? 6 : 9;
+      const dmg = Math.min(rawDmg, Math.max(0, siegeLimit - (barbSiegeDamage.get(siege.id) ?? 0)));
+      if (dmg === 0) continue;
+      barbSiegeDamage.set(siege.id, (barbSiegeDamage.get(siege.id) ?? 0) + dmg);
+      const victim = siege.owner;
+      siege.hp -= dmg;
+      const captured = siege.hp <= 0;
+      if (victim === g.playerCiv) {
+        g.attackAlerts.push({ attackerCiv: "barbarian", attackerName: UNITS[bu.type].name, targetName: siege.name, targetKind: "city", dmg, destroyed: captured, q: siege.q, r: siege.r });
+      }
+      if (captured) {
+        transferCity(g, siege, "vandals");
+        const v = g.civs.vandals;
+        if (!v.alive) {
+          v.alive = true;
+          v.techs = [...g.civs[victim].techs];
+          v.currentTech = nextResearch(v)?.id ?? null;
+          v.spec = "war";
+          // Les Vandales héritent des ères sans remporter rétroactivement la course d'ère.
+          for (let e = 2; e <= getCivEra(v); e++) if (!(g.eraRace[e] ?? []).includes("vandals")) g.eraRace = { ...g.eraRace, [e]: [...(g.eraRace[e] ?? []), "vandals"] };
+          siege.isCapital = true;
+          for (const other of g.units) {
+            if (other.owner === "barbarian" && (other.id === bu.id || hexDist(other.q, other.r, siege.q, siege.r) <= 8)) {
+              other.owner = "vandals"; if (!isEliteBarbarian(other)) other.type = "vandal_raider";
+            }
+          }
+          for (const cid of CIV_IDS) {
+            v.diplo[cid] = { met: cid === victim || cid === g.playerCiv, status: cid === victim ? "war" : "peace", tension: cid === victim ? 100 : 35, grievances: cid === victim ? ["Conquête barbare"] : [] };
+            g.civs[cid].diplo.vandals = { met: cid === victim || cid === g.playerCiv, status: cid === victim ? "war" : "peace", tension: cid === victim ? 100 : 35, grievances: cid === victim ? ["Conquête barbare"] : [] };
+          }
+          g.discovery = { title: "⚔ Naissance du Royaume Vandale", body: `Après la prise de ${siege.name}, les Barbares fondent le Royaume Vandale, dirigé par Genséric. Cette nouvelle civilisation est agressive.` };
+          g.log.unshift(`⚔ Les Barbares prennent ${siege.name} et fondent le Royaume Vandale (Genséric) !`);
+          if (victim === g.playerCiv) g.warAlert = { civId: "vandals", leaderName: "Genséric", reason: `Les Barbares ont capturé ${siege.name} et fondé le Royaume Vandale.` };
+          syncEraRace(g);
+        } else {
+          if (isEliteBarbarian(bu)) {
+            for (const other of g.units) {
+              if (other.owner === "barbarian" && isEliteBarbarian(other) && (other.id === bu.id || hexDist(other.q, other.r, siege.q, siege.r) <= 2)) other.owner = "vandals";
+            }
+          }
+          g.log.unshift(`⚔ Le Royaume Vandale s'empare de ${siege.name}.`);
+        }
+      }
+      continue;
+    }
+    const adj = g.turn <= 2 ? undefined : g.units.find((t) => t.owner !== "barbarian" && hexDist(bu.q, bu.r, t.q, t.r) <= 1 && !(g.turn <= 4 && t.type === "settler"));
+    if (adj) {
+      const dmg = Math.max(2, Math.round(unitStats(bu, g).atk * 1.5 - unitStats(adj, g).def * 0.6));
+      adj.hp -= dmg;
+      if (adj.plannedPath?.length) cancelPlannedPath(g, adj, "unité attaquée");
+      const destroyed = adj.hp <= 0;
+      if (adj.owner === g.playerCiv) {
+        g.attackAlerts.push({ attackerCiv: "barbarian", attackerName: UNITS[bu.type].name, targetName: UNITS[adj.type].name, targetKind: "unit", dmg, destroyed, q: adj.q, r: adj.r });
+        g.log.unshift(`💀 Un ${UNITS[bu.type].name} attaque votre ${UNITS[adj.type].name} (-${dmg} PV${destroyed ? ", DÉTRUITE" : ""}) !`);
+      }
+      if (destroyed) g.units = g.units.filter((x) => x.id !== adj.id);
+      continue;
+    }
+    if (isEliteBarbarian(bu)) {
+      if (!eliteOccupied) {
+        eliteOccupied = new Set<number>(g.units.map((u) => idx(u.q, u.r)));
+        for (const c of g.cities) eliteOccupied.add(idx(c.q, c.r));
+      }
+      let target: { q: number; r: number } | undefined;
+      let best = 11;
+      for (const c of g.cities) {
+        if (c.owner === "vandals") continue;
+        const d = hexDist(bu.q, bu.r, c.q, c.r);
+        if (d < best) { best = d; target = c; }
+      }
+      for (const o of g.units) {
+        if (o.owner === "barbarian" || o.owner === "vandals") continue;
+        const d = hexDist(bu.q, bu.r, o.q, o.r);
+        if (d <= 3 && d < best) { best = d; target = o; }
+      }
+      // Une partie des hordes avance plus lentement, ce qui laisse le temps d'organiser la défense.
+      const aggressive = (Number(bu.id.split("_").pop()) || 0) % 2 === 0;
+      const steps = aggressive ? UNITS[bu.type].mov : 1;
+      for (let step = 0; step < steps; step++) {
+        const options = neighbors(bu.q, bu.r).filter(([nq, nr]) => {
+          const i = idx(nq, nr), td = TERRAINS[g.tiles[i].terrain];
+          return !td.water && !td.impassable && !eliteOccupied!.has(i) && !isAtlantis(nq, nr);
+        });
+        if (!options.length) break;
+        let pick = options[Math.floor(Math.random() * options.length)];
+        if (target) {
+          const tg = target;
+          let distance = hexDist(bu.q, bu.r, tg.q, tg.r);
+          let improved = false;
+          for (const p of options) {
+            const d = hexDist(p[0], p[1], tg.q, tg.r);
+            if (d < distance) { distance = d; pick = p; improved = true; }
+          }
+          if (!improved && step > 0) break;
+        }
+        eliteOccupied.delete(idx(bu.q, bu.r));
+        bu.q = pick[0]; bu.r = pick[1];
+        eliteOccupied.add(idx(bu.q, bu.r));
+        if (target && hexDist(bu.q, bu.r, target.q, target.r) <= 1) break;
+        if (!target) break;
+      }
+      continue;
+    }
+    const nbs = neighbors(bu.q, bu.r).filter(([nq, nr]) => {
+      const td = TERRAINS[g.tiles[idx(nq, nr)].terrain];
+      return !td.water && !td.impassable && !g.units.some((o) => o.q === nq && o.r === nr) && !g.cities.some((c) => c.q === nq && c.r === nr);
+    });
+    if (nbs.length > 0) {
+      let pick = nbs[Math.floor(Math.random() * nbs.length)];
+      const raider = (Number(bu.id.split("_").pop()) || 0) % 3 === 0;
+      if (raider && g.turn >= 3 && (darkTurn ? g.turn % 2 === 0 : g.turn % 3 === 0)) {
+        let target: { q: number; r: number } | undefined;
+        let best = darkTurn ? 7 : 8;
+        for (const c of g.cities) {
+          const d = hexDist(bu.q, bu.r, c.q, c.r);
+          if (d < best) { best = d; target = c; }
+        }
+        for (const o of g.units) {
+          if (o.owner === "barbarian" || (g.turn <= 4 && o.type === "settler")) continue;
+          const d = hexDist(bu.q, bu.r, o.q, o.r);
+          if (d <= 4 && d < best) { best = d; target = o; }
+        }
+        if (target) {
+          const tg = target;
+          pick = [...nbs].sort((a, b) => hexDist(a[0], a[1], tg.q, tg.r) - hexDist(b[0], b[1], tg.q, tg.r))[0];
+        }
+      }
+      if (eliteOccupied) eliteOccupied.delete(idx(bu.q, bu.r));
+      bu.q = pick[0]; bu.r = pick[1];
+      if (eliteOccupied) eliteOccupied.add(idx(bu.q, bu.r));
+    }
+  }
+
+  syncGreatPeople(g);
+  updateCityLoyalty(g);
+  syncEconomy(g);
+  g.fog = recomputeFog(g);
+  for (const u of g.units) {
+    if (!u.plannedPath?.length) continue;
+    const before = prev.units.find((o) => o.id === u.id);
+    if (before && (u.hp < before.hp || u.owner !== before.owner)) {
+      cancelPlannedPath(g, u, "unité attaquée");
+      continue;
+    }
+    advancePlannedPath(g, u);
+  }
+
+  // 4. Update alive flags & victory/defeat
+  for (const cid of ALL_CIVS) {
+    const hasCity = g.cities.some((c) => c.owner === cid);
+    const hasSettler = g.units.some((u) => u.owner === cid && u.type === "settler");
+    g.civs[cid].alive = hasCity || hasSettler;
+  }
+  syncEraRace(g);
+  const pCities = g.cities.filter((c) => c.owner === g.playerCiv);
+  if (!g.humanCivs && !g.civs[g.playerCiv].alive) {
+    g.victory = "loss";
+    g.victoryMsg = "Votre civilisation n'a plus ni ville ni Colon. L'Histoire vous oublie...";
+  }
+
+  g.fog = recomputeFog(g);
+  if (!g.victory) checkVictory(g);
+  checkMeetings(g);
+  updateDarkAge(g, darkTurn);
+  updateInvasions(g, darkTurn && !isDarkAge(g));
+  updateChoiceEvents(g);
+  updateCatastrophes(g);
+  if (g.attackAlerts.length > 1) {
+    const grouped: AttackAlert[] = [];
+    for (const a of g.attackAlerts) {
+      const same = grouped.find((p) => p.attackerCiv === a.attackerCiv && p.attackerName === a.attackerName && p.targetKind === a.targetKind && p.targetName === a.targetName && p.q === a.q && p.r === a.r);
+      if (same) { same.dmg += a.dmg; same.destroyed = same.destroyed || a.destroyed; }
+      else grouped.push({ ...a });
+    }
+    g.attackAlerts = grouped;
+  }
+  return g;
+}
+
+// ─── MULTIPLAYER ENGINE HELPERS ─────────────────────────────────────────────
+export function isHumanCiv(g: GameState, cid: CivId): boolean {
+  return g.humanCivs ? g.humanCivs.includes(cid) : cid === g.playerCiv;
+}
+
+export function recomputeFogForCiv(g: GameState, cid: CivId, prevFog?: FogState[]): FogState[] {
+  const base = prevFog && prevFog.length === MAP_W * MAP_H ? prevFog : new Array<FogState>(MAP_W * MAP_H).fill(0);
+  const fog: FogState[] = base.map((f) => (f === 2 ? 1 : f));
+  const reveal = (cq: number, cr: number, rad: number) => {
+    for (let r = Math.max(0, cr - rad); r <= Math.min(MAP_H - 1, cr + rad); r++) {
+      for (let q = Math.max(0, cq - rad); q <= Math.min(MAP_W - 1, cq + rad); q++) {
+        if (hexDist(cq, cr, q, r) <= rad) fog[idx(q, r)] = 2;
+      }
+    }
+  };
+  for (const u of g.units) {
+    if (u.owner === cid) {
+      reveal(u.q, u.r, (UNITS[u.type].naval ? 3 : 2) + (isDiscoverer(u) ? 1 : 0) + (g.civs[cid].spec === "explore" ? 1 : 0));
+    }
+  }
+  for (const c of g.cities) {
+    if (c.owner === cid) {
+      reveal(c.q, c.r, 3 + c.buildings.reduce((a, id) => a + (BUILDINGS[id]?.vision ?? 0), 0));
+    }
+  }
+  return fog;
+}
+
+export function checkMeetingsForCiv(g: GameState, cid: CivId, fog: FogState[]): void {
+  const p = g.civs[cid];
+  if (!p || !p.alive) return;
+  for (const other of ALL_CIVS) {
+    if (other === cid || !g.civs[other].alive || p.diplo[other].met) continue;
+    const seen =
+      g.units.some((u) => u.owner === other && fog[idx(u.q, u.r)] === 2) ||
+      g.cities.some((c) => c.owner === other && fog[idx(c.q, c.r)] === 2);
+    if (seen) {
+      p.diplo[other].met = true;
+      g.civs[other].diplo[cid].met = true;
+      g.log.unshift(`🤝 ${CIVS[cid].name} rencontre ${CIVS[other].name}.`);
+    }
+  }
+}
+
+export function initMultiplayerGame(
+  players: { civ: CivId; name: string; founder?: FounderProfile }[]
+): { game: GameState; fogByCiv: Partial<Record<CivId, FogState[]>> } {
+  const ordered = [...players].sort((a, b) => CIV_IDS.indexOf(a.civ) - CIV_IDS.indexOf(b.civ));
+  const first = ordered[0];
+  const g = initGame(first.civ, first.founder ? "founder" : CIVS[first.civ].leaders[0].id, first.founder);
+  g.humanCivs = ordered.map((p) => p.civ);
+  const fogByCiv: Partial<Record<CivId, FogState[]>> = {};
+
+  for (const p of ordered) {
+    const civ = g.civs[p.civ];
+    civ.isPlayer = true;
+    civ.spec = undefined;
+    if (p.founder) {
+      civ.leaderId = "founder";
+      civ.founder = p.founder;
+    }
+    // Re-apply founder bonuses to starting units of non-first human players
+    if (p.civ !== first.civ && p.founder) {
+      for (const u of g.units) {
+        if (u.owner === p.civ) {
+          const ud = UNITS[u.type];
+          const maxM = Math.max(1, ud.mov + founderMoveBonus(u.type, civ));
+          u.maxMoves = maxM;
+          u.moves = maxM;
+        }
+      }
+    }
+    // Human civs start knowing each other in multiplayer diplomacy so they can negotiate right away
+    for (const q of ordered) {
+      if (q.civ !== p.civ) {
+        civ.diplo[q.civ].met = true;
+      }
+    }
+    fogByCiv[p.civ] = recomputeFogForCiv(g, p.civ, new Array<FogState>(MAP_W * MAP_H).fill(0));
+  }
+
+  g.fog = fogByCiv[first.civ]!;
+  g.log = [
+    `🌐 Partie multijoueur lancée (${ordered.map((p) => `${p.name} — ${CIVS[p.civ].name}`).join(" · ")}) !`,
+    "🏛 753 av. J.-C. — Fondez votre capitale avec votre Colon et étendez votre empire !",
+  ];
+  return { game: g, fogByCiv };
+}
+
+export function projectStateForCiv(
+  master: GameState,
+  cid: CivId,
+  prevFog: FogState[] | undefined,
+  isMyTurn: boolean
+): { view: GameState; visibleUnitIds: string[]; visibleCityIds: string[]; fog: FogState[] } {
+  const fog = recomputeFogForCiv(master, cid, prevFog);
+  const myUnits = master.units.filter((u) => u.owner === cid);
+  const nearMyUnits = (q: number, r: number) =>
+    isMyTurn && myUnits.some((u) => hexDist(u.q, u.r, q, r) <= 4);
+
+  const visibleUnitIds: string[] = [];
+  const units = master.units
+    .filter((u) => {
+      if (u.owner === cid) return true;
+      const vis = fog[idx(u.q, u.r)] === 2 || nearMyUnits(u.q, u.r);
+      if (vis) visibleUnitIds.push(u.id);
+      return vis;
+    })
+    .map((u) => ({ ...u }));
+
+  const visibleCityIds: string[] = [];
+  const cities = master.cities
+    .filter((c) => {
+      if (c.owner === cid) return true;
+      const vis = fog[idx(c.q, c.r)] > 0 || nearMyUnits(c.q, c.r);
+      if (vis) visibleCityIds.push(c.id);
+      return vis;
+    })
+    .map((c) => ({
+      ...c,
+      buildings: [...c.buildings],
+      ownedTiles: [...c.ownedTiles],
+      workedTiles: [...c.workedTiles],
+      prod: c.owner === cid && c.prod ? { ...c.prod } : null,
+    }));
+
+  const civs = {} as Record<CivId, CivState>;
+  for (const id of ALL_CIVS) {
+    const src = master.civs[id];
+    if (id === cid) {
+      civs[id] = {
+        ...src,
+        isPlayer: true,
+        techs: [...src.techs],
+        firstTechDiscounts: [...src.firstTechDiscounts],
+        greatPeople: [...src.greatPeople],
+        diplo: Object.fromEntries(ALL_CIVS.map((o) => [o, { ...src.diplo[o], grievances: [...src.diplo[o].grievances] }])) as Record<CivId, DiploRel>,
+      };
+    } else {
+      // Mask private treasury, research progress & current tech of other civilizations
+      civs[id] = {
+        ...src,
+        isPlayer: false,
+        gold: 0,
+        sci: 0,
+        techProgress: 0,
+        currentTech: null,
+        techs: [...src.techs],
+        firstTechDiscounts: [],
+        greatPeople: [...src.greatPeople],
+        diplo: Object.fromEntries(ALL_CIVS.map((o) => [o, { ...src.diplo[o], grievances: [...src.diplo[o].grievances] }])) as Record<CivId, DiploRel>,
+      };
+    }
+  }
+
+  const catastrophes = master.catastrophes
+    ? {
+        ...cloneCatastrophes(master.catastrophes),
+        pending: master.catastrophes.pending.filter((p) => (p.civ ? p.civ === cid : master.playerCiv === cid)),
+      }
+    : undefined;
+
+  const view: GameState = {
+    ...master,
+    playerCiv: cid,
+    fog,
+    tiles: master.tiles.map((t, i) =>
+      fog[i] === 0 && !isMyTurn
+        ? { ...t, poi: undefined, imp: undefined, owner: undefined }
+        : { ...t }
+    ),
+    units,
+    cities,
+    civs,
+    catastrophes,
+    choiceEvents: master.playerCiv === cid ? master.choiceEvents : undefined,
+    attackAlerts: master.attackAlerts.filter((a) => a.attackerCiv !== cid),
+  };
+
+  return { view, visibleUnitIds, visibleCityIds, fog };
+}
+
+export function mergePlayerTurn(
+  master: GameState,
+  submitted: GameState,
+  cid: CivId,
+  visibleUnitIds: Set<string>,
+  visibleCityIds: Set<string>,
+  fogByCiv: Partial<Record<CivId, FogState[]>>
+): GameState {
+  const g: GameState = {
+    ...master,
+    tiles: master.tiles.map((t) => ({ ...t })),
+    units: master.units.map((u) => ({ ...u })),
+    cities: master.cities.map((c) => ({
+      ...c,
+      buildings: [...c.buildings],
+      ownedTiles: [...c.ownedTiles],
+      workedTiles: [...c.workedTiles],
+      prod: c.prod ? { ...c.prod } : null,
+    })),
+    civs: Object.fromEntries(
+      ALL_CIVS.map((id) => [
+        id,
+        {
+          ...master.civs[id],
+          techs: [...master.civs[id].techs],
+          firstTechDiscounts: [...master.civs[id].firstTechDiscounts],
+          greatPeople: [...master.civs[id].greatPeople],
+          diplo: Object.fromEntries(
+            ALL_CIVS.map((o) => [o, { ...master.civs[id].diplo[o], grievances: [...master.civs[id].diplo[o].grievances] }])
+          ) as Record<CivId, DiploRel>,
+        },
+      ])
+    ) as Record<CivId, CivState>,
+    firstDiscovererByTech: { ...master.firstDiscovererByTech, ...submitted.firstDiscovererByTech },
+    worldWondersBuilt: { ...master.worldWondersBuilt, ...submitted.worldWondersBuilt },
+    claimedGreatPeople: Array.from(new Set([...master.claimedGreatPeople, ...submitted.claimedGreatPeople])),
+    atlantisDiscovered: master.atlantisDiscovered || submitted.atlantisDiscovered,
+    fusions: submitted.fusions ?? master.fusions,
+  };
+
+  // 1. Update cid's own civ state
+  if (submitted.civs[cid]) {
+    const subCiv = submitted.civs[cid];
+    const prevDiplo = g.civs[cid].diplo;
+    g.civs[cid] = {
+      ...subCiv,
+      isPlayer: true,
+      diplo: Object.fromEntries(
+        ALL_CIVS.map((o) => [
+          o,
+          isHumanCiv(g, o) && o !== cid
+            ? prevDiplo[o] // Human-to-human diplomacy is authoritative on server
+            : { ...subCiv.diplo[o], grievances: [...subCiv.diplo[o].grievances] },
+        ])
+      ) as Record<CivId, DiploRel>,
+    };
+    // Sync AI-side diplomacy for any AI civ that cid interacted with
+    for (const o of ALL_CIVS) {
+      if (o !== cid && !isHumanCiv(g, o) && submitted.civs[o]?.diplo?.[cid]) {
+        g.civs[o].diplo[cid] = {
+          ...submitted.civs[o].diplo[cid],
+          grievances: [...submitted.civs[o].diplo[cid].grievances],
+        };
+      }
+    }
+  }
+
+  // 2. Merge units: keep hidden non-cid units from master, take all cid units & updated visible non-cid units from submitted
+  const hiddenMasterUnits = g.units.filter((u) => u.owner !== cid && !visibleUnitIds.has(u.id));
+  const subUnits = submitted.units.filter((u) => u.owner === cid || visibleUnitIds.has(u.id));
+  g.units = [...hiddenMasterUnits, ...subUnits];
+
+  // 3. Merge cities: keep hidden non-cid cities from master, take all cid cities & visible non-cid cities (preserving untouched enemy prod)
+  const masterCityById = new Map(g.cities.map((c) => [c.id, c]));
+  const hiddenMasterCities = g.cities.filter((c) => c.owner !== cid && !visibleCityIds.has(c.id));
+  const subCities = submitted.cities
+    .filter((c) => c.owner === cid || visibleCityIds.has(c.id))
+    .map((c) => {
+      if (c.owner !== cid) {
+        const orig = masterCityById.get(c.id);
+        return orig ? { ...c, prod: orig.prod ? { ...orig.prod } : null } : c;
+      }
+      return c;
+    });
+  g.cities = [...hiddenMasterCities, ...subCities];
+
+  // 4. Merge tiles (improvements, roads, cleared POIs, ownership changes by cid)
+  for (let i = 0; i < g.tiles.length && i < submitted.tiles.length; i++) {
+    const mt = g.tiles[i];
+    const st = submitted.tiles[i];
+    if (st.owner === cid || mt.owner === cid) {
+      mt.owner = st.owner;
+    }
+    if (st.imp !== undefined && st.imp !== mt.imp) mt.imp = st.imp;
+    if (st.road && !mt.road) mt.road = true;
+    if (mt.poi && !st.poi && (submitted.fog?.[i] ?? 0) > 0) mt.poi = undefined;
+  }
+
+  // 5. Merge catastrophes (keep other civs' pending, replace cid's pending with submitted)
+  if (master.catastrophes || submitted.catastrophes) {
+    const mc = master.catastrophes ? cloneCatastrophes(master.catastrophes) : { civs: {}, pending: [], history: [], notices: [] };
+    const othersPending = mc.pending.filter((p) => p.civ && p.civ !== cid);
+    const subPending = (submitted.catastrophes?.pending ?? []).map((p) => ({ ...p, civ: p.civ ?? cid }));
+    mc.pending = [...othersPending, ...subPending];
+    if (submitted.catastrophes?.history?.length) {
+      mc.history = submitted.catastrophes.history;
+    }
+    g.catastrophes = mc;
+  }
+
+  // 6. Merge log (prepend new lines from submitted that aren't already in master.log)
+  const existingLog = new Set(master.log.slice(0, 30));
+  const newEntries = (submitted.log ?? []).filter((line) => !existingLog.has(line)).slice(0, 10);
+  g.log = [...newEntries, ...master.log].slice(0, 40);
+
+  // 7. Update fog for cid and recompute all human fogs + meetings
+  if (submitted.fog && submitted.fog.length === MAP_W * MAP_H) {
+    fogByCiv[cid] = submitted.fog;
+  }
+  for (const hcid of g.humanCivs ?? [cid]) {
+    fogByCiv[hcid] = recomputeFogForCiv(g, hcid, fogByCiv[hcid]);
+    checkMeetingsForCiv(g, hcid, fogByCiv[hcid]!);
+  }
+  g.fog = fogByCiv[g.playerCiv] ?? g.fog;
+  return g;
+}
+
+export function applyHumanDiploAction(
+  master: GameState,
+  fromCiv: CivId,
+  toCiv: CivId,
+  kind: "peace" | "road_pact" | "tribute" | "war",
+  amount = 30
+): { ok: boolean; error?: string; message?: string } {
+  const from = master.civs[fromCiv];
+  const to = master.civs[toCiv];
+  if (!from || !to) return { ok: false, error: "Civilisation introuvable." };
+  from.diplo[toCiv].met = true;
+  to.diplo[fromCiv].met = true;
+
+  if (kind === "war") {
+    from.diplo[toCiv].status = "war";
+    to.diplo[fromCiv].status = "war";
+    from.diplo[toCiv].roadAccess = false;
+    to.diplo[fromCiv].roadAccess = false;
+    from.diplo[toCiv].tension = 100;
+    to.diplo[fromCiv].tension = 100;
+    const msg = `⚔ ${CIVS[fromCiv].name} déclare la guerre à ${CIVS[toCiv].name} !`;
+    master.log.unshift(msg);
+    return { ok: true, message: msg };
+  }
+  if (kind === "peace") {
+    from.diplo[toCiv].status = "peace";
+    to.diplo[fromCiv].status = "peace";
+    from.diplo[toCiv].tension = 20;
+    to.diplo[fromCiv].tension = 20;
+    const msg = `🕊 Pacte de paix signé entre ${CIVS[fromCiv].name} et ${CIVS[toCiv].name} !`;
+    master.log.unshift(msg);
+    return { ok: true, message: msg };
+  }
+  if (kind === "road_pact") {
+    from.diplo[toCiv].roadAccess = true;
+    to.diplo[fromCiv].roadAccess = true;
+    const msg = `🛣 Accord de route commerciale signé entre ${CIVS[fromCiv].name} et ${CIVS[toCiv].name} !`;
+    master.log.unshift(msg);
+    return { ok: true, message: msg };
+  }
+  if (kind === "tribute") {
+    const gold = Math.max(10, Math.min(200, Math.round(amount)));
+    if (from.gold < gold) return { ok: false, error: `Or insuffisant (${gold} Or requis).` };
+    from.gold -= gold;
+    to.gold += gold;
+    from.diplo[toCiv].tension = Math.max(0, from.diplo[toCiv].tension - 20);
+    to.diplo[fromCiv].tension = Math.max(0, to.diplo[fromCiv].tension - 20);
+    const msg = `🎁 ${CIVS[fromCiv].name} verse ${gold} Or à ${CIVS[toCiv].name}.`;
+    master.log.unshift(msg);
+    return { ok: true, message: msg };
+  }
+  return { ok: false, error: "Action diplomatique inconnue." };
+}

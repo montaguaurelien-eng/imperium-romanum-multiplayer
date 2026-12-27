@@ -1,0 +1,72 @@
+import type { CivId, FounderProfile, GameState } from "./engine";
+
+export type DiploProposalKind = "peace" | "road_pact" | "tribute" | "war";
+
+export interface DiploProposal {
+  id: string;
+  fromCiv: CivId;
+  fromName: string;
+  toCiv: CivId;
+  toName: string;
+  kind: DiploProposalKind;
+  amount?: number;
+  status: "pending" | "accepted" | "rejected";
+  turn: number;
+  createdAt: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  senderName: string;
+  senderCiv: CivId | null;
+  text: string;
+  ts: number;
+  system?: boolean;
+}
+
+export interface RoomPlayerInfo {
+  id: string;
+  name: string;
+  civ: CivId;
+  isHost: boolean;
+  ready: boolean;
+  connected: boolean;
+  hasFounder: boolean;
+  founderName?: string;
+  founderTitle?: string;
+}
+
+export interface RoomStatePayload {
+  code: string;
+  status: "lobby" | "playing" | "finished";
+  players: RoomPlayerInfo[];
+  turnOrder: CivId[];
+  activeCiv: CivId | null;
+  turn: number;
+  myPlayerId: string;
+  myCiv: CivId;
+  isHost: boolean;
+  proposals: DiploProposal[];
+  chat: ChatMessage[];
+  updatedAt: number;
+}
+
+export type ClientMessage =
+  | { type: "create_room"; name: string; civ: CivId; founder?: FounderProfile }
+  | { type: "join_room"; code: string; name?: string; civ?: CivId; token?: string }
+  | { type: "update_player"; name?: string; civ?: CivId; ready?: boolean; founder?: FounderProfile | null }
+  | { type: "start_game" }
+  | { type: "end_turn"; game: GameState }
+  | { type: "sync_state"; game: GameState }
+  | { type: "chat_send"; text: string }
+  | { type: "diplo_propose"; toCiv: CivId; kind: DiploProposalKind; amount?: number }
+  | { type: "diplo_respond"; proposalId: string; accept: boolean }
+  | { type: "ping" };
+
+export type ServerMessage =
+  | { type: "room_joined"; token: string; room: RoomStatePayload; game?: GameState }
+  | { type: "room_update"; room: RoomStatePayload; game?: GameState; turnChanged?: boolean; notice?: string }
+  | { type: "chat_message"; message: ChatMessage }
+  | { type: "diplo_update"; proposals: DiploProposal[]; notice?: string; game?: GameState }
+  | { type: "error"; message: string; code?: string }
+  | { type: "pong" };
