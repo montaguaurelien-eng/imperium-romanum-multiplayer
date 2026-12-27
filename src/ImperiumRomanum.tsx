@@ -2489,7 +2489,7 @@ export default function ImperiumRomanum() {
           <div style={{ marginBottom: 14, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div style={{ minWidth: 0 }}>
               <div data-testid="version-badge" style={{ fontSize: 12, color: theme.text.secondary, letterSpacing: 1.1, textTransform: "uppercase" }}>
-                {lang === "en" ? "753 BC · Ancient 4X · v12.3" : "753 av. J.-C. · 4X Antique · v12.3"}
+                {lang === "en" ? "753 BC · Ancient 4X · v12.4" : "753 av. J.-C. · 4X Antique · v12.4"}
               </div>
               <h1 style={{ margin: "4px 0 0", fontSize: 26, fontWeight: 700 }}>Imperium Romanum</h1>
             </div>
@@ -3335,7 +3335,7 @@ export default function ImperiumRomanum() {
         <div style={{ position: "absolute", top: 42, left: 6, right: 48, zIndex: 12, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 6, padding: "5px 8px", borderRadius: theme.radius.md, background: game.loyaltyAlert ? theme.fill.dangerSubtle : theme.bg.elevated, border: `1px solid ${game.loyaltyAlert ? theme.text.danger : theme.border.default}`, fontSize: 11, maxHeight: "22vh", overflowY: "auto" }}>
           <div>
             {game.loyaltyAlert && <div style={{ color: theme.text.danger, fontWeight: 700 }}>{game.loyaltyAlert}</div>}
-            {game.discovery && <div><strong>{game.discovery.title}</strong> — {game.discovery.body}</div>}
+            {game.discovery && <div><strong>{lang === "en" ? (game.discovery.titleEn ?? game.discovery.title) : game.discovery.title}</strong> — {lang === "en" ? (game.discovery.bodyEn ?? game.discovery.body) : game.discovery.body}</div>}
             {(game.catastrophes?.notices ?? []).map((msg, i) => <div key={i} data-testid="catastrophe-notice" style={{ fontWeight: 600 }}>{msg}</div>)}
           </div>
           <button type="button" onClick={() => setGame((p) => p ? { ...p, discovery: null, loyaltyAlert: null, catastrophes: p.catastrophes ? { ...p.catastrophes, notices: [] } : undefined } : p)} style={compactBtn}>OK</button>
@@ -3609,7 +3609,11 @@ export default function ImperiumRomanum() {
                   </div>
                   {(() => {
                     const xp = unitXpBonus(selUnit);
-                    return <div>XP : {selUnit.kills ?? 0} victoire(s) · {selUnit.ruinsFound ?? 0} ruine(s){xp.stars > 0 ? ` · ${"★".repeat(xp.stars)} ${xp.title} (+${xp.atk} ATT, +${xp.def} DÉF, +${xp.hp} PV)` : ""}{isDiscoverer(selUnit) ? " · 🧭 Découvreur (+1 MOUV, +1 vision)" : ""}</div>;
+                    const nextStr = xp.nextXp !== null ? `/${xp.nextXp}` : (lang === "en" ? " (MAX)" : " (MAX)");
+                  const atkStr = xp.atk > 0 ? (lang === "en" ? ` · +${xp.atk} ATK` : ` · +${xp.atk} ATT`) : "";
+                  const rankStr = xp.stars > 0 ? ` · ${"★".repeat(xp.stars)} ${xp.title} (+${xp.atk} ${lang === "en" ? "ATK" : "ATT"}, +${xp.def} ${lang === "en" ? "DEF" : "DÉF"}, +${xp.hp} ${lang === "en" ? "HP" : "PV"})` : "";
+                  const discStr = isDiscoverer(selUnit) ? (lang === "en" ? " · 🧭 Discoverer (+1 MOV, +1 vision)" : " · 🧭 Découvreur (+1 MOUV, +1 vision)") : "";
+                  return <div>XP : <strong>{xp.xp}{nextStr}</strong>{xp.stars === 0 ? atkStr : ""}{rankStr} · {selUnit.kills ?? 0} {lang === "en" ? "win(s)" : "victoire(s)"} · {selUnit.ruinsFound ?? 0} {lang === "en" ? "ruin(s)" : "ruine(s)"}{discStr}</div>;
                   })()}
                 </div>
               )}
@@ -4384,6 +4388,12 @@ export default function ImperiumRomanum() {
                 </div>
                 <div role="tabpanel">
                   <h3 style={{ margin: "0 0 8px", fontSize: 16 }}>{RULE_TABS.find(([id]) => id === ruleTab)?.[1]}</h3>
+                  {lang === "en" && (ruleTab === "army" || ruleTab === "barbarians") && (
+                    <div style={{ padding: "8px 10px", marginBottom: 10, borderRadius: theme.radius.md, background: theme.fill.accentSubtle, border: `1px solid ${theme.border.default}`, fontSize: 12 }}>
+                      <div><strong>⚔ {t(lang, "rules_xp_summary")}</strong></div>
+                      <div style={{ marginTop: 4 }}><strong>🏛 {t(lang, "rules_ruins_summary")}</strong></div>
+                    </div>
+                  )}
                   {ruleParagraphs(ruleTab).map((p, i) => <p key={i} style={{ margin: "0 0 9px" }}>{p}</p>)}
                   {ruleTab === "victory" && (
                     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>

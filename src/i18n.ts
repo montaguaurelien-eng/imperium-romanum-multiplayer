@@ -183,6 +183,8 @@ const UI_FR: Record<string, string> = {
   unique_unit_label: "Unité unique",
   unique_bldg_label: "Bâtiment unique",
   trait_label: "Trait",
+  rules_xp_summary: "Paliers d'attaque XP : +1 ATT à 10 XP · +2 ATT à 30 XP · +3 ATT max à 100 XP (+5 XP par victoire ou ruine XP).",
+  rules_ruins_summary: "Ruines antiques : Carte de la région (30 %), petite somme d'Or (23,3 %), Science (23,3 %) ou +5 XP (23,3 %).",
 };
 
 const UI_EN: Record<string, string> = {
@@ -326,6 +328,8 @@ const UI_EN: Record<string, string> = {
   unique_unit_label: "Unique Unit",
   unique_bldg_label: "Unique Building",
   trait_label: "Trait",
+  rules_xp_summary: "XP Attack Tiers: +1 ATK at 10 XP · +2 ATK at 30 XP · +3 ATK max at 100 XP (+5 XP per victory or XP ruin).",
+  rules_ruins_summary: "Ancient Ruins: Regional Map (30%), small Gold cache (23.3%), Science points (23.3%), or +5 XP (23.3%).",
 };
 
 export function t(lang: Lang, key: string, vars?: Record<string, string | number>): string {

@@ -47,7 +47,7 @@ export interface Unit {
   hp: number; maxHp: number; moves: number; maxMoves: number;
   atkBonus: number; charges?: number; acted?: boolean;
   fortified?: boolean; skipped?: boolean;
-  kills?: number; ruinsFound?: number; logistics?: boolean;
+  xp?: number; kills?: number; ruinsFound?: number; logistics?: boolean;
   plannedPath?: [number, number][]; pathKnownThreats?: string[]; pathTurn?: number; aiGarrisonTurn?: number;
   loyalty?: number; greatPersonId?: string; mergedGreatPeople?: string[]; defBonus?: number; armyMov?: number;   rebelFrom?: CivId; rebelTurn?: number;
 }
@@ -110,7 +110,7 @@ export interface GameState {
   claimedGreatPeople: string[];
   attackAlerts: AttackAlert[];
   fusions?: FusionRecord[]; loyaltyAlert?: string | null;
-  log: string[]; discovery: { title: string; body: string } | null;
+  log: string[]; discovery: { title: string; body: string; titleEn?: string; bodyEn?: string } | null;
   warAlert: WarAlert | null; victory: "win" | "loss" | null; victoryMsg?: string;
   victoryType?: VictoryId; atlantisDiscovered?: boolean;
   mapType?: MapType; mapSeed?: number; mapPresetId?: string; atlantisTiles?: [number, number][];
@@ -818,28 +818,58 @@ export function canEnterTile(u: Unit, t: Tile, g: GameState): boolean {
   if (!civ) return false;
   return t.terrain === "coast" ? civ.techs.includes("sailing") || deep : deep;
 }
-export function unitXpBonus(u: Unit): { title: string; stars: number; atk: number; def: number; hp: number } {
-  const k = u.kills ?? 0;
-  if (k >= 10) return { title: "Héros", stars: 3, atk: 3, def: 3, hp: 8 };
-  if (k >= 6) return { title: "Vétéran d'élite", stars: 2, atk: 2, def: 2, hp: 5 };
-  if (k >= 3) return { title: "Élite", stars: 1, atk: 1, def: 1, hp: 3 };
-  return { title: "", stars: 0, atk: 0, def: 0, hp: 0 };
+export const XP_THRESHOLDS = [10, 30, 100] as const;
+
+export function xpAttackBonus(xp: number): number {
+  if (xp >= 100) return 3;
+  if (xp >= 30) return 2;
+  if (xp >= 10) return 1;
+  return 0;
+}
+
+export function nextXpThreshold(xp: number): number | null {
+  if (xp < 10) return 10;
+  if (xp < 30) return 30;
+  if (xp < 100) return 100;
+  return null;
+}
+
+export function getUnitXp(u: Unit): number {
+  if (typeof u.xp === "number" && Number.isFinite(u.xp)) return Math.max(0, u.xp);
+  return Math.max(0, (u.kills ?? 0) * 5);
+}
+
+export function unitXpBonus(u: Unit): { title: string; stars: number; atk: number; def: number; hp: number; xp: number; nextXp: number | null } {
+  const xp = getUnitXp(u);
+  const atk = xpAttackBonus(xp);
+  const nextXp = nextXpThreshold(xp);
+  if (atk >= 3) return { title: "Héros", stars: 3, atk: 3, def: 3, hp: 8, xp, nextXp };
+  if (atk >= 2) return { title: "Vétéran d'élite", stars: 2, atk: 2, def: 2, hp: 5, xp, nextXp };
+  if (atk >= 1) return { title: "Élite", stars: 1, atk: 1, def: 1, hp: 3, xp, nextXp };
+  return { title: "", stars: 0, atk: 0, def: 0, hp: 0, xp, nextXp };
 }
 
 export const isDiscoverer = (u: Unit): boolean => (u.ruinsFound ?? 0) >= 3;
 
-export function awardKillXp(u: Unit, g: GameState): void {
+export function awardUnitXp(u: Unit, amount: number, g?: GameState): { prevBonus: number; nextBonus: number; xp: number; promoted: boolean } {
   const prevXp = unitXpBonus(u);
-  u.kills = (u.kills ?? 0) + 1;
+  u.xp = getUnitXp(u) + Math.max(0, amount);
   const nextXp = unitXpBonus(u);
-  if (nextXp.stars > prevXp.stars) {
+  const promoted = nextXp.atk > prevXp.atk;
+  if (promoted) {
     const hpGain = nextXp.hp - prevXp.hp;
     u.maxHp += hpGain;
     u.hp = Math.min(u.maxHp, u.hp + hpGain + 2);
-    if (u.owner === g.playerCiv) {
-      g.log.unshift(`⭐ Promotion : ${UNITS[u.type].name} devient ${nextXp.title} (+${nextXp.atk} ATT, +${nextXp.def} DÉF, +${nextXp.hp} PV max) !`);
+    if (g && u.owner === g.playerCiv) {
+      g.log.unshift(`⭐ Promotion (${nextXp.xp} XP) : ${UNITS[u.type].name} devient ${nextXp.title} (+${nextXp.atk} ATT, +${nextXp.def} DÉF, +${nextXp.hp} PV max) !`);
     }
   }
+  return { prevBonus: prevXp.atk, nextBonus: nextXp.atk, xp: nextXp.xp, promoted };
+}
+
+export function awardKillXp(u: Unit, g: GameState): void {
+  u.kills = (u.kills ?? 0) + 1;
+  awardUnitXp(u, 5, g);
 }
 
 export function getUpgradeTarget(u: Unit, civ: CivState): string | null {
@@ -1100,6 +1130,10 @@ export function effectiveProdCost(kind: "unit" | "bldg" | "project", id: string,
   return doubledWonder ? cost * 2 : cost;
 }
 
+export function unitAtk(u: Unit, g: GameState): number {
+  return unitStats(u, g).atk;
+}
+
 export function unitStats(u: Unit, g: GameState): { atk: number; def: number } {
   const def = UNITS[u.type];
   const xp = unitXpBonus(u);
@@ -1167,7 +1201,7 @@ export function createUnit(type: string, owner: CivId, q: number, r: number, civ
     id: nextId("u"), type, owner, q, r, hp: maxHp, maxHp,
     moves: mov + (ud.civil && civ.spec === "explore" ? 1 : 0), maxMoves: mov + (ud.civil && civ.spec === "explore" ? 1 : 0),
     logistics: !!ud.civil && civ.spec === "explore",
-    atkBonus, charges: workerCharges, kills: startingKills, ruinsFound: 0, loyalty: 100,
+    atkBonus, charges: workerCharges, xp: startingKills * 5, kills: startingKills, ruinsFound: 0, loyalty: 100,
   };
 }
 
@@ -1619,6 +1653,17 @@ export function healAmount(u: Unit, g: GameState): number {
   return city.buildings.includes("aqueduct") ? 8 : 4;
 }
 
+export type RuinRewardKind = "map" | "gold" | "science" | "xp";
+
+export function rollRuinReward(rng: () => number = Math.random): RuinRewardKind {
+  const r = rng();
+  if (r < 0.30) return "map";
+  const rest = (r - 0.30) / 0.70;
+  if (rest < 1 / 3) return "gold";
+  if (rest < 2 / 3) return "science";
+  return "xp";
+}
+
 export function triggerPoi(g: GameState, u: Unit, tile: Tile): void {
   const kind = tile.poi;
   if (!kind || u.owner === "barbarian") return;
@@ -1646,40 +1691,47 @@ export function triggerPoi(g: GameState, u: Unit, tile: Tile): void {
     u.maxMoves += 1; u.moves += 1;
     if (u.owner === g.playerCiv) g.log.unshift(`🧭 ${UNITS[u.type].name} devient Découvreur (+1 MOUV, +1 vision) !`);
   }
-  const roll = Math.floor(Math.random() * 5);
-  let title = kind === "ruin" ? "🏛 Ruines antiques explorées !" : "⚓ Épave antique fouillée !";
+  const reward = rollRuinReward();
+  const era = getCivEra(civ);
+  const title = kind === "ruin" ? "🏛 Ruines antiques explorées !" : "⚓ Épave antique fouillée !";
+  const titleEn = kind === "ruin" ? "🏛 Ancient Ruins Explored!" : "⚓ Ancient Shipwreck Searched!";
   let body = "";
-  if (roll === 0) {
-    const amt = 45;
-    civ.gold += amt;
-    body = `Vous découvrez un coffre antique : +${amt} Or !`;
-  } else if (roll === 1) {
-    const current = civ.currentTech ? TECH_MAP[civ.currentTech] : undefined;
-    const amt = current ? Math.max(1, Math.round(current.cost * 0.25)) : 0;
-    civ.techProgress += amt;
-    body = `Des parchemins anciens accélèrent votre recherche : +${amt} Science !`;
-  } else if (roll === 2) {
+  let bodyEn = "";
+  if (reward === "map") {
+    const radius = 6;
     if (u.owner === g.playerCiv) {
-      for (let r = Math.max(0, u.r - 5); r <= Math.min(MAP_H - 1, u.r + 5); r++)
-        for (let q = Math.max(0, u.q - 5); q <= Math.min(MAP_W - 1, u.q + 5); q++)
-          if (hexDist(u.q, u.r, q, r) <= 5 && g.fog[idx(q, r)] === 0) g.fog[idx(q, r)] = 1;
+      for (let r = Math.max(0, u.r - radius); r <= Math.min(MAP_H - 1, u.r + radius); r++)
+        for (let q = Math.max(0, u.q - radius); q <= Math.min(MAP_W - 1, u.q + radius); q++)
+          if (hexDist(u.q, u.r, q, r) <= radius && g.fog[idx(q, r)] === 0) g.fog[idx(q, r)] = 1;
     }
-    body = "Des cartes géographiques dissipent le brouillard sur 5 cases !";
-  } else if (roll === 3) {
-    const nearCity = g.cities.find((c) => c.owner === u.owner);
-    if (nearCity) {
-      nearCity.pop += 1;
-      body = `Des survivants rejoignent ${nearCity.name} (+1 Population) !`;
-    } else {
-      civ.gold += 35;
-      body = "Des marchands errants vous offrent +35 Or !";
-    }
+    body = `Carte de la région découverte ! Le brouillard se dissipe sur ${radius} cases autour de la ruine.`;
+    bodyEn = `Regional map discovered! Fog of war is cleared across ${radius} tiles around the ruin.`;
+  } else if (reward === "gold") {
+    const amt = 18 + era * 3;
+    civ.gold += amt;
+    body = `Petite bourse antique découverte : +${amt} Or !`;
+    bodyEn = `Small ancient purse found: +${amt} Gold!`;
+  } else if (reward === "science") {
+    const amt = 10 + era * 2;
+    civ.techProgress += amt;
+    body = `Tablettes savantes déchiffrées : +${amt} Science !`;
+    bodyEn = `Ancient scholarly tablets deciphered: +${amt} Science!`;
   } else {
-    u.atkBonus += 1; u.hp = u.maxHp;
-    body = `Relique antique trouvée ! ${UNITS[u.type].name} gagne +1 ATT permanent et retrouve tous ses PV.`;
+    const res = awardUnitXp(u, 5, g);
+    const nextT = nextXpThreshold(res.xp);
+    if (res.promoted) {
+      body = `Reliques d'entraînement : ${UNITS[u.type].name} gagne +5 XP (${res.xp} XP) et atteint le palier +${res.nextBonus} ATT !`;
+      bodyEn = `Training relics: ${UNITS[u.type].name} gains +5 XP (${res.xp} XP) and reaches the +${res.nextBonus} ATK tier!`;
+    } else if (nextT !== null) {
+      body = `Reliques d'entraînement : ${UNITS[u.type].name} gagne +5 XP (${res.xp}/${nextT} XP, bonus actuel +${res.nextBonus} ATT).`;
+      bodyEn = `Training relics: ${UNITS[u.type].name} gains +5 XP (${res.xp}/${nextT} XP, current bonus +${res.nextBonus} ATK).`;
+    } else {
+      body = `Reliques d'entraînement : ${UNITS[u.type].name} gagne +5 XP (${res.xp} XP, palier max +3 ATT atteint).`;
+      bodyEn = `Training relics: ${UNITS[u.type].name} gains +5 XP (${res.xp} XP, max +3 ATK tier reached).`;
+    }
   }
   if (u.owner === g.playerCiv) {
-    g.discovery = { title, body };
+    g.discovery = { title, body, titleEn, bodyEn };
     g.log.unshift(`${title} ${body}`);
   }
 }
@@ -2423,7 +2475,7 @@ export function ruleParagraphs(tab: RuleTab): string[] {
         "Chaque Caserne réduit l'entretien militaire de 10 %, jusqu'à −80 %. Les Casernes II et III ajoutent chacune 5 % de réduction. Certains dirigeants réduisent encore cet entretien.",
         "Une unité qui ne reçoit pas sa solde perd 25 % de loyauté par tour. Au 4e tour sans solde, elle se rebelle : elle devient barbare et attaque immédiatement. Une unité payée récupère 25 % de loyauté par tour.",
         "Les unités alliées peuvent traverser les cases de vos unités militaires fortifiées. Fortifiez un soldat dans chaque ville hors capitale pour préserver sa loyauté. Touchez une case connue éloignée pour programmer un déplacement sur plusieurs tours.",
-        "Les combats donnent de l'expérience : Élite à 3 victoires, Vétéran d'élite à 6, Héros à 10. Forêts, collines et fortifications améliorent la défense. Suivez votre armée dans ☰ → Armée et entretien."
+        "Les combats (+5 XP par victoire) et les ruines antiques (+5 XP) font gagner de l'expérience aux unités. Paliers d'attaque par XP : +1 ATT à 10 XP (Élite), +2 ATT à 30 XP (Vétéran d'élite) et +3 ATT maximum à 100 XP (Héros). L'XP est conservée lors des améliorations d'unités. Forêts, collines et fortifications améliorent la défense. Suivez votre armée dans ☰ → Armée et entretien."
       ];
     case "tech":
       return [
@@ -2454,7 +2506,7 @@ export function ruleParagraphs(tab: RuleTab): string[] {
       ];
     case "barbarians":
       return [
-        "La carte contient au départ 39 campements barbares, chacun avec un guerrier, et 168 ruines antiques dont les 3 de l'Atlantide. Chaque civilisation a trois campements à 6–12 cases de son départ, jamais à moins de 5 cases. Les campements font apparaître des guerriers tous les 15 tours, dans la limite de 45 Barbares hors Âge sombre. Détruire un campement rapporte 35 Or et de l'expérience.",
+        "La carte contient au départ 39 campements barbares, chacun avec un guerrier, et 85 ruines antiques dont les 3 de l'Atlantide. Explorer une ruine offre au hasard : une Carte de la région (30 %, révèle 6 cases), une petite somme d'Or (23,3 %), des points de Science (23,3 %) ou +5 XP pour l'unité (23,3 %, paliers +1/+2/+3 ATT à 10/30/100 XP). Détruire un campement rapporte 35 Or et +5 XP.",
         DARK_AGE_RULE,
         INVASION_RULE,
         "Les Barbares attaquent les unités proches et, à partir du tour 8, les villes voisines. Les soldats rebelles non payés rejoignent les Barbares.",
