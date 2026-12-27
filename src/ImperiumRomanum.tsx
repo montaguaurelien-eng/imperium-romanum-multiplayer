@@ -310,6 +310,7 @@ import {
   saveRoomToken,
   clearRoomToken,
   getUrlRoomCode,
+  isHostAliveInOtherTab,
   setUrlRoomCode,
 } from "./mp-client";
 import type {
@@ -318,6 +319,17 @@ import type {
   DiploProposalKind,
   ServerMessage,
 } from "./mp-types";
+import {
+  createHotseatRoom,
+  advanceRoomEndTurn,
+  projectForPlayer,
+  activeCivOf,
+  encodeTurnShare,
+  decodeTurnShare,
+  loadHostRoomFromStorage,
+  clearHostRoomStorage,
+  type HostRoom,
+} from "./p2p-host";
 
 function playTurnChime() {
   try {
@@ -662,7 +674,18 @@ export default function ImperiumRomanum() {
   const [transferOpen, setTransferOpen] = useState(false);
   const [transferText, setTransferText] = useState("");
   // ─── MULTIPLAYER STATE ────────────────────────────────────────────────────
-  const [mpMode, setMpMode] = useState<"solo" | "menu" | "lobby" | "playing">("solo");
+  const [mpMode, setMpMode] = useState<"solo" | "menu" | "lobby" | "playing" | "hotseat">("solo");
+  const [mpSubTab, setMpSubTab] = useState<"online" | "hotseat" | "share">("online");
+  const [hsPlayers, setHsPlayers] = useState<{ name: string; civ: CivId }[]>([
+    { name: "Joueur 1", civ: "rome" },
+    { name: "Joueur 2", civ: "carthage" },
+  ]);
+  const [hsRoom, setHsRoom] = useState<HostRoom | null>(null);
+  const [hsPrivacyOpen, setHsPrivacyOpen] = useState<boolean>(false);
+  const [shareModalOpen, setShareModalOpen] = useState<boolean>(false);
+  const [shareExportCode, setShareExportCode] = useState<string>("");
+  const [shareImportText, setShareImportText] = useState<string>("");
+  const [shareError, setShareError] = useState<string | null>(null);
   const [mpRoom, setMpRoom] = useState<RoomStatePayload | null>(null);
   const [mpStatus, setMpStatus] = useState<"connecting" | "connected" | "disconnected">("disconnected");
   const [mpError, setMpError] = useState<string | null>(null);
@@ -796,7 +819,6 @@ export default function ImperiumRomanum() {
       },
     });
     mpClientRef.current = client;
-    client.connect();
     return client;
   }, []);
 
@@ -805,13 +827,15 @@ export default function ImperiumRomanum() {
     const urlCode = getUrlRoomCode();
     if (!urlCode) return;
     setMpJoinCode(urlCode);
+    setMpMode("menu");
     const savedTok = getSavedToken(urlCode);
-    if (savedTok) {
-      setMpMode("menu");
-      const client = ensureMpClient();
-      client.send({ type: "join_room", code: urlCode, token: savedTok });
-    } else {
-      setMpMode("menu");
+    const savedHost = loadHostRoomFromStorage(urlCode);
+    if (savedHost || savedTok) {
+      isHostAliveInOtherTab(urlCode).then((aliveElsewhere) => {
+        if (aliveElsewhere) return; // stay on join menu so a 2nd tab on same device can join as guest!
+        const client = ensureMpClient();
+        client.send({ type: "join_room", code: urlCode, token: savedTok || undefined });
+      });
     }
     return () => {
       // keep socket alive while mounted
@@ -852,15 +876,21 @@ export default function ImperiumRomanum() {
     setMpError(null);
     mpCenteredRef.current = false;
     const client = ensureMpClient();
-    const token = getSavedToken(code) || undefined;
+    const savedHost = loadHostRoomFromStorage(code);
+    const token = savedHost ? undefined : (getSavedToken(code) || undefined);
     client.send({ type: "join_room", code, name: mpPlayerName.trim() || "Joueur", token });
   };
 
   const mpLeaveRoom = () => {
-    if (mpRoom) clearRoomToken(mpRoom.code);
+    if (mpRoom) {
+      clearRoomToken(mpRoom.code);
+      if (mpRoom.isHost) clearHostRoomStorage(mpRoom.code);
+    }
     mpClientRef.current?.disconnect();
     mpClientRef.current = null;
     setMpRoom(null);
+    setHsRoom(null);
+    setHsPrivacyOpen(false);
     setMpMode("solo");
     setGame(null);
     setMpChatOpen(false);
@@ -869,9 +899,12 @@ export default function ImperiumRomanum() {
     mpCenteredRef.current = false;
   };
 
+  const mpInviteUrl = (code: string) =>
+    typeof window !== "undefined" ? `${window.location.origin}${window.location.pathname}?room=${code}` : "";
+
   const mpCopyInviteLink = () => {
     if (!mpRoom) return;
-    const link = `${window.location.origin}/?room=${mpRoom.code}`;
+    const link = mpInviteUrl(mpRoom.code);
     if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(link).then(() => {
         setMpCopied(true);
@@ -890,6 +923,96 @@ export default function ImperiumRomanum() {
     if (!text) return;
     mpClientRef.current?.send({ type: "chat_send", text });
     setMpChatInput("");
+  };
+
+  const isHotseatPlaying = mpMode === "hotseat" && !!hsRoom && !!game;
+  const hsActiveCiv = hsRoom ? activeCivOf(hsRoom) : null;
+  const hsActivePlayer = hsRoom && hsActiveCiv ? hsRoom.players.find((p) => p.civ === hsActiveCiv) ?? null : null;
+
+  const startHotseatGame = () => {
+    const civSet = new Set(hsPlayers.map((p) => p.civ));
+    if (hsPlayers.length < 2 || civSet.size !== hsPlayers.length) {
+      setMpError("Choisissez au moins 2 joueurs avec des civilisations différentes.");
+      return;
+    }
+    setMpError(null);
+    const room = createHotseatRoom(hsPlayers);
+    const firstCiv = activeCivOf(room)!;
+    const firstPlayer = room.players.find((p) => p.civ === firstCiv)!;
+    const view = projectForPlayer(room, firstPlayer)!;
+    setHsRoom(room);
+    setMpMode("hotseat");
+    setGame(view);
+    setIntroStep(0);
+    setEndTurnConfirm(false);
+    setHsPrivacyOpen(true);
+    const anchor = view.cities.find((c) => c.owner === firstCiv) ?? view.units.find((u) => u.owner === firstCiv);
+    if (anchor) centerOn(anchor.q, anchor.r, 1.05);
+    const settler = view.units.find((u) => u.owner === firstCiv && u.type === "settler");
+    setSelUnitId(settler?.id ?? null);
+    setSelCityId(null);
+  };
+
+  const openTurnShareExport = async () => {
+    const room = hsRoom ?? mpClientRef.current?.getHostRoom() ?? null;
+    if (!room) {
+      showMpNotice("L'export de tour est disponible pour l'hôte ou en mode Hotseat.");
+      return;
+    }
+    try {
+      const code = await encodeTurnShare(room);
+      setShareExportCode(code);
+      setShareModalOpen(true);
+    } catch {
+      showMpNotice("Impossible d'exporter le tour.");
+    }
+  };
+
+  const copyTurnShareCode = () => {
+    if (!shareExportCode) return;
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(shareExportCode).then(() => {
+        showMpNotice("📨 Code de tour copié ! Envoyez-le sur WhatsApp ou SMS.");
+      }).catch(() => showMpNotice("Sélectionnez et copiez le code ci-dessous."));
+    }
+  };
+
+  const downloadTurnShareFile = () => {
+    if (!shareExportCode) return;
+    const room = hsRoom ?? mpClientRef.current?.getHostRoom();
+    const blob = new Blob([shareExportCode], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `imperium-${room?.code || "partie"}-T${room?.masterState?.turn || 1}.imperium-turn.txt`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const importTurnShare = async (rawText?: string) => {
+    const srcText = (rawText ?? shareImportText).trim();
+    if (!srcText) { setShareError("Collez un code de tour partagé (IMPMPZ:...) ou choisissez un fichier."); return; }
+    try {
+      setShareError(null);
+      const room = await decodeTurnShare(srcText);
+      const nextCiv = activeCivOf(room)!;
+      const nextPlayer = room.players.find((p) => p.civ === nextCiv) ?? room.players[0];
+      const view = projectForPlayer(room, nextPlayer)!;
+      setHsRoom(room);
+      setMpMode("hotseat");
+      setGame(view);
+      setIntroStep(0);
+      setEndTurnConfirm(false);
+      setHsPrivacyOpen(true);
+      setShareImportText("");
+      const anchor = view.cities.find((c) => c.owner === nextCiv) ?? view.units.find((u) => u.owner === nextCiv);
+      if (anchor) centerOn(anchor.q, anchor.r, 1.05);
+      const settler = view.units.find((u) => u.owner === nextCiv && u.type === "settler");
+      setSelUnitId(settler?.id ?? null);
+      setSelCityId(null);
+    } catch (err) {
+      setShareError(err instanceof Error ? err.message : "Code de tour invalide.");
+    }
   };
   const autoSavePending = useRef(false);
   const autoSaveWarned = useRef(false);
@@ -1029,6 +1152,26 @@ export default function ImperiumRomanum() {
       setEndTurnConfirm(false);
       mpClientRef.current?.send({ type: "end_turn", game });
       showMpNotice("⏳ Fin de tour envoyée…");
+      return;
+    }
+    if (isHotseatPlaying && hsRoom && game) {
+      setEndTurnConfirm(false);
+      const curCiv = activeCivOf(hsRoom);
+      if (!curCiv) return;
+      advanceRoomEndTurn(hsRoom, game, curCiv);
+      const nextCiv = activeCivOf(hsRoom)!;
+      const nextPlayer = hsRoom.players.find((p) => p.civ === nextCiv) ?? hsRoom.players[0];
+      const nextView = projectForPlayer(hsRoom, nextPlayer)!;
+      setHsRoom({ ...hsRoom });
+      setGame(nextView);
+      setModal("none");
+      setCityOpen(false);
+      setSelCityId(null);
+      const settler = nextView.units.find((u) => u.owner === nextCiv && u.type === "settler") ?? nextView.units.find((u) => u.owner === nextCiv);
+      setSelUnitId(settler?.id ?? null);
+      const anchor = nextView.cities.find((c) => c.owner === nextCiv) ?? settler;
+      if (anchor) centerOn(anchor.q, anchor.r, 1.05);
+      setHsPrivacyOpen(true);
       return;
     }
     autoSavePending.current = true;
@@ -2339,9 +2482,132 @@ export default function ImperiumRomanum() {
             </div>
           )}
 
-          {/* MULTIPLAYER MENU: CREATE OR JOIN ROOM */}
+          {/* MULTIPLAYER MENU: ONLINE P2P / HOTSEAT / TURN SHARE */}
           {mpMode === "menu" && (
             <div data-testid="mp-menu">
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6, marginBottom: 12 }}>
+                {([
+                  ["online", "🌐 En ligne (P2P)"],
+                  ["hotseat", "👥 Hotseat local"],
+                  ["share", "📨 Tour partagé"],
+                ] as const).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    data-testid={"mp-tab-" + id}
+                    onClick={() => { setMpSubTab(id); setMpError(null); setShareError(null); }}
+                    style={{
+                      padding: "9px 6px", borderRadius: theme.radius.md, cursor: "pointer", fontWeight: 700, fontSize: 12,
+                      background: mpSubTab === id ? "#1d5f8a" : theme.bg.subtle,
+                      color: mpSubTab === id ? "#fff" : theme.text.primary,
+                      border: "1px solid " + (mpSubTab === id ? "#1d5f8a" : theme.border.default),
+                      fontFamily: theme.font.family,
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {mpSubTab === "hotseat" && (
+                <div data-testid="mp-hotseat-setup">
+                  <div style={card}>
+                    <h2 style={{ margin: "0 0 6px", fontSize: 18 }}>👥 Hotseat local (même appareil)</h2>
+                    <p style={{ margin: "0 0 12px", fontSize: 13, color: theme.text.secondary }}>
+                      2 à 5 joueurs humains se passent le téléphone ou l'ordinateur. Un écran de confidentialité masque chaque empire entre les tours.
+                    </p>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>
+                      {hsPlayers.map((pl, idx) => (
+                        <div key={idx} style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", padding: 8, borderRadius: theme.radius.md, background: theme.bg.elevated, border: "1px solid " + CIVS[pl.civ].color }}>
+                          <input
+                            data-testid={"hs-name-" + idx}
+                            type="text"
+                            value={pl.name}
+                            maxLength={20}
+                            onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                              const v = e.currentTarget.value;
+                              setHsPlayers((arr) => arr.map((x, i) => i === idx ? { ...x, name: v } : x));
+                            }}
+                            style={{ flex: "1 1 110px", padding: "7px 9px", borderRadius: theme.radius.md, border: "1px solid " + theme.border.default, background: theme.bg.base, color: theme.text.primary, fontSize: 13 }}
+                          />
+                          <select
+                            data-testid={"hs-civ-" + idx}
+                            value={pl.civ}
+                            onChange={(e: ChangeEvent<HTMLSelectElement>) => {
+                              const c = e.currentTarget.value as CivId;
+                              setHsPlayers((arr) => arr.map((x, i) => i === idx ? { ...x, civ: c } : x));
+                            }}
+                            style={{ padding: "7px 9px", borderRadius: theme.radius.md, border: "1px solid " + theme.border.default, background: theme.bg.base, color: theme.text.primary, fontSize: 13, fontWeight: 600 }}
+                          >
+                            {CIV_IDS.map((cid) => (
+                              <option key={cid} value={cid}>{CIVS[cid].name}</option>
+                            ))}
+                          </select>
+                          {hsPlayers.length > 2 && (
+                            <button type="button" onClick={() => setHsPlayers((arr) => arr.filter((_, i) => i !== idx))} style={{ padding: "6px 9px", borderRadius: 6, border: "1px solid " + theme.border.default, background: theme.bg.subtle, color: theme.text.danger, cursor: "pointer", fontWeight: 700 }}>✕</button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    {hsPlayers.length < 5 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const taken = new Set(hsPlayers.map((p) => p.civ));
+                          const nextCiv = CIV_IDS.find((c) => !taken.has(c)) ?? "greece";
+                          setHsPlayers((arr) => [...arr, { name: `Joueur ${arr.length + 1}`, civ: nextCiv }]);
+                        }}
+                        style={{ ...back, marginTop: 0, marginBottom: 10, minHeight: 38, fontSize: 13 }}
+                      >
+                        + Ajouter un joueur ({hsPlayers.length}/5)
+                      </button>
+                    )}
+                    <button type="button" data-testid="hs-start-btn" onClick={startHotseatGame} style={{ ...primary, background: "#157347" }}>
+                      ⚔ Lancer la partie Hotseat ({hsPlayers.length} joueurs)
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {mpSubTab === "share" && (
+                <div data-testid="mp-share-import">
+                  <div style={card}>
+                    <h2 style={{ margin: "0 0 6px", fontSize: 18 }}>📨 Reprendre un tour partagé</h2>
+                    <p style={{ margin: "0 0 10px", fontSize: 13, color: theme.text.secondary }}>
+                      Jouez en décalé par WhatsApp, SMS ou fichier même si l'hôte a fermé son téléphone : collez le code de tour reçu ou importez le fichier.
+                    </p>
+                    {shareError && <div style={{ marginBottom: 8, padding: 8, borderRadius: 6, background: theme.fill.dangerSubtle, color: theme.text.danger, fontSize: 12, fontWeight: 600 }}>⚠ {shareError}</div>}
+                    <textarea
+                      data-testid="mp-share-textarea"
+                      rows={4}
+                      value={shareImportText}
+                      placeholder="Collez ici le code IMPMPZ:..."
+                      onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setShareImportText(e.currentTarget.value)}
+                      style={{ width: "100%", boxSizing: "border-box", padding: 10, borderRadius: theme.radius.md, border: "1px solid " + theme.border.default, background: theme.bg.base, color: theme.text.primary, fontFamily: theme.font.mono, fontSize: 11, marginBottom: 8 }}
+                    />
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button type="button" data-testid="mp-share-import-btn" onClick={() => importTurnShare()} style={{ ...primary, flex: "1 1 180px", minHeight: 42, fontSize: 14, background: "#1d5f8a" }}>
+                        ▶ Charger ce tour
+                      </button>
+                      <label style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", padding: "10px 14px", borderRadius: theme.radius.md, border: "1px solid " + theme.border.default, background: theme.bg.elevated, cursor: "pointer", fontSize: 13, fontWeight: 600 }}>
+                        📁 Fichier
+                        <input
+                          type="file"
+                          accept=".txt,.json"
+                          style={{ display: "none" }}
+                          onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                            const f = e.currentTarget.files?.[0];
+                            if (!f) return;
+                            f.text().then((txt) => importTurnShare(txt));
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {mpSubTab === "online" && <>
               <div style={card}>
                 <h2 style={{ margin: "0 0 8px", fontSize: 18 }}>👤 Votre pseudo</h2>
                 <input
@@ -2395,6 +2661,7 @@ export default function ImperiumRomanum() {
                   </button>
                 </div>
               </div>
+              </>}
             </div>
           )}
 
@@ -2414,7 +2681,10 @@ export default function ImperiumRomanum() {
                   </div>
                 </div>
                 <div style={{ marginTop: 8, fontSize: 12, color: theme.text.secondary, wordBreak: "break-all" }}>
-                  Lien : <code>{typeof window !== "undefined" ? `${window.location.origin}/?room=${mpRoom.code}` : ""}</code>
+                  Lien : <code>{mpInviteUrl(mpRoom.code)}</code>
+                  <span style={{ marginLeft: 8, fontWeight: 700, color: mpStatus === "connected" ? "#157347" : mpStatus === "connecting" ? "#b45309" : "#b91c1c" }}>
+                    {mpStatus === "connected" ? "🟢 Connecté" : mpStatus === "connecting" ? "🟡 Reconnexion…" : "🔴 Hors ligne"}
+                  </span>
                 </div>
               </div>
 
@@ -2785,9 +3055,105 @@ export default function ImperiumRomanum() {
               ? `🟢 À toi de jouer ! (${CIVS[mpRoom.myCiv].name})`
               : `⏳ Tour de ${activeHumanPlayer?.name ?? "..."} (${mpRoom.activeCiv ? CIVS[mpRoom.activeCiv].name : ""})…`}
           </span>
-          <span style={{ fontSize: 11, opacity: 0.9, fontFamily: theme.font.mono, flex: "0 0 auto" }}>
-            {mpRoom.code} {mpStatus === "connected" ? "●" : "○"}
-          </span>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flex: "0 0 auto" }}>
+            {mpRoom.isHost && (
+              <button type="button" onClick={openTurnShareExport} style={{ padding: "2px 6px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.4)", background: "rgba(255,255,255,0.15)", color: "#fff", fontSize: 10, fontWeight: 700, cursor: "pointer" }}>
+                📨 Partager
+              </button>
+            )}
+            <span style={{ fontSize: 11, opacity: 0.95, fontFamily: theme.font.mono }}>
+              {mpRoom.code} · {mpStatus === "connected" ? "🟢" : mpStatus === "connecting" ? "🟡 Reconnexion…" : "🔴"}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* HOTSEAT TURN BANNER */}
+      {isHotseatPlaying && hsRoom && hsActivePlayer && (
+        <div
+          data-testid="hotseat-turn-banner"
+          style={{
+            flex: "0 0 auto",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 6,
+            padding: "4px 8px",
+            fontSize: "clamp(10px, 2.8vw, 13px)",
+            fontWeight: 700,
+            background: CIVS[hsActivePlayer.civ].color,
+            color: "#ffffff",
+            zIndex: 10,
+          }}
+        >
+          <span>👥 Hotseat — {hsActivePlayer.name} ({CIVS[hsActivePlayer.civ].name}) · Tour {game.turn}</span>
+          <button type="button" data-testid="hs-share-btn" onClick={openTurnShareExport} style={{ padding: "2px 7px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.45)", background: "rgba(0,0,0,0.2)", color: "#fff", fontSize: 11, fontWeight: 700, cursor: "pointer" }}>
+            📨 Partager le tour
+          </button>
+        </div>
+      )}
+
+      {/* HOTSEAT PRIVACY SCREEN BETWEEN TURNS */}
+      {isHotseatPlaying && hsPrivacyOpen && hsRoom && hsActivePlayer && (
+        <div
+          data-testid="hotseat-privacy-screen"
+          role="dialog"
+          aria-modal="true"
+          style={{ position: "fixed", inset: 0, zIndex: 70, background: "#0f172a", color: "#f8fafc", display: "flex", alignItems: "center", justifyContent: "center", padding: 20, textAlign: "center" }}
+        >
+          <div style={{ width: "100%", maxWidth: 420, padding: 24, borderRadius: 16, background: "#1e293b", border: "2px solid " + CIVS[hsActivePlayer.civ].color, boxShadow: "0 20px 50px rgba(0,0,0,0.5)" }}>
+            <div style={{ fontSize: 38, marginBottom: 8 }}>🔒</div>
+            <div style={{ fontSize: 12, textTransform: "uppercase", letterSpacing: 1.5, color: "#94a3b8", fontWeight: 700, marginBottom: 6 }}>
+              Écran de confidentialité · Tour {game.turn}
+            </div>
+            <h2 style={{ margin: "0 0 8px", fontSize: 22 }}>
+              Au tour de <span style={{ color: CIVS[hsActivePlayer.civ].color }}>{hsActivePlayer.name}</span>
+            </h2>
+            <p style={{ margin: "0 0 18px", fontSize: 14, color: "#cbd5e1", lineHeight: 1.5 }}>
+              Civilisation : <strong>{CIVS[hsActivePlayer.civ].name}</strong>.<br />
+              Passez l'appareil à {hsActivePlayer.name} avant de révéler la carte et le brouillard de guerre.
+            </p>
+            <button
+              type="button"
+              data-testid="hotseat-reveal-btn"
+              onClick={() => setHsPrivacyOpen(false)}
+              style={{ width: "100%", padding: "14px 16px", borderRadius: 12, border: "none", background: CIVS[hsActivePlayer.civ].color, color: "#fff", fontSize: 16, fontWeight: 800, cursor: "pointer", marginBottom: 10 }}
+            >
+              👁 Appuyer pour révéler votre empire
+            </button>
+            <button
+              type="button"
+              onClick={openTurnShareExport}
+              style={{ width: "100%", padding: "10px 14px", borderRadius: 10, border: "1px solid #475569", background: "transparent", color: "#cbd5e1", fontSize: 13, fontWeight: 600, cursor: "pointer" }}
+            >
+              📨 Envoyer ce tour à distance (WhatsApp / fichier)
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* TURN SHARE EXPORT MODAL */}
+      {shareModalOpen && (
+        <div role="dialog" aria-modal="true" style={{ position: "fixed", inset: 0, zIndex: 75, background: "rgba(0,0,0,0.68)", display: "flex", alignItems: "center", justifyContent: "center", padding: 14 }}>
+          <div style={{ width: "100%", maxWidth: 460, background: theme.bg.elevated, color: theme.text.primary, borderRadius: theme.radius.xl, border: "1px solid " + theme.border.strong, padding: 16 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+              <strong style={{ fontSize: 16 }}>📨 Partager le tour (jeu en décalé)</strong>
+              <button type="button" onClick={() => setShareModalOpen(false)} style={compactBtn}>✕</button>
+            </div>
+            <p style={{ margin: "0 0 10px", fontSize: 12, color: theme.text.secondary }}>
+              Envoyez ce code compressé par WhatsApp/SMS ou téléchargez le fichier pour que votre ami reprenne son tour même si vous fermez votre téléphone.
+            </p>
+            <textarea
+              readOnly
+              rows={4}
+              value={shareExportCode}
+              style={{ width: "100%", boxSizing: "border-box", padding: 8, borderRadius: 8, border: "1px solid " + theme.border.default, background: theme.bg.base, color: theme.text.primary, fontFamily: theme.font.mono, fontSize: 10, marginBottom: 10 }}
+            />
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button type="button" onClick={copyTurnShareCode} style={{ ...btnStyle(true), flex: 1, background: "#1d5f8a", color: "#fff", border: "none", padding: "9px 12px" }}>📋 Copier le code</button>
+              <button type="button" onClick={downloadTurnShareFile} style={{ ...btnStyle(), flex: 1, padding: "9px 12px" }}>⬇ Télécharger (.txt)</button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -4068,7 +4434,7 @@ export default function ImperiumRomanum() {
       )}
 
       {/* ERA SPECIALIZATION */}
-      {!pCiv.spec && !game.victory && introStep === 0 && !mpLocked && (
+      {!pCiv.spec && !game.victory && introStep === 0 && !mpLocked && !hsPrivacyOpen && (
         <div role="dialog" aria-modal="true" aria-label="Choisir une spécialisation d'ère" style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.68)", display: "flex", alignItems: "center", justifyContent: "center", padding: 12, zIndex: 55 }}>
           <div style={{ width: "100%", maxWidth: 620, maxHeight: "90vh", overflowY: "auto", background: theme.bg.elevated, borderRadius: theme.radius.xl, border: `2px solid ${pDef.color}`, padding: 16 }}>
             <h2 style={{ margin: "0 0 6px", fontSize: 20 }}>Spécialisation — {ERA_NAMES[getCivEra(pCiv)]}</h2>
