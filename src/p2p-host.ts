@@ -9,6 +9,7 @@ import {
   recomputeFogForCiv,
   checkMeetingsForCiv,
   applyHumanDiploAction,
+  removeHumanPlayerFromGame,
   type CivId,
   type FogState,
   type FounderProfile,
@@ -259,6 +260,84 @@ export function advanceRoomEndTurn(room: HostRoom, submittedGame: GameState, civ
 
   prepareActiveTurnProjection(room);
   return { notice, cycleCompleted };
+}
+
+export function removePlayerToAi(
+  room: HostRoom,
+  targetCiv: CivId,
+  reason: "left" | "host_switch" = "left"
+): { notice: string; removedName: string; cycleCompleted: boolean } {
+  const player = room.players.find((p) => p.civ === targetCiv);
+  const removedName = player?.name || CIVS[targetCiv]?.name || targetCiv;
+  room.players = room.players.filter((p) => p.civ !== targetCiv);
+
+  if (room.status !== "playing" || !room.masterState) {
+    const notice = `${removedName} a quitté le salon. / ${removedName} left the room.`;
+    room.chat.push({
+      id: randomId(),
+      senderName: "Système",
+      senderCiv: null,
+      text: notice,
+      ts: Date.now(),
+      system: true,
+    });
+    return { notice, removedName, cycleCompleted: false };
+  }
+
+  removeHumanPlayerFromGame(room.masterState, targetCiv);
+  const removedIdx = room.turnOrder.indexOf(targetCiv);
+  const wasActive = removedIdx >= 0 && removedIdx === room.activeTurnIndex;
+  if (removedIdx >= 0) {
+    room.turnOrder = room.turnOrder.filter((c) => c !== targetCiv);
+    if (removedIdx < room.activeTurnIndex) {
+      room.activeTurnIndex = Math.max(0, room.activeTurnIndex - 1);
+    }
+  }
+
+  const civName = CIVS[targetCiv]?.name ?? targetCiv;
+  const aiMsg = reason === "host_switch"
+    ? `🤖 ${removedName} (${civName}) a été confié à l'IA par l'hôte. / ${removedName} (${civName}) was switched to AI by the host.`
+    : `🤖 ${removedName} a quitté la partie — l'IA reprend ${civName}. / ${removedName} left the game — AI takes over ${civName}.`;
+
+  room.masterState.log.unshift(aiMsg);
+  room.chat.push({
+    id: randomId(),
+    senderName: "Système",
+    senderCiv: null,
+    text: aiMsg,
+    ts: Date.now(),
+    system: true,
+  });
+  if (room.chat.length > 100) room.chat = room.chat.slice(-100);
+
+  let cycleCompleted = false;
+  if (room.turnOrder.length === 0) {
+    room.status = "finished";
+    return { notice: aiMsg, removedName, cycleCompleted: false };
+  }
+
+  if (wasActive || room.activeTurnIndex >= room.turnOrder.length) {
+    let nextIdx = room.activeTurnIndex;
+    while (nextIdx < room.turnOrder.length && !room.masterState.civs[room.turnOrder[nextIdx]]?.alive) {
+      nextIdx++;
+    }
+    if (nextIdx >= room.turnOrder.length) {
+      cycleCompleted = true;
+      room.masterState = runEndTurn(room.masterState);
+      for (const hcid of room.turnOrder) {
+        room.fogByCiv[hcid] = recomputeFogForCiv(room.masterState, hcid, room.fogByCiv[hcid]);
+        checkMeetingsForCiv(room.masterState, hcid, room.fogByCiv[hcid]!);
+      }
+      let firstAlive = room.turnOrder.findIndex((c) => room.masterState!.civs[c]?.alive);
+      if (firstAlive < 0) firstAlive = 0;
+      room.activeTurnIndex = firstAlive;
+    } else {
+      room.activeTurnIndex = nextIdx;
+    }
+  }
+
+  prepareActiveTurnProjection(room);
+  return { notice: aiMsg, removedName, cycleCompleted };
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -662,8 +741,33 @@ export class BrowserMqttHost {
         this.room.activeVisibleCityIds,
         this.room.fogByCiv
       );
-      prepareActiveTurnProjection(this.room);
       saveHostRoomToStorage(this.room);
+      return;
+    }
+
+    if (msg.type === "leave_room") {
+      if (player.id === this.room.hostId && this.room.players.length > 1) {
+        const notice = `⚠ L'hôte ${player.name} a quitté le salon. / Host ${player.name} left the room.`;
+        this.room.chat.push({ id: randomId(), senderName: "Système", senderCiv: null, text: notice, ts: Date.now(), system: true });
+        this.publishAllPlayerStates({ includeGame: false, notice });
+        return;
+      }
+      const { notice } = removePlayerToAi(this.room, player.civ, "left");
+      saveHostRoomToStorage(this.room);
+      this.publishAllPlayerStates({ includeGame: this.room.status === "playing", turnChanged: true, notice });
+      return;
+    }
+
+    if (msg.type === "switch_to_ai") {
+      if (player.id !== this.room.hostId) {
+        this.sendErrorToPlayer(player, "Seul l'hôte peut confier un joueur à l'IA.", directClientId);
+        return;
+      }
+      if (msg.targetCiv === player.civ) return;
+      if (!this.room.players.some((p) => p.civ === msg.targetCiv)) return;
+      const { notice } = removePlayerToAi(this.room, msg.targetCiv, "host_switch");
+      saveHostRoomToStorage(this.room);
+      this.publishAllPlayerStates({ includeGame: this.room.status === "playing", turnChanged: true, notice });
       return;
     }
 

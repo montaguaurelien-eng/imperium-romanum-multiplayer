@@ -239,6 +239,9 @@ import {
   migrateV10,
   transferCity,
   runEndTurn,
+  isCityTile,
+  canWorkerBuildImp,
+  buildWorkerImp,
   isHumanCiv,
   recomputeFogForCiv,
   checkMeetingsForCiv,
@@ -305,7 +308,7 @@ import {
   type CatastropheDebuff,
   type CatastropheEffect,
 } from "./engine";
-import { loadSavedLang, saveLang, t, tCiv, tTerrain, tRes, tImp, tUnit, tUnitSpecial, tBldg, tBldgDesc, tProject, tTech, tTechDesc, tSpec, tEra, tGreatPerson, tFounding, tCatastrophe, tMapTypeLabel, tMapPresetName, type Lang } from "./i18n";
+import { loadSavedLang, saveLang, t, tCiv, tTerrain, tRes, tImp, tUnit, tUnitSpecial, tBldg, tBldgDesc, tProject, tTech, tTechDesc, tSpec, tEra, tGreatPerson, tFounding, tCatastrophe, tMapTypeLabel, tMapPresetName, tUnitTitle, tEventFamily, tRuleTabLabel, tRuleParagraphs, tText, type Lang } from "./i18n";
 import {
   MultiplayerClient,
   getSavedToken,
@@ -907,13 +910,19 @@ export default function ImperiumRomanum() {
   };
 
   const mpLeaveRoom = () => {
+    const client = mpClientRef.current;
+    if (client && mpRoom) {
+      try { client.send({ type: "leave_room" }); } catch { /* ignore */ }
+    }
     clearActiveMpSession();
     if (mpRoom) {
       clearRoomToken(mpRoom.code);
       if (mpRoom.isHost) clearHostRoomStorage(mpRoom.code);
     }
-    mpClientRef.current?.disconnect();
     mpClientRef.current = null;
+    if (client) {
+      setTimeout(() => { try { client.disconnect(); } catch { /* ignore */ } }, 150);
+    }
     setMpRoom(null);
     setHsRoom(null);
     setHsPrivacyOpen(false);
@@ -924,6 +933,16 @@ export default function ImperiumRomanum() {
     setUrlRoomCode(null);
     mpCenteredRef.current = false;
   };
+
+  useEffect(() => {
+    const onHide = () => {
+      if (mpClientRef.current && mpRoom && mpRoom.status === "playing" && !mpRoom.isHost) {
+        try { mpClientRef.current.send({ type: "leave_room" }); } catch { /* ignore */ }
+      }
+    };
+    window.addEventListener("pagehide", onHide);
+    return () => window.removeEventListener("pagehide", onHide);
+  }, [mpRoom]);
 
   const quitSoloToMenu = () => {
     try {
@@ -2311,19 +2330,13 @@ export default function ImperiumRomanum() {
   };
 
   const doBuildImp = (impId: ImpId) => {
-    if (mpLocked || !game || !selUnit || selUnit.type !== "worker" || selUnit.moves <= 0) return;
-    if (!IMPROVEMENTS[impId].terrains.includes(game.tiles[idx(selUnit.q, selUnit.r)].terrain) && TERRAINS[game.tiles[idx(selUnit.q, selUnit.r)].terrain].water) return;
+    if (mpLocked || !game || !selUnit || !canWorkerBuildImp(game, selUnit, impId)) return;
+    const rem = (selUnit.charges ?? 1) - 1;
     setGame((prev) => {
       if (!prev) return prev;
-      const ti = idx(selUnit.q, selUnit.r);
-      const tiles = prev.tiles.map((t, i) => i === ti ? (impId === "road" ? { ...t, road: true } : { ...t, imp: impId }) : t);
-      const rem = (selUnit.charges ?? 1) - 1;
-      const units = rem <= 0
-        ? prev.units.filter((u) => u.id !== selUnit.id)
-        : prev.units.map((u) => u.id === selUnit.id ? { ...u, charges: rem, moves: 0, acted: true, plannedPath: undefined, pathKnownThreats: undefined, pathTurn: undefined } : u);
-      if (rem <= 0) setSelUnitId(null);
-      return { ...prev, tiles, units, log: [`🔨 Aménagement construit : ${IMPROVEMENTS[impId].name}.`, ...prev.log] };
+      return buildWorkerImp(prev, selUnit.id, impId);
     });
+    if (rem <= 0) setSelUnitId(null);
   };
 
   const doUpgradeUnit = () => {
@@ -2481,7 +2494,7 @@ export default function ImperiumRomanum() {
     const choice = { width: "100%", textAlign: "left" as const, padding: "13px 14px", minHeight: 48, borderRadius: theme.radius.md, cursor: "pointer", background: theme.bg.elevated, color: theme.text.primary, border: "1px solid " + theme.border.default, fontSize: 15, lineHeight: 1.4, fontFamily: theme.font.family };
     const primary = { width: "100%", padding: "14px 16px", minHeight: 50, borderRadius: theme.radius.lg, border: "none", cursor: "pointer", background: activeCiv.color, color: "#FFFFFF", fontSize: 16, fontWeight: 700, fontFamily: theme.font.family };
     const back = { marginTop: 10, width: "100%", padding: 10, minHeight: 42, borderRadius: theme.radius.md, cursor: "pointer", background: theme.bg.base, color: theme.text.secondary, border: "1px solid " + theme.border.default, fontSize: 14 };
-    const stepNames = ["Civilisation", "Le Sage", "Nom", "Révélation"];
+    const stepNames = lang === "en" ? ["Civilization", "The Sage", "Name", "Revelation"] : ["Civilisation", "Le Sage", "Nom", "Révélation"];
     const qi = Math.min(setup.answers.length, 2);
     return (
       <div data-testid="setup-scroll-container" style={{ height: "100dvh", overflowY: "auto", overflowX: "hidden", WebkitOverflowScrolling: "touch", background: theme.bg.base, color: theme.text.primary, fontFamily: theme.font.family, padding: "14px 12px 96px", boxSizing: "border-box" }}>
@@ -2489,7 +2502,7 @@ export default function ImperiumRomanum() {
           <div style={{ marginBottom: 14, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div style={{ minWidth: 0 }}>
               <div data-testid="version-badge" style={{ fontSize: 12, color: theme.text.secondary, letterSpacing: 1.1, textTransform: "uppercase" }}>
-                {lang === "en" ? "753 BC · Ancient 4X · v12.4" : "753 av. J.-C. · 4X Antique · v12.4"}
+                {lang === "en" ? "753 BC · Ancient 4X · v12.5" : "753 av. J.-C. · 4X Antique · v12.5"}
               </div>
               <h1 style={{ margin: "4px 0 0", fontSize: 26, fontWeight: 700 }}>Imperium Romanum</h1>
             </div>
@@ -2545,7 +2558,7 @@ export default function ImperiumRomanum() {
                 {([
                   ["online", "🌐 En ligne"],
                   ["hotseat", "👥 Hotseat local"],
-                  ["share", "📨 Tour partagé"],
+                  ["share", lang === "en" ? "📨 Turn Share" : "📨 Tour partagé"],
                 ] as const).map(([id, label]) => (
                   <button
                     key={id}
@@ -2568,9 +2581,9 @@ export default function ImperiumRomanum() {
               {mpSubTab === "hotseat" && (
                 <div data-testid="mp-hotseat-setup">
                   <div style={card}>
-                    <h2 style={{ margin: "0 0 6px", fontSize: 18 }}>👥 Hotseat local (même appareil)</h2>
+                    <h2 style={{ margin: "0 0 6px", fontSize: 18 }}>{lang === "en" ? "👥 Local Hotseat (Same Device)" : "👥 Hotseat local (même appareil)"}</h2>
                     <p style={{ margin: "0 0 12px", fontSize: 13, color: theme.text.secondary }}>
-                      2 à 5 joueurs humains se passent le téléphone ou l'ordinateur. Un écran de confidentialité masque chaque empire entre les tours.
+                      {lang === "en" ? "2 to 5 human players pass the phone or computer. A privacy screen hides each empire between turns." : "2 à 5 joueurs humains se passent le téléphone ou l'ordinateur. Un écran de confidentialité masque chaque empire entre les tours."}
                     </p>
                     <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>
                       {hsPlayers.map((pl, idx) => (
@@ -2596,7 +2609,7 @@ export default function ImperiumRomanum() {
                             style={{ padding: "7px 9px", borderRadius: theme.radius.md, border: "1px solid " + theme.border.default, background: theme.bg.base, color: theme.text.primary, fontSize: 13, fontWeight: 600 }}
                           >
                             {CIV_IDS.map((cid) => (
-                              <option key={cid} value={cid}>{CIVS[cid].name}</option>
+                              <option key={cid} value={cid}>{tCiv(lang, cid)}</option>
                             ))}
                           </select>
                           {hsPlayers.length > 2 && (
@@ -2628,9 +2641,9 @@ export default function ImperiumRomanum() {
               {mpSubTab === "share" && (
                 <div data-testid="mp-share-import">
                   <div style={card}>
-                    <h2 style={{ margin: "0 0 6px", fontSize: 18 }}>📨 Reprendre un tour partagé</h2>
+                    <h2 style={{ margin: "0 0 6px", fontSize: 18 }}>{lang === "en" ? "📨 Resume a Shared Turn" : "📨 Reprendre un tour partagé"}</h2>
                     <p style={{ margin: "0 0 10px", fontSize: 13, color: theme.text.secondary }}>
-                      Jouez en décalé par WhatsApp, SMS ou fichier même si l'hôte a fermé son téléphone : collez le code de tour reçu ou importez le fichier.
+                      {lang === "en" ? "Play asynchronously via WhatsApp, SMS, or file even if the host closed their phone: paste the turn code or import the file." : "Jouez en décalé par WhatsApp, SMS ou fichier même si l'hôte a fermé son téléphone : collez le code de tour reçu ou importez le fichier."}
                     </p>
                     {shareError && <div style={{ marginBottom: 8, padding: 8, borderRadius: 6, background: theme.fill.dangerSubtle, color: theme.text.danger, fontSize: 12, fontWeight: 600 }}>⚠ {shareError}</div>}
                     <textarea
@@ -2700,7 +2713,7 @@ export default function ImperiumRomanum() {
 
               <div style={card}>
                 <h2 style={{ margin: "0 0 8px", fontSize: 18 }}>{lang === "en" ? "🚪 Join a Game" : "🚪 Rejoindre une partie"}</h2>
-                <p style={{ margin: "0 0 10px", fontSize: 13, color: theme.text.secondary }}>Saisissez le code envoyé par votre ami (ex. ROMA-4821) ou ouvrez directement son lien d'invitation.</p>
+                <p style={{ margin: "0 0 10px", fontSize: 13, color: theme.text.secondary }}>{lang === "en" ? "Enter the room code sent by your friend (e.g. ROMA-4821) or open their invite link directly." : "Saisissez le code envoyé par votre ami (ex. ROMA-4821) ou ouvrez directement son lien d'invitation."}</p>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   <input
                     data-testid="mp-code-input"
@@ -2732,14 +2745,14 @@ export default function ImperiumRomanum() {
                   </div>
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                     <button type="button" data-testid="mp-copy-link-btn" onClick={mpCopyInviteLink} style={{ padding: "10px 14px", borderRadius: theme.radius.md, border: "none", background: mpCopied ? "#157347" : "#1d5f8a", color: "#fff", fontWeight: 700, fontSize: 13, cursor: "pointer" }}>
-                      {mpCopied ? "✓ Lien copié !" : "📋 Copier le lien d'invitation"}
+                      {mpCopied ? (lang === "en" ? "✓ Link copied!" : "✓ Lien copié !") : (lang === "en" ? "📋 Copy invite link" : "📋 Copier le lien d'invitation")}
                     </button>
                   </div>
                 </div>
                 <div style={{ marginTop: 8, fontSize: 12, color: theme.text.secondary, wordBreak: "break-all" }}>
                   Lien : <code>{mpInviteUrl(mpRoom.code)}</code>
                   <span style={{ marginLeft: 8, fontWeight: 700, color: mpStatus === "connected" ? "#157347" : mpStatus === "connecting" ? "#b45309" : "#b91c1c" }}>
-                    {mpStatus === "connected" ? "🟢 Connecté" : mpStatus === "connecting" ? "🟡 Reconnexion…" : "🔴 Hors ligne"}
+                    {mpStatus === "connected" ? (lang === "en" ? "🟢 Connected" : "🟢 Connecté") : mpStatus === "connecting" ? (lang === "en" ? "🟡 Reconnecting…" : "🟡 Reconnexion…") : (lang === "en" ? "🔴 Offline" : "🔴 Hors ligne")}
                   </span>
                 </div>
               </div>
@@ -2813,10 +2826,10 @@ export default function ImperiumRomanum() {
                       }}
                     >
                       {mpSageOpen
-                        ? "✕ Fermer le récit de fondation"
+                        ? lang === "en" ? "✕ Close Founding Story" : "✕ Fermer le récit de fondation"
                         : myPl?.hasFounder
-                          ? `👑 Dirigeant : ${myPl.founderName} (Refaire le récit de fondation)`
-                          : "📜 Récit de fondation & Créer mon dirigeant"}
+                          ? lang === "en" ? `👑 Leader: ${myPl.founderName} (Redo Founding Story)` : `👑 Dirigeant : ${myPl.founderName} (Refaire le récit de fondation)`
+                          : lang === "en" ? "📜 Founding Story & Create Leader" : "📜 Récit de fondation & Créer mon dirigeant"}
                     </button>
                   );
                 })()}
@@ -2886,7 +2899,7 @@ export default function ImperiumRomanum() {
                   ))}
                 </div>
                 <div style={{ display: "flex", gap: 6 }}>
-                  <input type="text" value={mpChatInput} placeholder="Écrire un message…" maxLength={400}
+                  <input type="text" value={mpChatInput} placeholder={lang === "en" ? "Write a message…" : "Écrire un message…"} maxLength={400}
                     onChange={(e: ChangeEvent<HTMLInputElement>) => setMpChatInput(e.currentTarget.value)}
                     onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => { if (e.key === "Enter") mpSendChat(); }}
                     style={{ flex: 1, padding: "8px 10px", borderRadius: theme.radius.md, border: "1px solid " + theme.border.default, background: theme.bg.base, color: theme.text.primary, fontSize: 13 }} />
@@ -2935,7 +2948,7 @@ export default function ImperiumRomanum() {
                 </div>
               )}
 
-              <button type="button" onClick={mpLeaveRoom} style={back}>← Quitter le salon</button>
+              <button type="button" onClick={mpLeaveRoom} style={back}>{lang === "en" ? "← Leave Room" : "← Quitter le salon"}</button>
             </div>
           )}
 
@@ -2956,7 +2969,7 @@ export default function ImperiumRomanum() {
                 {latest && entry && (
                   <button type="button" onClick={() => loadSlot(latest)} style={{ ...primary, background: theme.fill.primary, color: theme.text.onPrimary, marginBottom: 8 }}>
                     <div>▶ Reprendre la partie</div>
-                    <div style={{ fontSize: 13, fontWeight: 400, marginTop: 4 }}>{CIVS[entry.meta.civ].name} · {entry.meta.leader} · Tour {entry.meta.turn} · {saveDate(entry.meta.savedAt)}</div>
+                    <div style={{ fontSize: 13, fontWeight: 400, marginTop: 4 }}>{tCiv(lang, entry.meta.civ)} · {entry.meta.leader} · Tour {entry.meta.turn} · {saveDate(entry.meta.savedAt)}</div>
                   </button>
                 )}
                 <button type="button" aria-expanded={homeSavesOpen} onClick={() => { if (homeSavesOpen) { setHomeSavesOpen(false); setSaveConfirm(null); } else openSaves(); }} style={{ ...back, marginTop: 0 }}>
@@ -3053,7 +3066,7 @@ export default function ImperiumRomanum() {
               <div style={card}>
                 <div style={{ fontSize: 32, marginBottom: 6 }}>👑</div>
                 <h2 style={{ margin: "0 0 8px", fontSize: 20 }}>{lang === "en" ? "Name Your Leader" : "Nommez votre dirigeant"}</h2>
-                <p style={{ margin: "0 0 14px", fontSize: 14, lineHeight: 1.5, color: theme.text.secondary }}>Le peuple a entendu vos paroles. Sous quel nom vous reconnaîtra-t-il comme fondateur de {activeCiv.name} ?</p>
+                <p style={{ margin: "0 0 14px", fontSize: 14, lineHeight: 1.5, color: theme.text.secondary }}>{lang === "en" ? `The people have heard your words. Under what name will they recognize you as founder of ${tCiv(lang, setup.civ)}?` : `Le peuple a entendu vos paroles. Sous quel nom vous reconnaîtra-t-il comme fondateur de ${activeCiv.name} ?`}</p>
                 <label htmlFor="founder-name" style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Nom du dirigeant</label>
                 <input id="founder-name" type="text" value={setup.name} placeholder={f.defaultName} maxLength={32} autoComplete="off"
                   onChange={(e: ChangeEvent<HTMLInputElement>) => { const value = e.currentTarget.value; setSetup((s) => ({ ...s, name: value })); }}
@@ -3074,7 +3087,7 @@ export default function ImperiumRomanum() {
                   <h2 style={{ margin: "6px 0 4px", fontSize: 26, overflowWrap: "anywhere" }}>{revealed.name}</h2>
                   <div style={{ fontSize: 14, color: theme.text.secondary }}>{revealed.title}</div>
                 </div>
-                <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>Les 3 bonus acquis auprès du Sage</div>
+                <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>{lang === "en" ? "Your 3 Sage Bonuses" : "Les 3 bonus acquis auprès du Sage"}</div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   {revealed.answers.map((a, i) => (
                     <div key={i} style={{ background: theme.bg.elevated, borderRadius: theme.radius.md, padding: 11 }}>
@@ -3142,8 +3155,8 @@ export default function ImperiumRomanum() {
           <span title={"Or et revenu net par tour : " + goldBreakdownText(game)} onClick={() => setModal("trade")} style={{ cursor: "pointer" }}>🪙<strong>{fmtGold(pCiv.gold)}</strong> <span style={{ color: empireRates.gold < 0 ? theme.text.danger : theme.text.secondary }}>({empireRates.gold >= 0 ? "+" : ""}{fmtGold(empireRates.gold)})</span></span>
           <span title={curTech ? `Recherche : ${curTech.name} (${Math.floor(pCiv.techProgress)}/${curTech.cost})` : "Recherche terminée"}>🔬<strong>{empireRates.sci}</strong></span>
           <button type="button" onClick={() => setModal("army")} title={`Armée / capacité · entretien ${fmtGold(armyInfo.total)} Or/tour · réduction casernes -${Math.round(armyInfo.reduction * 100)} %`} style={{ border: "none", background: "transparent", padding: 0, color: armyColor, font: "inherit", fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" }}>⚔{armyInfo.count}/{armyInfo.cap}</button>
-          {isInvasion(game) && <span data-testid="invasion-indicator" title="Les Invasions Barbares : hordes d'élite sur toute la carte" style={{ color: theme.text.danger, fontWeight: 700, whiteSpace: "nowrap" }}>🔥 Invasions ({game.invasions!.remaining}t)</span>}
-          <span title={`${ERA_NAMES[getCivEra(pCiv)]} · ${formatYear(game.turn)}`}>É{getCivEra(pCiv)} · T{game.turn}{pCiv.raceMod !== 0 ? (pCiv.raceMod > 0 ? " 👑" : " ⚠") : ""}</span>
+          {isInvasion(game) && <span data-testid="invasion-indicator" title={lang === "en" ? "Barbarian Invasions: elite hordes across the map" : "Les Invasions Barbares : hordes d'élite sur toute la carte"} style={{ color: theme.text.danger, fontWeight: 700, whiteSpace: "nowrap" }}>🔥 {lang === "en" ? "Invasions" : "Invasions"} ({game.invasions!.remaining}t)</span>}
+          <span title={`${tEra(lang, getCivEra(pCiv))} · ${tText(lang, formatYear(game.turn))}`}>{lang === "en" ? "E" : "É"}{getCivEra(pCiv)} · T{game.turn}{pCiv.raceMod !== 0 ? (pCiv.raceMod > 0 ? " 👑" : " ⚠") : ""}</span>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 3, flex: "0 0 auto" }}>
           {isMpPlaying && pendingIncomingDiplo.length > 0 && (
@@ -3183,8 +3196,8 @@ export default function ImperiumRomanum() {
         >
           <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {isMyTurn
-              ? `🟢 À toi de jouer ! (${CIVS[mpRoom.myCiv].name})`
-              : `⏳ Tour de ${activeHumanPlayer?.name ?? "..."} (${mpRoom.activeCiv ? CIVS[mpRoom.activeCiv].name : ""})…`}
+              ? (lang === "en" ? `🟢 Your turn! (${tCiv(lang, mpRoom.myCiv)})` : `🟢 À toi de jouer ! (${tCiv(lang, mpRoom.myCiv)})`)
+              : (lang === "en" ? `⏳ ${activeHumanPlayer?.name ?? "..."}'s turn (${mpRoom.activeCiv ? tCiv(lang, mpRoom.activeCiv) : ""})…` : `⏳ Tour de ${activeHumanPlayer?.name ?? "..."} (${mpRoom.activeCiv ? CIVS[mpRoom.activeCiv].name : ""})…`)}
           </span>
           <div style={{ display: "flex", alignItems: "center", gap: 6, flex: "0 0 auto" }}>
             {mpRoom.isHost && (
@@ -3217,7 +3230,7 @@ export default function ImperiumRomanum() {
             zIndex: 10,
           }}
         >
-          <span>👥 Hotseat — {hsActivePlayer.name} ({CIVS[hsActivePlayer.civ].name}) · Tour {game.turn}</span>
+          <span>👥 Hotseat — {hsActivePlayer.name} ({tCiv(lang, hsActivePlayer.civ)}) · Tour {game.turn}</span>
           <button type="button" data-testid="hs-share-btn" onClick={openTurnShareExport} style={{ padding: "2px 7px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.45)", background: "rgba(0,0,0,0.2)", color: "#fff", fontSize: 11, fontWeight: 700, cursor: "pointer" }}>
             📨 Partager le tour
           </button>
@@ -3241,7 +3254,7 @@ export default function ImperiumRomanum() {
               Au tour de <span style={{ color: CIVS[hsActivePlayer.civ].color }}>{hsActivePlayer.name}</span>
             </h2>
             <p style={{ margin: "0 0 18px", fontSize: 14, color: "#cbd5e1", lineHeight: 1.5 }}>
-              Civilisation : <strong>{CIVS[hsActivePlayer.civ].name}</strong>.<br />
+              Civilisation : <strong>{tCiv(lang, hsActivePlayer.civ)}</strong>.<br />
               Passez l'appareil à {hsActivePlayer.name} avant de révéler la carte et le brouillard de guerre.
             </p>
             <button
@@ -3391,7 +3404,7 @@ export default function ImperiumRomanum() {
         {/* DARK AGE INDICATOR */}
         {isDarkAge(game) && (
           <div data-testid="dark-age-indicator" title="Âge sombre : hordes de barbares plus fréquentes et croissance de toutes les villes divisée par 2" style={{ position: "absolute", top: 124, right: 10, zIndex: 13, pointerEvents: "none", padding: "4px 9px", borderRadius: 99, background: "#29243D", color: "#FFF", fontSize: 11, fontWeight: 700, whiteSpace: "nowrap", boxShadow: "0 1px 4px rgba(0,0,0,0.25)" }}>
-            🌑 Âge sombre ({game.darkAge!.remaining}t)
+            🌑 {lang === "en" ? "Dark Age" : "Âge sombre"} ({game.darkAge!.remaining}t)
           </div>
         )}
 
@@ -3500,13 +3513,13 @@ export default function ImperiumRomanum() {
                     <button type="button" onClick={doFoundCity} disabled={mpLocked || !canFoundAt(game, selUnit.q, selUnit.r)} style={{ ...compactBtn, background: pDef.color, color: "#FFF", border: "none" }}>🏛 Fonder une ville</button>
                   )}
                   {!selUnit.fortified && (
-                    <button type="button" aria-pressed={moveHint} onClick={() => { setUnitDetails(false); setMoveHint((v) => !v); }} style={{ ...compactBtn, ...(moveHint ? { background: theme.fill.primary, color: theme.text.onPrimary } : {}) }}>➜ Déplacer</button>
+                    <button type="button" aria-pressed={moveHint} onClick={() => { setUnitDetails(false); setMoveHint((v) => !v); }} style={{ ...compactBtn, ...(moveHint ? { background: theme.fill.primary, color: theme.text.onPrimary } : {}) }}>{lang === "en" ? "➜ Move" : "➜ Déplacer"}</button>
                   )}
                   {!!selUnit.plannedPath?.length && (
                     <button type="button" onClick={() => setGame((prev) => prev ? { ...prev, units: prev.units.map((u) => {
                       if (u.id !== selUnit.id) return u;
                       const copy = { ...u }; clearPlannedPath(copy); return copy;
-                    }) } : prev)} style={compactBtn}>✖ Annuler trajet</button>
+                    }) } : prev)} style={compactBtn}>{lang === "en" ? "✖ Cancel Path" : "✖ Annuler trajet"}</button>
                   )}
                   {selUnit.type === "great_person" && selUnit.greatPersonId && (
                     <>
@@ -3514,49 +3527,48 @@ export default function ImperiumRomanum() {
                         <button key={c.id} type="button" onClick={() => doFusion(selUnit.id, "city", c.id)} style={{ ...compactBtn, background: theme.fill.primary, color: theme.text.onPrimary }}>✨ Fusionner avec {c.name}</button>
                       ))}
                       {GREAT_PEOPLE[selUnit.greatPersonId].canMergeArmy && game.units.filter((a) => a.owner === game.playerCiv && isMilitary(a) && hexDist(a.q, a.r, selUnit.q, selUnit.r) <= 1).map((a) => (
-                        <button key={a.id} type="button" onClick={() => doFusion(selUnit.id, "army", a.id)} style={{ ...compactBtn, background: theme.fill.primary, color: theme.text.onPrimary }}>⚔ Fusionner avec {UNITS[a.type].name}</button>
+                        <button key={a.id} type="button" onClick={() => doFusion(selUnit.id, "army", a.id)} style={{ ...compactBtn, background: theme.fill.primary, color: theme.text.onPrimary }}>⚔ Fusionner avec {tUnit(lang, a.type)}</button>
                       ))}
                     </>
                   )}
                   {isMilitary(selUnit) && game.units.filter((gp) => gp.owner === game.playerCiv && gp.type === "great_person" && gp.greatPersonId && GREAT_PEOPLE[gp.greatPersonId].canMergeArmy && hexDist(gp.q, gp.r, selUnit.q, selUnit.r) <= 1).map((gp) => (
-                    <button key={gp.id} type="button" onClick={() => doFusion(gp.id, "army", selUnit.id)} style={compactBtn}>⚔ Fusionner {GREAT_PEOPLE[gp.greatPersonId!].name}</button>
+                    <button key={gp.id} type="button" onClick={() => doFusion(gp.id, "army", selUnit.id)} style={compactBtn}>⚔ Fusionner {tGreatPerson(lang, gp.greatPersonId!)}</button>
                   ))}
                   {game.cities.filter((c) => c.owner === game.playerCiv && c.q === selUnit.q && c.r === selUnit.r).map((c) => (
                     <button key={c.id} type="button" onClick={() => openCity(c)} style={compactBtn}>🏛 Ouvrir {c.name}</button>
                   ))}
                   {!UNITS[selUnit.type].civil && !selUnit.fortified && selUnit.moves > 0 && (
-                    <button type="button" onClick={doFortifyUnit} style={compactBtn}>🛡 Fortifier</button>
+                    <button type="button" onClick={doFortifyUnit} style={compactBtn}>{t(lang, "fortify")}</button>
                   )}
                   {selUnit.fortified && <button type="button" onClick={doReactivateUnit} style={compactBtn}>▶ Réactiver</button>}
                   {!selUnit.fortified && selUnit.moves > 0 && !selUnit.skipped && (
-                    <button type="button" onClick={doSkipUnit} style={compactBtn}>⏭ Passer</button>
+                    <button type="button" onClick={doSkipUnit} style={compactBtn}>{lang === "en" ? "⏭ Skip" : "⏭ Passer"}</button>
                   )}
                   {(() => {
                     const upgId = getUpgradeTarget(selUnit, pCiv);
                     if (!upgId || selUnit.moves <= 0 || selTile.owner !== game.playerCiv) return null;
                     const gCost = Math.max(20, (UNITS[upgId].cost - UNITS[selUnit.type].cost) * 3 + 15);
-                    return <button type="button" disabled={pCiv.gold < gCost} onClick={doUpgradeUnit} style={compactBtn}>⬆ Améliorer en {UNITS[upgId].name} ({gCost} Or)</button>;
+                    return <button type="button" disabled={pCiv.gold < gCost} onClick={doUpgradeUnit} style={compactBtn}>{lang === "en" ? `⬆ Upgrade to ${tUnit(lang, upgId)} (${gCost} Gold)` : `⬆ Améliorer en ${tUnit(lang, upgId)} (${gCost} Or)`}</button>;
                   })()}
                   {selUnit.hp < selUnit.maxHp && selUnit.moves > 0 && !selUnit.fortified && (
-                    <button type="button" onClick={doHealUnit} style={compactBtn}>💚 Soigner (+{healAmount(selUnit, game)} PV)</button>
+                    <button type="button" onClick={doHealUnit} style={compactBtn}>{lang === "en" ? `💚 Heal (+${healAmount(selUnit, game)} HP)` : `💚 Soigner (+${healAmount(selUnit, game)} PV)`}</button>
                   )}
-                  {selUnit.type === "worker" && selUnit.moves > 0 && (
+                  {selUnit.type === "worker" && selUnit.moves > 0 && isCityTile(game, selUnit.q, selUnit.r) && (
+                    <span data-testid="worker-city-blocked" style={{ fontSize: 11, color: theme.text.secondary, padding: "4px 6px" }}>
+                      {lang === "en" ? "🏙 Cannot build improvements on a city tile." : "🏙 Construction d'aménagement impossible sur une ville."}
+                    </span>
+                  )}
+                  {selUnit.type === "worker" && selUnit.moves > 0 && !isCityTile(game, selUnit.q, selUnit.r) && (
                     Object.values(IMPROVEMENTS)
-                      .filter((im) => {
-                        if (!im.terrains.includes(selTile.terrain)) return false;
-                        if (im.tech && !pCiv.techs.includes(im.tech)) return false;
-                        if (im.id === "road") {
-                          if (selTile.road) return false;
-                          return !selTile.owner || selTile.owner === game.playerCiv || !!pCiv.diplo[selTile.owner].roadAccess;
-                        }
-                        return selTile.imp !== im.id && (!selTile.owner || selTile.owner === game.playerCiv);
-                      })
+                      .filter((im) => canWorkerBuildImp(game, selUnit, im.id))
                       .map((im) => {
-                        const resMatch = im.id !== "road" && selTile.res && RESOURCES[selTile.res].imp === im.id ? ` sur ${RESOURCES[selTile.res].name}` : "";
-                        const gain = previewImpGain(selTile, im.id, pCiv);
+                        const resMatch = im.id !== "road" && selTile.res && RESOURCES[selTile.res].imp === im.id
+                          ? (lang === "en" ? ` on ${tRes(lang, selTile.res)}` : ` sur ${tRes(lang, selTile.res)}`)
+                          : "";
+                        const gain = tText(lang, previewImpGain(selTile, im.id, pCiv));
                         return (
                           <button key={im.id} type="button" onClick={() => doBuildImp(im.id)} style={btnStyle()}>
-                            {im.icon} {im.name}{resMatch} ({gain})
+                            {im.icon} {tImp(lang, im.id)}{resMatch} ({gain})
                           </button>
                         );
                       })
@@ -3594,24 +3606,24 @@ export default function ImperiumRomanum() {
                   <div>ATT {unitStats(selUnit, game).atk} · DÉF {unitStats(selUnit, game).def} · Portée {unitRange(selUnit, game)}{selUnit.charges !== undefined ? " · Charges " + selUnit.charges : ""}{selUnit.fortified ? " · 🛡 Fortifiée (+2 DÉF)" : ""}</div>
                   {isMilitary(selUnit) && selUnit.owner === game.playerCiv && <div>Loyauté {selUnit.loyalty ?? 100} % · Entretien {fmtGold(armyInfo.units.find((x) => x.unit.id === selUnit.id)?.cost ?? 0)} Or/tour (base 1 Or/tour)</div>}
                   {!isMilitary(selUnit) && selUnit.owner === game.playerCiv && <div>Entretien {fmtGold(armyInfo.civilians.find((x) => x.unit.id === selUnit.id)?.cost ?? 0)} Or/tour (base 1 Or/tour)</div>}
-                  {(selUnit.mergedGreatPeople ?? []).map((id) => <div key={id}>🌟 {GREAT_PEOPLE[id].name} : {armyBonusText(id)}</div>)}
+                  {(selUnit.mergedGreatPeople ?? []).map((id) => <div key={id}>🌟 {tGreatPerson(lang, id)} : {armyBonusText(id)}</div>)}
                   <div>
-                    Case : {TERRAINS[selTile.terrain].name}
+                    Case : {tTerrain(lang, selTile.terrain)}
                     {TERRAINS[selTile.terrain].water && !UNITS[selUnit.type].naval ? " · ⛵ Unité embarquée" : ""}
                     {UNITS[selUnit.type].naval && neighbors(selUnit.q, selUnit.r).some(([nq, nr]) => isAtlantis(nq, nr, game) && !!game.tiles[idx(nq, nr)].poi) ? (lang === "en" ? " · ✨ Tap an adjacent Atlantis tile to explore it" : " · ✨ Touchez une case voisine de l'Atlantide pour l'explorer") : ""}
                     {selTile.res && (() => {
                       const rd = RESOURCES[selTile.res!];
                       const ok = selTile.imp === rd.imp;
-                      return ` · ${rd.icon} ${rd.name} (${ok ? `${IMPROVEMENTS[rd.imp].name} ✓ : ${formatYieldTuple(rd.full, rd.stratAtk)}` : `brut ${formatYieldTuple(rd.raw)}, ${IMPROVEMENTS[rd.imp].name} → ${formatYieldTuple(rd.full, rd.stratAtk)}`})`;
+                      return ` · ${rd.icon} ${rd.name} (${ok ? `${tImp(lang, rd.imp)} ✓ : ${formatYieldTuple(rd.full, rd.stratAtk)}` : `brut ${formatYieldTuple(rd.raw)}, ${tImp(lang, rd.imp)} → ${formatYieldTuple(rd.full, rd.stratAtk)}`})`;
                     })()}
-                    {selTile.imp ? ` · [${IMPROVEMENTS[selTile.imp].name}]` : ""}
+                    {selTile.imp ? ` · [${tImp(lang, selTile.imp)}]` : ""}
                     {selTile.road ? " · [🛣 Route]" : ""}
                   </div>
                   {(() => {
                     const xp = unitXpBonus(selUnit);
                     const nextStr = xp.nextXp !== null ? `/${xp.nextXp}` : (lang === "en" ? " (MAX)" : " (MAX)");
                   const atkStr = xp.atk > 0 ? (lang === "en" ? ` · +${xp.atk} ATK` : ` · +${xp.atk} ATT`) : "";
-                  const rankStr = xp.stars > 0 ? ` · ${"★".repeat(xp.stars)} ${xp.title} (+${xp.atk} ${lang === "en" ? "ATK" : "ATT"}, +${xp.def} ${lang === "en" ? "DEF" : "DÉF"}, +${xp.hp} ${lang === "en" ? "HP" : "PV"})` : "";
+                  const rankStr = xp.stars > 0 ? ` · ${"★".repeat(xp.stars)} ${tUnitTitle(lang, xp.title)} (+${xp.atk} ${lang === "en" ? "ATK" : "ATT"}, +${xp.def} ${lang === "en" ? "DEF" : "DÉF"}, +${xp.hp} ${lang === "en" ? "HP" : "PV"})` : "";
                   const discStr = isDiscoverer(selUnit) ? (lang === "en" ? " · 🧭 Discoverer (+1 MOV, +1 vision)" : " · 🧭 Découvreur (+1 MOUV, +1 vision)") : "";
                   return <div>XP : <strong>{xp.xp}{nextStr}</strong>{xp.stars === 0 ? atkStr : ""}{rankStr} · {selUnit.kills ?? 0} {lang === "en" ? "win(s)" : "victoire(s)"} · {selUnit.ruinsFound ?? 0} {lang === "en" ? "ruin(s)" : "ruine(s)"}{discStr}</div>;
                   })()}
@@ -3652,7 +3664,7 @@ export default function ImperiumRomanum() {
                   ) : (
                     <button type="button" onClick={() => { setCityOpen(true); setCityTab("production"); }} style={{ ...compactBtn, background: theme.fill.primary, color: theme.text.onPrimary }}>🏛 Ouvrir ville</button>
                   )}
-                  {nearby.map((gp) => <button key={gp.id} type="button" onClick={() => doFusion(gp.id, "city", selCity.id)} style={compactBtn}>✨ Fusionner {GREAT_PEOPLE[gp.greatPersonId!].name}</button>)}
+                  {nearby.map((gp) => <button key={gp.id} type="button" onClick={() => doFusion(gp.id, "city", selCity.id)} style={compactBtn}>✨ Fusionner {tGreatPerson(lang, gp.greatPersonId!)}</button>)}
                   <button type="button" aria-label="Désélectionner la ville" onClick={close} style={{ ...compactBtn, marginLeft: "auto" }}>✕</button>
                 </div>
               );
@@ -3660,7 +3672,7 @@ export default function ImperiumRomanum() {
             return (
               <div>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, marginBottom: 5 }}>
-                  <strong style={{ fontSize: 15 }}>{selCity.isCapital ? "★ " : ""}{selCity.name} <span style={{ fontSize: 12, fontWeight: 400, color: theme.text.secondary }}>· {CIVS[selCity.owner].name} · Pop {selCity.pop} · PV {selCity.hp}/{selCity.maxHp}</span></strong>
+                  <strong style={{ fontSize: 15 }}>{selCity.isCapital ? "★ " : ""}{selCity.name} <span style={{ fontSize: 12, fontWeight: 400, color: theme.text.secondary }}>· {tCiv(lang, selCity.owner)} · Pop {selCity.pop} · PV {selCity.hp}/{selCity.maxHp}</span></strong>
                   <div style={{ display: "flex", gap: 4 }}>
                     <button type="button" onClick={() => setCityOpen(false)} style={compactBtn}>Réduire</button>
                     <button type="button" aria-label="Fermer la ville" onClick={close} style={compactBtn}>✕</button>
@@ -3680,7 +3692,7 @@ export default function ImperiumRomanum() {
                 </div>
                 {nearby.map((gp) => (
                   <div key={gp.id} style={{ display: "flex", flexWrap: "wrap", gap: 5, alignItems: "center", marginBottom: 5, fontSize: 11 }}>
-                    <span>🌟 {GREAT_PEOPLE[gp.greatPersonId!].name} ({greatPersonText(gp.greatPersonId!)})</span>
+                    <span>🌟 {tGreatPerson(lang, gp.greatPersonId!)} ({greatPersonText(gp.greatPersonId!)})</span>
                     <button type="button" onClick={() => doFusion(gp.id, "city", selCity.id)} style={compactBtn}>✨ Fusionner avec {selCity.name}</button>
                   </div>
                 ))}
@@ -3823,7 +3835,7 @@ export default function ImperiumRomanum() {
                     })}
                     {(selCity.greatPeople ?? []).map((id) => (
                       <div key={id} style={{ padding: "5px 8px", borderRadius: 6, background: theme.fill.accentSubtle }}>
-                        <strong>🌟 {GREAT_PEOPLE[id].name}</strong> <span style={{ fontSize: 10, color: theme.text.secondary }}>Personnage illustre fusionné</span>
+                        <strong>🌟 {tGreatPerson(lang, id)}</strong> <span style={{ fontSize: 10, color: theme.text.secondary }}>Personnage illustre fusionné</span>
                         <div style={{ fontSize: 11 }}>{greatPersonText(id)}</div>
                       </div>
                     ))}
@@ -3852,7 +3864,7 @@ export default function ImperiumRomanum() {
                               return { ...c, workedTiles: next };
                             }) };
                           })} style={{ ...btnStyle(worked), textAlign: "left", padding: 5, fontSize: 11, fontWeight: 400 }}>
-                            <div style={{ fontWeight: 700 }}>{worked ? "✓ " : ""}{TERRAINS[t.terrain].name}{t.res ? " " + RESOURCES[t.res].icon : ""}</div>
+                            <div style={{ fontWeight: 700 }}>{worked ? "✓ " : ""}{tTerrain(lang, t.terrain)}{t.res ? " " + RESOURCES[t.res].icon : ""}</div>
                             <div>🌾{ty[0]} ⚒{ty[1]} 🪙{ty[2]} 🔬{ty[3]}</div>
                             {(t.imp || t.road) && <div>{t.imp ? IMPROVEMENTS[t.imp].name : ""}{t.road ? " 🛣" : ""}</div>}
                           </button>
@@ -3873,7 +3885,7 @@ export default function ImperiumRomanum() {
             return (
               <div data-testid="tile-info" style={{ display: "flex", alignItems: "center", gap: 5, marginTop: selUnit || selCity ? 4 : 0, paddingTop: selUnit || selCity ? 4 : 0, borderTop: selUnit || selCity ? "1px solid " + theme.border.default : "none", fontSize: 11, lineHeight: 1.4 }}>
                 <div style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
-                  <strong>{TERRAINS[t.terrain].name}</strong>
+                  <strong>{tTerrain(lang, t.terrain)}</strong>
                   {t.river ? " · 🌊 Rivière" : ""}
                   {t.res ? " · " + RESOURCES[t.res].icon + " " + RESOURCES[t.res].name : ""}
                   {improvement ? " · " + improvement : ""}
@@ -3908,13 +3920,13 @@ export default function ImperiumRomanum() {
                 {pCiv.spec && <div>Spécialisation : <strong>{SPECS[pCiv.spec].name}</strong> — {SPECS[pCiv.spec].desc}</div>}
                 {pCiv.raceMod !== 0 && <div><strong>{raceLabel(pCiv)}</strong></div>}
                 {[2, 3, 4].filter((e) => (game.eraRace[e] ?? []).length > 0).map((e) => (
-                  <div key={e} style={{ fontSize: 12 }}>{ERA_NAMES[e]} : {(game.eraRace[e] ?? []).map((id) => CIVS[id].name).join(", ")}</div>
+                  <div key={e} style={{ fontSize: 12 }}>{tEra(lang, e)} : {(game.eraRace[e] ?? []).map((id) => CIVS[id].name).join(", ")}</div>
                 ))}
               </div>
             )}
             {modal === "tech" && ([1, 2, 3, 4] as const).map((era) => (
               <div key={era} style={{ marginBottom: 12 }}>
-                <div style={{ fontSize: 13, fontWeight: 700, color: theme.text.secondary, marginBottom: 6 }}>{ERA_NAMES[era]} — {eraTechCount(pCiv, era)} / 12 techs de l'Ère {era}{era > getCivEra(pCiv) ? " · 🔒 Verrouillée" : ""}</div>
+                <div style={{ fontSize: 13, fontWeight: 700, color: theme.text.secondary, marginBottom: 6 }}>{tEra(lang, era)} — {eraTechCount(pCiv, era)} / 12 techs de l'Ère {era}{era > getCivEra(pCiv) ? " · 🔒 Verrouillée" : ""}</div>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: 8 }}>
                   {TECHS.filter((t) => t.era === era).map((t) => {
                     const done = pCiv.techs.includes(t.id);
@@ -3937,7 +3949,7 @@ export default function ImperiumRomanum() {
                         <div style={{ fontSize: 11, color: theme.text.secondary, marginTop: 2 }}>{tTechDesc(lang, t.id)}</div>
                         {t.greatPersonId && (
                           <div style={{ fontSize: 11, marginTop: 3, color: theme.text.accent, fontWeight: 600 }}>
-                            ⭐ {GREAT_PEOPLE[t.greatPersonId].name} ({greatPersonText(t.greatPersonId)}) — {game.claimedGreatPeople.includes(t.greatPersonId) ? "déjà recruté" : "pour la 1re civilisation"}
+                            ⭐ {tGreatPerson(lang, t.greatPersonId)} ({greatPersonText(t.greatPersonId)}) — {game.claimedGreatPeople.includes(t.greatPersonId) ? "déjà recruté" : "pour la 1re civilisation"}
                           </div>
                         )}
                         <div style={{ fontSize: 10, marginTop: 3, color: !game.firstDiscovererByTech[t.id] ? theme.text.success : game.firstDiscovererByTech[t.id] === game.playerCiv ? theme.text.accent : theme.text.tertiary }}>
@@ -3958,7 +3970,7 @@ export default function ImperiumRomanum() {
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {isMpPlaying && mpRoom && mpRoom.proposals.filter((p) => p.status === "pending" && (p.toCiv === mpRoom.myCiv || p.fromCiv === mpRoom.myCiv)).length > 0 && (
                   <div data-testid="mp-diplo-inbox" style={{ padding: 10, borderRadius: 8, background: theme.fill.warningSubtle, border: "1px solid " + theme.text.warning }}>
-                    <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 6 }}>📜 Boîte de réception diplomatique</div>
+                    <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 6 }}>{lang === "en" ? "📜 Diplomatic Inbox" : "📜 Boîte de réception diplomatique"}</div>
                     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                       {mpRoom.proposals.filter((p) => p.status === "pending" && (p.toCiv === mpRoom.myCiv || p.fromCiv === mpRoom.myCiv)).map((prop) => {
                         const incoming = prop.toCiv === mpRoom.myCiv;
@@ -3967,8 +3979,8 @@ export default function ImperiumRomanum() {
                           <div key={prop.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6, padding: "6px 8px", borderRadius: 6, background: theme.bg.elevated, fontSize: 12 }}>
                             <span>
                               {incoming
-                                ? <><strong>{prop.fromName}</strong> ({CIVS[prop.fromCiv].name}) vous propose : <strong>{label}</strong></>
-                                : <>En attente de <strong>{prop.toName}</strong> ({CIVS[prop.toCiv].name}) : <strong>{label}</strong></>}
+                                ? <><strong>{prop.fromName}</strong> ({tCiv(lang, prop.fromCiv)}) vous propose : <strong>{label}</strong></>
+                                : <>En attente de <strong>{prop.toName}</strong> ({tCiv(lang, prop.toCiv)}) : <strong>{label}</strong></>}
                             </span>
                             {incoming && (
                               <div style={{ display: "flex", gap: 5 }}>
@@ -3990,7 +4002,7 @@ export default function ImperiumRomanum() {
                   if (!rel.met) {
                     return (
                       <div key={cid} style={{ padding: 10, borderRadius: 8, background: theme.bg.subtle, fontSize: 13, color: theme.text.tertiary }}>
-                        ❓ Civilisation inconnue — explorez la Méditerranée pour la rencontrer.
+                        {lang === "en" ? "❓ Unknown civilization — explore the map to meet them." : "❓ Civilisation inconnue — explorez la Méditerranée pour la rencontrer."}
                       </div>
                     );
                   }
@@ -4071,7 +4083,7 @@ export default function ImperiumRomanum() {
                     setModal("none");
                   }}
                 />
-                <div style={{ fontSize: 12, color: theme.text.secondary }}>Touchez n'importe quelle région pour y déplacer la caméra.</div>
+                <div style={{ fontSize: 12, color: theme.text.secondary }}>{lang === "en" ? "Tap any region to move the camera there." : "Touchez n'importe quelle région pour y déplacer la caméra."}</div>
               </div>
             )}
 
@@ -4146,7 +4158,7 @@ export default function ImperiumRomanum() {
                         <div>
                           <strong>{rt.a.name} ↔ {rt.b.name}</strong>{" "}
                           <span style={{ fontSize: 11, color: rt.international ? theme.text.accent : theme.text.secondary }}>
-                            ({rt.international ? `Internationale · ${CIVS[rt.b.owner].name} ×1,5` : "Interne"})
+                            ({rt.international ? `Internationale · ${tCiv(lang, rt.b.owner)} ×1,5` : "Interne"})
                           </span>
                           <div style={{ fontSize: 11, color: theme.text.secondary }}>Richesse : {rt.wealthA} + {rt.wealthB}</div>
                         </div>
@@ -4178,10 +4190,32 @@ export default function ImperiumRomanum() {
                   {pCiv.raceMod !== 0 && <div>{raceLabel(pCiv)}</div>}
                   {curTech && <div>{lang === "en" ? "Research" : "Recherche"} : {tTech(lang, curTech.id)} ({Math.floor(pCiv.techProgress)}/{curTech.cost})</div>}
                 </div>
-                {isMpPlaying ? (
-                  <div style={{ marginBottom: 10, display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    <button type="button" onClick={() => { setModal("none"); mpLeaveRoom(); }} style={{ ...btnStyle(), width: "100%", color: theme.text.danger, borderColor: theme.text.danger }}>
-                      {lang === "en" ? "🚪 Leave Multiplayer Room" : "🚪 Quitter le salon multijoueur"}
+                {isMpPlaying && mpRoom ? (
+                  <div style={{ marginBottom: 10, display: "flex", flexDirection: "column", gap: 6 }}>
+                    {mpRoom.isHost && mpRoom.players.filter((pl) => pl.id !== mpRoom.myPlayerId).length > 0 && (
+                      <div style={{ padding: "8px 10px", borderRadius: theme.radius.md, background: theme.bg.subtle, border: "1px solid " + theme.border.default }}>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: theme.text.secondary, marginBottom: 6 }}>
+                          {lang === "en" ? "👥 Human Players (Host Controls)" : "👥 Joueurs humains (Contrôle de l'hôte)"}
+                        </div>
+                        <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                          {mpRoom.players.filter((pl) => pl.id !== mpRoom.myPlayerId).map((pl) => (
+                            <div key={pl.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, fontSize: 12 }}>
+                              <span><strong>{pl.name}</strong> ({tCiv(lang, pl.civ)})</span>
+                              <button
+                                type="button"
+                                data-testid={"switch-ai-" + pl.civ}
+                                onClick={() => mpClientRef.current?.send({ type: "switch_to_ai", targetCiv: pl.civ })}
+                                style={{ ...compactBtn, color: theme.text.warning, borderColor: theme.text.warning, fontWeight: 700 }}
+                              >
+                                {lang === "en" ? "🤖 Switch to AI" : "🤖 Passer en IA"}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    <button type="button" data-testid="mp-leave-menu-btn" onClick={() => { setModal("none"); mpLeaveRoom(); }} style={{ ...btnStyle(), width: "100%", color: theme.text.danger, borderColor: theme.text.danger, fontWeight: 700 }}>
+                      {lang === "en" ? "🚪 Leave Room (AI takes over)" : "🚪 Quitter le salon (l'IA reprend)"}
                     </button>
                   </div>
                 ) : (
@@ -4193,19 +4227,27 @@ export default function ImperiumRomanum() {
                 )}
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8 }}>
                   {([
-                    ["cities", "🏛 Villes"], ["tech", "🔬 Techs"], ["trade", "🪙 Commerce"],
-                    ["science", "📊 Science"], ["diplo", "🤝 Diplomatie"], ["wonders", "🏺 Merveilles"],
-                    ["illustres", "🌟 Illustres"], ["map", "🗺 Carte"], ["log", "📜 Journal"],
+                    ["cities", lang === "en" ? "🏛 Cities" : "🏛 Villes"],
+                    ["tech", lang === "en" ? "🔬 Techs" : "🔬 Techs"],
+                    ["trade", lang === "en" ? "🪙 Trade" : "🪙 Commerce"],
+                    ["science", lang === "en" ? "📊 Science" : "📊 Science"],
+                    ["diplo", lang === "en" ? "🤝 Diplomacy" : "🤝 Diplomatie"],
+                    ["wonders", lang === "en" ? "🏺 Wonders" : "🏺 Merveilles"],
+                    ["illustres", lang === "en" ? "🌟 Great People" : "🌟 Illustres"],
+                    ["map", lang === "en" ? "🗺 Map" : "🗺 Carte"],
+                    ["log", lang === "en" ? "📜 Log" : "📜 Journal"],
                   ] as const).map(([id, label]) => (
                     <button key={id} type="button" onClick={() => setModal(id)} style={{ ...btnStyle(), minHeight: 54, fontSize: 13, padding: 4 }}>
                       {label}{id === "illustres" && pCiv.greatPeople.length > 0 ? " (" + pCiv.greatPeople.length + ")" : ""}
                     </button>
                   ))}
                 </div>
-                <button type="button" onClick={() => setModal("army")} style={{ ...btnStyle(), width: "100%", marginTop: 8, minHeight: 40 }}>⚔ Armée et entretien ({armyInfo.count}/{armyInfo.cap})</button>
+                <button type="button" onClick={() => setModal("army")} style={{ ...btnStyle(), width: "100%", marginTop: 8, minHeight: 40 }}>
+                  {lang === "en" ? `⚔ Army & Upkeep (${armyInfo.count}/${armyInfo.cap})` : `⚔ Armée et entretien (${armyInfo.count}/${armyInfo.cap})`}
+                </button>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8, marginTop: 8 }}>
-                  <button type="button" onClick={() => setModal("leader")} style={{ ...btnStyle(), minHeight: 44 }}>👑 Mon dirigeant</button>
-                  <button type="button" onClick={() => setModal("rules")} style={{ ...btnStyle(), minHeight: 44 }}>📖 Règles</button>
+                  <button type="button" onClick={() => setModal("leader")} style={{ ...btnStyle(), minHeight: 44 }}>{lang === "en" ? "👑 My Leader" : "👑 Mon dirigeant"}</button>
+                  <button type="button" onClick={() => setModal("rules")} style={{ ...btnStyle(), minHeight: 44 }}>{lang === "en" ? "📖 Rules" : "📖 Règles"}</button>
                 </div>
                 <button type="button" onClick={openSaves} style={{ ...btnStyle(true), width: "100%", marginTop: 8, minHeight: 44 }}>💾 Sauvegarde</button>
               </div>
@@ -4312,7 +4354,7 @@ export default function ImperiumRomanum() {
                   return (
                     <div key={x.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: 8, borderRadius: 8, background: theme.bg.subtle }}>
                       <div>
-                        <strong>🌟 {GREAT_PEOPLE[id].name}</strong>
+                        <strong>🌟 {tGreatPerson(lang, id)}</strong>
                         <div>Ville : {greatPersonText(id)}</div>
                         {GREAT_PEOPLE[id].canMergeArmy && <div>⚔ Armée : {armyBonusText(id)}</div>}
                       </div>
@@ -4323,7 +4365,7 @@ export default function ImperiumRomanum() {
                 {(game.fusions ?? []).some((x) => x.owner === game.playerCiv) && <strong style={{ fontSize: 14, marginTop: 6 }}>Historique des fusions</strong>}
                 {(game.fusions ?? []).filter((x) => x.owner === game.playerCiv).map((x) => (
                   <div key={x.id} style={{ padding: 8, borderRadius: 8, background: theme.bg.subtle }}>
-                    <strong>✨ {GREAT_PEOPLE[x.id].name}</strong> → {x.kind === "city" ? "🏛 " : "⚔ "}{x.targetName} <span style={{ color: theme.text.secondary }}>· Tour {x.turn}</span>
+                    <strong>✨ {tGreatPerson(lang, x.id)}</strong> → {x.kind === "city" ? "🏛 " : "⚔ "}{x.targetName} <span style={{ color: theme.text.secondary }}>· Tour {x.turn}</span>
                     <div>{x.bonus}</div>
                   </div>
                 ))}
@@ -4382,28 +4424,22 @@ export default function ImperiumRomanum() {
                   {RULE_TABS.map(([id, label]) => (
                     <button key={id} type="button" role="tab" aria-selected={ruleTab === id} onClick={() => setRuleTab(id)}
                       style={{ minHeight: 42, padding: "6px 7px", borderRadius: theme.radius.md, cursor: "pointer", fontSize: 12, fontWeight: ruleTab === id ? 700 : 500, textAlign: "left", background: ruleTab === id ? theme.fill.accentSubtle : theme.bg.subtle, color: theme.text.primary, border: (ruleTab === id ? "2px solid " + pDef.color : "1px solid " + theme.border.default) }}>
-                      {label}
+                      {tRuleTabLabel(lang, id, label)}
                     </button>
                   ))}
                 </div>
                 <div role="tabpanel">
-                  <h3 style={{ margin: "0 0 8px", fontSize: 16 }}>{RULE_TABS.find(([id]) => id === ruleTab)?.[1]}</h3>
-                  {lang === "en" && (ruleTab === "army" || ruleTab === "barbarians") && (
-                    <div style={{ padding: "8px 10px", marginBottom: 10, borderRadius: theme.radius.md, background: theme.fill.accentSubtle, border: `1px solid ${theme.border.default}`, fontSize: 12 }}>
-                      <div><strong>⚔ {t(lang, "rules_xp_summary")}</strong></div>
-                      <div style={{ marginTop: 4 }}><strong>🏛 {t(lang, "rules_ruins_summary")}</strong></div>
-                    </div>
-                  )}
-                  {ruleParagraphs(ruleTab).map((p, i) => <p key={i} style={{ margin: "0 0 9px" }}>{p}</p>)}
+                  <h3 style={{ margin: "0 0 8px", fontSize: 16 }}>{tRuleTabLabel(lang, ruleTab, RULE_TABS.find(([id]) => id === ruleTab)?.[1] ?? "")}</h3>
+                  {tRuleParagraphs(lang, ruleTab, ruleParagraphs(ruleTab)).map((p, i) => <p key={i} style={{ margin: "0 0 9px" }}>{p}</p>)}
                   {ruleTab === "victory" && (
                     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                       {victoryProgress(game).map((v) => (
                         <div key={v.id} style={{ padding: 10, borderRadius: theme.radius.md, background: theme.bg.subtle }}>
                           <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-                            <strong>{v.name}</strong>
-                            <span style={{ fontSize: 12, color: v.won ? theme.text.success : theme.text.secondary }}>{v.won ? "Accomplie" : Math.floor(Math.min(1, v.pct) * 100) + " %"}</span>
+                            <strong>{tText(lang, v.name)}</strong>
+                            <span style={{ fontSize: 12, color: v.won ? theme.text.success : theme.text.secondary }}>{v.won ? (lang === "en" ? "Completed" : "Accomplie") : Math.floor(Math.min(1, v.pct) * 100) + " %"}</span>
                           </div>
-                          <div style={{ color: theme.text.secondary, margin: "4px 0 7px" }}>{v.desc}</div>
+                          <div style={{ color: theme.text.secondary, margin: "4px 0 7px" }}>{tText(lang, v.desc)}</div>
                           <div role="progressbar" aria-label={v.name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(Math.min(1, v.pct) * 100)} style={{ height: 7, borderRadius: 99, background: theme.fill.secondary, overflow: "hidden" }}>
                             <div style={{ width: Math.round(Math.min(1, v.pct) * 100) + "%", height: "100%", background: pDef.color }} />
                           </div>
@@ -4418,7 +4454,7 @@ export default function ImperiumRomanum() {
 
             {modal === "log" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13 }}>
-                {game.log.map((entry, i) => <div key={i} style={{ padding: "6px 8px", borderRadius: 6, background: theme.bg.subtle }}>{entry}</div>)}
+                {game.log.map((entry, i) => <div key={i} style={{ padding: "6px 8px", borderRadius: 6, background: theme.bg.subtle }}>{tText(lang, entry)}</div>)}
               </div>
             )}
           </div>
@@ -4471,7 +4507,7 @@ export default function ImperiumRomanum() {
                 {items.map((txt, k) => <li key={k} style={{ marginBottom: 4 }}>{txt}</li>)}
               </ul>
               <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>
-                <button type="button" onClick={() => setEndTurnConfirm(false)} style={btnStyle()}>Annuler</button>
+                <button type="button" onClick={() => setEndTurnConfirm(false)} style={btnStyle()}>{t(lang, "cancel")}</button>
                 <button type="button" onClick={goToPendingAction} style={btnStyle(true)}>🎯 Aller à l'action</button>
                 <button
                   type="button"
@@ -4493,7 +4529,7 @@ export default function ImperiumRomanum() {
             <div style={{ fontSize: 32, marginBottom: 6 }}>🔥⚔🔥</div>
             <h2 style={{ margin: "0 0 6px", color: theme.text.danger }}>Déclaration de guerre !</h2>
             <p style={{ margin: "0 0 10px", fontSize: 14 }}>
-              <strong>{CIVS[game.warAlert.civId].name}</strong> ({game.warAlert.leaderName}) vous déclare la guerre !
+              <strong>{tCiv(lang, game.warAlert.civId)}</strong> ({game.warAlert.leaderName}) vous déclare la guerre !
             </p>
             <div style={{ padding: 10, borderRadius: 8, background: theme.fill.dangerSubtle, fontSize: 13, marginBottom: 16 }}>
               Motif : {game.warAlert.reason}
@@ -4525,7 +4561,7 @@ export default function ImperiumRomanum() {
                 <p style={{ margin: "0 0 16px", lineHeight: 1.5 }}>Après <strong>20 tours</strong>, les Invasions Barbares prennent fin. Les renforts ont cessé et les hordes excédentaires se dispersent progressivement. Les villes conquises restent au Royaume Vandale tant que vous ne les reprenez pas.</p>
               </>
             )}
-            <button type="button" onClick={() => setGame((p) => p && p.invasions ? { ...p, invasions: { ...p.invasions, notice: null } } : p)} style={{ ...btnStyle(true), width: "100%", minHeight: 42 }}>Continuer</button>
+            <button type="button" onClick={() => setGame((p) => p && p.invasions ? { ...p, invasions: { ...p.invasions, notice: null } } : p)} style={{ ...btnStyle(true), width: "100%", minHeight: 42 }}>{lang === "en" ? "Continue" : "Continuer"}</button>
           </div>
         </div>
       )}
@@ -4536,8 +4572,8 @@ export default function ImperiumRomanum() {
           <div style={{ width: "100%", maxWidth: 440, maxHeight: "100%", overflowY: "auto", boxSizing: "border-box", background: theme.bg.elevated, color: theme.text.primary, borderRadius: theme.radius.xl, border: `2px solid ${theme.border.strong}`, padding: 20 }}>
             {game.darkAge.notice.kind === "start" ? (
               <>
-                <h2 style={{ margin: "0 0 10px" }}>🌑 Début de l'Âge sombre</h2>
-                <p style={{ margin: "0 0 10px" }}>Un Âge sombre s'abat sur le monde entier pendant <strong>10 tours</strong> ({ERA_NAMES[game.darkAge.notice.era]}).</p>
+                <h2 style={{ margin: "0 0 10px" }}>{lang === "en" ? "🌑 Dark Age Begins" : "🌑 Début de l'Âge sombre"}</h2>
+                <p style={{ margin: "0 0 10px" }}>Un Âge sombre s'abat sur le monde entier pendant <strong>10 tours</strong> ({tEra(lang, game.darkAge.notice.era)}).</p>
                 <ul style={{ margin: "0 0 16px", paddingLeft: 20, lineHeight: 1.5 }}>
                   <li>⚔ <strong>Une cinquantaine de guerriers barbares</strong> viennent d'apparaître partout sur la carte, et d'autres hordes arriveront fréquemment. Fortifiez vos unités et défendez vos villes.</li>
                   <li>🌾 La <strong>croissance de toutes les villes est divisée par 2</strong>.</li>
@@ -4549,7 +4585,7 @@ export default function ImperiumRomanum() {
                 <p style={{ margin: "0 0 16px", lineHeight: 1.5 }}>Les 10 tours d'Âge sombre sont terminés. Le monde revient à la normale : toutes les villes retrouvent leur <strong>croissance habituelle</strong> et les Barbares apparaissent de nouveau à leur rythme habituel. Les Barbares déjà présents restent sur la carte.</p>
               </>
             )}
-            <button type="button" onClick={() => setGame((p) => p && p.darkAge ? { ...p, darkAge: { ...p.darkAge, notice: null } } : p)} style={{ ...btnStyle(true), width: "100%", minHeight: 42 }}>Continuer</button>
+            <button type="button" onClick={() => setGame((p) => p && p.darkAge ? { ...p, darkAge: { ...p.darkAge, notice: null } } : p)} style={{ ...btnStyle(true), width: "100%", minHeight: 42 }}>{lang === "en" ? "Continue" : "Continuer"}</button>
           </div>
         </div>
       )}
@@ -4599,7 +4635,7 @@ export default function ImperiumRomanum() {
       {!pCiv.spec && !game.victory && introStep === 0 && !mpLocked && !hsPrivacyOpen && (
         <div role="dialog" aria-modal="true" aria-label="Choisir une spécialisation d'ère" style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.68)", display: "flex", alignItems: "center", justifyContent: "center", padding: 12, zIndex: 55 }}>
           <div style={{ width: "100%", maxWidth: 620, maxHeight: "90vh", overflowY: "auto", background: theme.bg.elevated, borderRadius: theme.radius.xl, border: `2px solid ${pDef.color}`, padding: 16 }}>
-            <h2 style={{ margin: "0 0 6px", fontSize: 20 }}>Spécialisation — {ERA_NAMES[getCivEra(pCiv)]}</h2>
+            <h2 style={{ margin: "0 0 6px", fontSize: 20 }}>Spécialisation — {tEra(lang, getCivEra(pCiv))}</h2>
             <p style={{ margin: "0 0 12px", fontSize: 13, color: theme.text.secondary }}>Choisissez un bonus, actif jusqu'à la fin de cette ère. Vous ferez un nouveau choix à chaque changement d'ère.</p>
             {game.discovery && <div style={{ padding: 8, marginBottom: 12, borderRadius: 8, background: theme.fill.accentSubtle, fontSize: 12 }}><strong>{game.discovery.title}</strong> — {game.discovery.body}</div>}
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 8 }}>
@@ -4633,7 +4669,7 @@ export default function ImperiumRomanum() {
                 <h2 style={{ margin: "0 0 12px", color: theme.text.danger }}>🔥 Rébellion urbaine !</h2>
                 {game.cityRebellionAlerts.map((msg, i) => <p key={i} style={{ lineHeight: 1.5 }}>{msg}</p>)}
                 <p style={{ lineHeight: 1.5, color: theme.text.secondary }}>Fortifiez une unité militaire dans chacune de vos autres villes pour maintenir leur loyauté.</p>
-                <button type="button" onClick={() => setGame((p) => p ? { ...p, cityRebellionAlerts: [] } : p)} style={{ ...btnStyle(true), width: "100%", minHeight: 44 }}>Continuer</button>
+                <button type="button" onClick={() => setGame((p) => p ? { ...p, cityRebellionAlerts: [] } : p)} style={{ ...btnStyle(true), width: "100%", minHeight: 44 }}>{lang === "en" ? "Continue" : "Continuer"}</button>
               </div>
             </div>
           );
@@ -4645,10 +4681,10 @@ export default function ImperiumRomanum() {
           if (def) return (
             <div role="dialog" aria-modal="true" aria-label={"Catastrophe : " + def.title} data-testid="catastrophe-modal" style={{ position: "fixed", inset: 0, background: "rgba(30,5,0,0.78)", display: "flex", alignItems: "center", justifyContent: "center", padding: 10, zIndex: 59, boxSizing: "border-box" }}>
               <div style={{ width: "100%", maxWidth: 520, maxHeight: "calc(100dvh - 20px)", overflowY: "auto", overscrollBehavior: "contain", WebkitOverflowScrolling: "touch", touchAction: "pan-y", boxSizing: "border-box", background: "linear-gradient(160deg, #641b12 0%, #3d160f 55%, #512b0b 100%)", color: "#FFF4DC", borderRadius: theme.radius.xl, border: "2px solid #F0A33A", boxShadow: "0 0 32px rgba(220,80,20,0.55)", padding: 16 }}>
-                <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: 1, color: "#FFD27A", marginBottom: 6 }}>⚠ CATASTROPHE · {CIVS[def.civ].name} · Ère {catastrophe.era}{city ? " · " + city.name : ""}</div>
-                <h2 style={{ margin: "0 0 10px", fontSize: 22, color: "#FFF4DC" }}>{def.icon} {def.title}</h2>
-                <p style={{ margin: "0 0 8px", lineHeight: 1.5, fontSize: 14 }}>{def.text.replaceAll("{city}", city?.name ?? "votre empire")}</p>
-                <div style={{ fontSize: 12, color: "#FFE2AE", marginBottom: 12 }}>Trésor disponible : 🪙 {fmtGold(pCiv.gold)} Or</div>
+                <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: 1, color: "#FFD27A", marginBottom: 6 }}>⚠ CATASTROPHE · {tCiv(lang, def.civ)} · {lang === "en" ? "Era" : "Ère"} {catastrophe.era}{city ? " · " + city.name : ""}</div>
+                <h2 style={{ margin: "0 0 10px", fontSize: 22, color: "#FFF4DC" }}>{def.icon} {tCatastrophe(lang, catastrophe.id).title}</h2>
+                <p style={{ margin: "0 0 8px", lineHeight: 1.5, fontSize: 14 }}>{tCatastrophe(lang, catastrophe.id).text.replaceAll("{city}", city?.name ?? (lang === "en" ? "your empire" : "votre empire"))}</p>
+                <div style={{ fontSize: 12, color: "#FFE2AE", marginBottom: 12 }}>{lang === "en" ? "Available Treasury:" : "Trésor disponible :"} 🪙 {fmtGold(pCiv.gold)} {lang === "en" ? "Gold" : "Or"}</div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   {city ? def.labels.map((label, i) => {
                     const effect = catastropheEffect(game, catastrophe, i, game.playerCiv);
@@ -4662,7 +4698,7 @@ export default function ImperiumRomanum() {
                         {disabled && <div style={{ fontSize: 12, fontWeight: 600, marginTop: 4, color: "#A32012" }}>Or insuffisant : il manque {fmtGold(cost - pCiv.gold)} Or.</div>}
                       </button>
                     );
-                  }) : <button type="button" onClick={() => setGame((p) => p ? resolveCatastrophe(p, 1) : p)} style={btnStyle(true)}>Continuer</button>}
+                  }) : <button type="button" onClick={() => setGame((p) => p ? resolveCatastrophe(p, 1) : p)} style={btnStyle(true)}>{lang === "en" ? "Continue" : "Continuer"}</button>}
                 </div>
               </div>
             </div>
@@ -4676,7 +4712,7 @@ export default function ImperiumRomanum() {
         return (
           <div role="dialog" aria-modal="true" aria-label={ev.title} data-testid="choice-event" style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.68)", display: "flex", alignItems: "center", justifyContent: "center", padding: 10, zIndex: 59, boxSizing: "border-box" }}>
             <div data-testid="choice-event-panel" style={{ width: "100%", maxWidth: 520, maxHeight: "calc(100dvh - 20px)", overflowY: "auto", overscrollBehavior: "contain", WebkitOverflowScrolling: "touch", touchAction: "pan-y", boxSizing: "border-box", background: theme.bg.elevated, color: theme.text.primary, borderRadius: theme.radius.xl, border: "2px solid " + pDef.color, padding: 16 }}>
-              <div style={{ fontSize: 12, color: theme.text.secondary, marginBottom: 6 }}>{EVENT_FAMILIES[ev.family]} · Ère {pending.era} · {city.name}</div>
+              <div style={{ fontSize: 12, color: theme.text.secondary, marginBottom: 6 }}>{tEventFamily(lang, EVENT_FAMILIES[ev.family])} · {lang === "en" ? "Era" : "Ère"} {pending.era} · {city.name}</div>
               <h2 style={{ margin: "0 0 10px", fontSize: 20 }}>{ev.icon} {ev.title}</h2>
               <p style={{ margin: "0 0 8px", lineHeight: 1.5, fontSize: 14 }}>{ev.text.replaceAll("{city}", city.name)}</p>
               <div style={{ fontSize: 12, color: theme.text.secondary, marginBottom: 12 }}>Trésor disponible : 🪙 {fmtGold(pCiv.gold)} Or</div>
@@ -4706,10 +4742,10 @@ export default function ImperiumRomanum() {
         <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.72)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16, zIndex: 60 }}>
           <div style={{ width: "100%", maxWidth: 440, background: theme.bg.elevated, borderRadius: theme.radius.xl, border: `2px solid ${pDef.color}`, padding: 22, textAlign: "center" }}>
             <div style={{ fontSize: 36 }}>{game.victory === "win" ? "🏆" : "💀"}</div>
-            <h2 style={{ margin: "8px 0" }}>{game.victory === "win" ? "Victoire impériale !" : "Défaite"}</h2>
-            <p style={{ fontSize: 14, color: theme.text.secondary, marginBottom: 16 }}>{game.victoryMsg}</p>
+            <h2 style={{ margin: "8px 0" }}>{game.victory === "win" ? (lang === "en" ? "Imperial Victory!" : "Victoire impériale !") : (lang === "en" ? "Defeat" : "Défaite")}</h2>
+            <p style={{ fontSize: 14, color: theme.text.secondary, marginBottom: 16 }}>{tText(lang, game.victoryMsg ?? "")}</p>
             <button type="button" onClick={() => { setGame(null); setSetup(initialSetup()); setIntroStep(0); }} style={{ padding: "10px 20px", borderRadius: 8, border: "none", background: pDef.color, color: "#FFF", fontWeight: 700, cursor: "pointer" }}>
-              Nouvelle partie
+              {lang === "en" ? "New Game" : "Nouvelle partie"}
             </button>
           </div>
         </div>

@@ -839,3 +839,191 @@ export function tMapPresetName(lang: Lang, presetId?: string): string {
   if (!p) return "";
   return lang === "en" ? p.nameEn : p.nameFr;
 }
+
+
+// ─── V12.5: COMPLETE ENGLISH TRANSLATIONS (RULES, VICTORIES, EVENTS, LOGS, UI) ───
+export function tUnitTitle(lang: Lang, title: string): string {
+  if (lang !== "en") return title;
+  if (title === "Héros") return "Hero";
+  if (title === "Vétéran d'élite") return "Elite Veteran";
+  if (title === "Élite") return "Elite";
+  return title;
+}
+
+export function tEventFamily(lang: Lang, family: string): string {
+  if (lang !== "en") return family;
+  const map: Record<string, string> = {
+    "Vie civique": "Civic Life",
+    "Économie": "Economy",
+    "Armée": "Military",
+    "Diplomatie": "Diplomacy",
+    "Science": "Science",
+    "Civilisation": "Civilization",
+    "Culture": "Culture",
+    "Religion": "Religion",
+    "Exploration": "Exploration",
+    "Commerce": "Trade",
+    "Politique": "Politics",
+  };
+  return map[family] ?? family;
+}
+
+export function tRuleTabLabel(lang: Lang, id: string, frLabel: string): string {
+  if (lang !== "en") return frLabel;
+  const map: Record<string, string> = {
+    victory: "🏆 Victories",
+    cities: "🏛 Cities & Hygiene",
+    army: "⚔ Army & XP",
+    tech: "🔬 Technologies",
+    trade: "🛣 Roads & Trade",
+    wonders: "🏺 Wonders & Great People",
+    barbarians: "⛺ Barbarians & Ruins",
+    atlantis: "🔱 Atlantis",
+  };
+  return map[id] ?? frLabel;
+}
+
+export function tRuleParagraphs(lang: Lang, tab: string, frParagraphs: string[]): string[] {
+  if (lang !== "en") return frParagraphs;
+  switch (tab) {
+    case "victory":
+      return [
+        "All five victory conditions are checked at the end of every turn. The first one you complete grants victory. You lose if you have neither a city nor a Settler left.",
+        "🌑 Dark Age: once per era, a 10-turn global crisis erupts. Barbarian hordes surge (up to 100 Barbarians) and city growth is halved for all civilizations.",
+        "🔥 Barbarian Invasions: once during Era 4, elite barbarian hordes (Warlords & Steppe Raiders, up to 120 units) invade the map for 20 turns. Captured cities join the Vandal Kingdom.",
+      ];
+    case "cities":
+      return [
+        "Select a Settler and found a city on open land at least 3 tiles from any other city. Recruiting a Settler costs 1 Population (minimum 2 Population required).",
+        "Each city works up to 18 tiles within a 2-tile radius. Unassigned citizens become Specialists generating +1 Gold and +1 Science each.",
+        "Surplus Food grows the city (12 + 7 × Population required). Workers build farms, mines, roads, and improvements — never on a city tile itself.",
+        "Base Hygiene is 5. Above Hygiene, growth slows by 25% / 50% / 75% and stops at +4 over Hygiene. Build Hygiene buildings (Wells, Aqueducts, Baths, Sewers) to sustain large cities.",
+        "Building upkeep: regular buildings cost 1–3 Gold/turn depending on era. Wonders cost 0 upkeep. The capital Palace provides +8 Gold/turn.",
+      ];
+    case "army":
+      return [
+        "Combat victories (+5 XP) and Ancient Ruins (+5 XP) grant experience to units. XP Attack Tiers: +1 ATK at 10 XP (Elite), +2 ATK at 30 XP (Elite Veteran), and +3 ATK maximum at 100 XP (Hero). XP is preserved when upgrading units.",
+        "Allied units can pass through fortified allied military units. Fortify a military unit inside every non-capital city to preserve its Loyalty.",
+        "Forests, hills, and fortifications boost Defense. Track your army cap and upkeep in ☰ → Army & Upkeep.",
+      ];
+    case "tech":
+      return [
+        "The tech tree contains 48 technologies across 4 eras of 12: Archaic, Classical, Republic, and Empire. Research all 12 techs of an era to advance.",
+        "At the start of each era, choose an Era Specialization active for that entire era.",
+        "First Discoverer bonus: −50% Production on the first building unlocked by that tech (or +40 Gold if none). Certain techs also grant a Great Person.",
+        "Era Race: the first civilization to reach a new era gains a Great Person and +10% Production until a second civilization catches up. Lagging civs suffer −10% Production.",
+      ];
+    case "trade":
+      return [
+        "Roads halve terrain movement cost (0.5 on plains, 1 on forest/hill/marsh). Workers build roads on valid non-city tiles.",
+        "Planned paths: select a unit and tap a distant explored tile to auto-move over multiple turns. Cancels automatically if an enemy appears within 2 tiles.",
+        "With Trade Routes tech, two cities linked by a continuous road create an automatic trade route. International routes earn ×1.5 Gold (requires a Road Pact in Diplomacy).",
+      ];
+    case "wonders":
+      return [
+        "There are 24 unique World Wonders. If another civilization finishes the same Wonder first, your project is refunded partially. Capturing a city transfers its Wonders.",
+        "Each civilization also has era-specific National Wonders, and two special Victory Wonders exist: Grand Universal Observatory (48 techs) and Grand World Emporium (80% world trade share).",
+        "Great People are mobile units: move one onto or adjacent to a city or military unit to merge permanently.",
+      ];
+    case "barbarians":
+      return [
+        "The map starts with 39 barbarian camps and 85 Ancient Ruins (including 3 on Atlantis). Exploring a ruin grants: Regional Map (30%, reveals 6 tiles), small Gold cache (23.3%), Science points (23.3%), or +5 XP (23.3%, attack tiers at 10/30/100 XP). Destroying a camp grants 35 Gold and +5 XP.",
+        "Dark Age (10 turns, once per era): Barbarian hordes surge and city growth is halved.",
+        "Barbarian Invasions (20 turns, Era 4): Elite Warlords and Steppe Raiders invade the map. Cities captured by Barbarians form the Vandal Kingdom.",
+      ];
+    case "atlantis":
+      return [
+        "Atlantis is a 4-tile island in the western ocean: 3 Ancient Ruins and 1 Sanctuary.",
+        "Coastal Sailing lets land units embark on coast tiles; Shipbuilding or Navigation unlocks deep ocean.",
+        "The Sanctuary recruits Atlas of Atlantis (+4 Prod, +4 Gold, +4 Science, +4 Hygiene in a city, or merge into an army). An adjacent Galley can explore Atlantis from the sea.",
+        "Grow your Atlantis city to 30 Population to achieve the Atlantis Victory!",
+      ];
+    default:
+      return frParagraphs.map((p) => tText(lang, p));
+  }
+}
+
+const PHRASE_EN: [RegExp, string][] = [
+  [/🏛 753 av\. J\.-C\. — Vous guidez /g, "🏛 753 BC — You lead "],
+  [/\. Fondez votre capitale avec votre Colon !/g, ". Found your capital with your Settler!"],
+  [/🗺 Explorez le brouillard : ruines antiques sur terre et épaves en mer\./g, "🗺 Explore the fog: ancient ruins on land and shipwrecks at sea."],
+  [/🔨 Aménagement construit : /g, "🔨 Improvement built: "],
+  [/⬆ (.+?) amélioré en (.+?) \(-(\d+) Or, XP & titres conservés\) !/g, "⬆ $1 upgraded to $2 (-$3 Gold, XP & titles kept)!"],
+  [/🧭 (.+?) devient Découvreur \(\+1 MOUV, \+1 vision\) !/g, "🧭 $1 becomes Discoverer (+1 MOV, +1 vision)!"],
+  [/⭐ Promotion \((\d+) XP\) : (.+?) devient (.+?) \(\+(\d+) ATT, \+(\d+) DÉF, \+(\d+) PV max\) !/g, "⭐ Promotion ($1 XP): $2 becomes $3 (+$4 ATK, +$5 DEF, +$6 max HP)!"],
+  [/🔥 Campement barbare détruit !/g, "🔥 Barbarian Camp Destroyed!"],
+  [/\+35 Or pillés et \+1 victoire d'XP pour votre unité !/g, "+35 Gold looted and +5 XP for your unit!"],
+  [/🔥 (.+?) détruit un campement barbare \(\+35 Or, \+1 victoire\) !/g, "🔥 $1 destroys a barbarian camp (+35 Gold, +5 XP)!"],
+  [/✨ Sanctuaire de l'Atlantide/g, "✨ Sanctuary of Atlantis"],
+  [/🌑 Début de l'Âge sombre/g, "🌑 Dark Age Begins"],
+  [/☀ Fin de l'Âge sombre/g, "☀ Dark Age Ends"],
+  [/🔥 Début des Invasions Barbares/g, "🔥 Barbarian Invasions Begin"],
+  [/☀ Fin des Invasions Barbares/g, "☀ Barbarian Invasions End"],
+  [/🎁 Tribut de (\d+) Or envoyé à /g, "🎁 Tribute of $1 Gold sent to "],
+  [/🕊 Traité de paix signé avec /g, "🕊 Peace treaty signed with "],
+  [/🛣 Accord de route commerciale conclu avec /g, "🛣 Trade road pact signed with "],
+  [/⚔ Vous déclarez la guerre à /g, "⚔ You declare war on "],
+  [/⚔ (.+?) déclare la guerre à /g, "⚔ $1 declares war on "],
+  [/🕊 Pacte de paix signé entre /g, "🕊 Peace pact signed between "],
+  [/🛣 Accord de route commerciale signé entre /g, "🛣 Trade road pact signed between "],
+  [/⚠ Trésor vide : /g, "⚠ Empty treasury: "],
+  [/🔥 Rébellion ! /g, "🔥 Rebellion! "],
+  [/Victoire des Merveilles/g, "Wonder Victory"],
+  [/Victoire militaire/g, "Military Victory"],
+  [/Victoire de l'Atlantide/g, "Atlantis Victory"],
+  [/Victoire scientifique/g, "Science Victory"],
+  [/Victoire commerciale/g, "Trade Victory"],
+  [/Accomplie/g, "Completed"],
+  [/ av\. J\.-C\./g, " BC"],
+  [/ apr\. J\.-C\./g, " AD"],
+  [/\bNourr\b/g, "Food"],
+  [/\bDÉF\b/g, "DEF"],
+  [/\bATT\b/g, "ATK"],
+  [/\bMOUV\b/g, "MOV"],
+  [/\bPV\b/g, "HP"],
+  [/\bOr\b/g, "Gold"],
+  [/\bTours\b/g, "Turns"],
+  [/\btours\b/g, "turns"],
+  [/\btour\b/g, "turn"],
+  [/\bTour\b/g, "Turn"],
+  [/\bÈre\b/g, "Era"],
+  [/\bVilles\b/g, "Cities"],
+  [/\bville\b/g, "city"],
+  [/\bvilles\b/g, "cities"],
+  [/\bHygiène\b/g, "Hygiene"],
+  [/\bLoyauté\b/g, "Loyalty"],
+  [/\bloyauté\b/g, "loyalty"],
+  [/\bPopulation\b/g, "Population"],
+  [/\bMerveilles\b/g, "Wonders"],
+  [/\bBâtiments\b/g, "Buildings"],
+  [/\bAménagements\b/g, "Improvements"],
+  [/\baménagement\b/g, "improvement"],
+  [/\baménagements\b/g, "improvements"],
+  [/\bOuvrier\b/g, "Worker"],
+  [/\bGuerrier\b/g, "Warrior"],
+  [/\bColon\b/g, "Settler"],
+  [/\bÉclaireur\b/g, "Scout"],
+  [/\bCatastrophe\b/g, "Catastrophe"],
+  [/\bEn paix\b/g, "At Peace"],
+  [/\bEn guerre\b/g, "At War"],
+  [/\bTendu\b/g, "Tense"],
+  [/\bGaule\b/g, "Gaul"],
+  [/\bGrèce\b/g, "Greece"],
+  [/\bÉgypte\b/g, "Egypt"],
+  [/\bPerse\b/g, "Persia"],
+  [/\bRoyaume Vandale\b/g, "Vandal Kingdom"],
+  [/\bFerme\b/g, "Farm"],
+  [/\bCarrière\b/g, "Quarry"],
+  [/\bPâturage\b/g, "Pasture"],
+  [/\bScierie\b/g, "Lumber Mill"],
+  [/\bRoute\b/g, "Road"],
+];
+
+export function tText(lang: Lang, text: string): string {
+  if (lang !== "en" || !text) return text;
+  let out = text;
+  for (const [re, rep] of PHRASE_EN) {
+    out = out.replace(re, rep);
+  }
+  return out;
+}

@@ -63,6 +63,8 @@ export type ClientMessage =
   | { type: "chat_send"; text: string }
   | { type: "diplo_propose"; toCiv: CivId; kind: DiploProposalKind; amount?: number }
   | { type: "diplo_respond"; proposalId: string; accept: boolean }
+  | { type: "leave_room" }
+  | { type: "switch_to_ai"; targetCiv: CivId }
   | { type: "ping" };
 
 export type ServerMessage =

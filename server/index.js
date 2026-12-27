@@ -514,7 +514,6 @@ wss.on("connection", (ws) => {
         room.activeVisibleCityIds,
         room.fogByCiv
       );
-      prepareActiveTurnProjection(room);
       saveRoomToDisk(room);
       return;
     }

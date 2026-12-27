@@ -5141,6 +5141,66 @@ export function runEndTurn(prev: GameState): GameState {
 }
 
 // ─── MULTIPLAYER ENGINE HELPERS ─────────────────────────────────────────────
+export function isCityTile(g: GameState, q: number, r: number): boolean {
+  if (q < 0 || r < 0 || q >= g.w || r >= g.h) return false;
+  const tile = g.tiles[idx(q, r)];
+  if (tile?.cityId) return true;
+  return g.cities.some((c) => c.q === q && c.r === r);
+}
+
+export function canWorkerBuildImp(g: GameState, u: Unit, impId: ImpId): boolean {
+  if (u.type !== "worker" || u.moves <= 0 || u.owner === "barbarian") return false;
+  if (isCityTile(g, u.q, u.r)) return false;
+  const tile = g.tiles[idx(u.q, u.r)];
+  const im = IMPROVEMENTS[impId];
+  if (!tile || !im) return false;
+  if (!im.terrains.includes(tile.terrain)) return false;
+  const civ = g.civs[u.owner];
+  if (!civ) return false;
+  if (im.tech && !civ.techs.includes(im.tech)) return false;
+  if (impId === "road") {
+    if (tile.road) return false;
+    return !tile.owner || tile.owner === u.owner || !!civ.diplo[tile.owner]?.roadAccess;
+  }
+  return tile.imp !== impId && (!tile.owner || tile.owner === u.owner);
+}
+
+export function buildWorkerImp(prev: GameState, unitId: string, impId: ImpId): GameState {
+  const u = prev.units.find((x) => x.id === unitId);
+  if (!u || !canWorkerBuildImp(prev, u, impId)) return prev;
+  const ti = idx(u.q, u.r);
+  const tiles = prev.tiles.map((t, i) =>
+    i === ti ? (impId === "road" ? { ...t, road: true } : { ...t, imp: impId }) : t
+  );
+  const rem = (u.charges ?? 1) - 1;
+  const units = rem <= 0
+    ? prev.units.filter((x) => x.id !== u.id)
+    : prev.units.map((x) =>
+        x.id === u.id
+          ? { ...x, charges: rem, moves: 0, acted: true, plannedPath: undefined, pathKnownThreats: undefined, pathTurn: undefined }
+          : x
+      );
+  return {
+    ...prev,
+    tiles,
+    units,
+    log: [`🔨 Aménagement construit : ${IMPROVEMENTS[impId].name}.`, ...prev.log],
+  };
+}
+
+export function removeHumanPlayerFromGame(g: GameState, cid: CivId): GameState {
+  if (g.humanCivs) {
+    g.humanCivs = g.humanCivs.filter((c) => c !== cid);
+  }
+  if (g.civs[cid]) {
+    g.civs[cid].isPlayer = false;
+  }
+  if (g.playerCiv === cid && g.humanCivs && g.humanCivs.length > 0) {
+    g.playerCiv = g.humanCivs[0];
+  }
+  return g;
+}
+
 export function isHumanCiv(g: GameState, cid: CivId): boolean {
   return g.humanCivs ? g.humanCivs.includes(cid) : cid === g.playerCiv;
 }
@@ -5390,35 +5450,70 @@ export function mergePlayerTurn(
     }
   }
 
-  // 2. Merge units: keep hidden non-cid units from master, take all cid units & updated visible non-cid units from submitted
-  const hiddenMasterUnits = g.units.filter((u) => u.owner !== cid && !visibleUnitIds.has(u.id));
+  // 2. Merge units: keep hidden non-cid units from master (and any visible unit whose tile wasn't actively seen in submitted.fog),
+  // take all cid units & updated visible non-cid units from submitted
+  const subUnitIds = new Set(submitted.units.map((u) => u.id));
+  const keptMasterUnits = g.units.filter((u) => {
+    if (u.owner === cid) return false;
+    if (!visibleUnitIds.has(u.id)) return true;
+    if (subUnitIds.has(u.id)) return false;
+    // Only treat a visible enemy unit as killed if cid actively had vision (fog === 2) on its tile
+    return (submitted.fog?.[idx(u.q, u.r)] ?? 0) < 2;
+  });
   const subUnits = submitted.units.filter((u) => u.owner === cid || visibleUnitIds.has(u.id));
-  g.units = [...hiddenMasterUnits, ...subUnits];
+  g.units = [...keptMasterUnits, ...subUnits];
 
-  // 3. Merge cities: keep hidden non-cid cities from master, take all cid cities & visible non-cid cities (preserving untouched enemy prod)
-  const masterCityById = new Map(g.cities.map((c) => [c.id, c]));
-  const hiddenMasterCities = g.cities.filter((c) => c.owner !== cid && !visibleCityIds.has(c.id));
-  const subCities = submitted.cities
-    .filter((c) => c.owner === cid || visibleCityIds.has(c.id))
-    .map((c) => {
-      if (c.owner !== cid) {
-        const orig = masterCityById.get(c.id);
-        return orig ? { ...c, prod: orig.prod ? { ...orig.prod } : null } : c;
-      }
-      return c;
-    });
-  g.cities = [...hiddenMasterCities, ...subCities];
+  // 3. Merge cities: NEVER delete any existing city from master (cities can only be founded or captured, never vanished)
+  const mergedCityMap = new Map<string, City>();
+  for (const mc of g.cities) {
+    mergedCityMap.set(mc.id, mc);
+  }
+  for (const sc of submitted.cities) {
+    const orig = mergedCityMap.get(sc.id);
+    if (sc.owner === cid) {
+      // Own city (existing, newly founded, or newly captured by cid)
+      mergedCityMap.set(sc.id, {
+        ...sc,
+        buildings: [...sc.buildings],
+        ownedTiles: [...sc.ownedTiles],
+        workedTiles: [...sc.workedTiles],
+        prod: sc.prod ? { ...sc.prod } : null,
+      });
+    } else if (orig && visibleCityIds.has(sc.id)) {
+      // Visible non-cid city (e.g., damaged by cid): preserve master's production queue
+      mergedCityMap.set(sc.id, {
+        ...sc,
+        buildings: [...sc.buildings],
+        ownedTiles: [...sc.ownedTiles],
+        workedTiles: [...sc.workedTiles],
+        prod: orig.prod ? { ...orig.prod } : null,
+      });
+    }
+  }
+  g.cities = Array.from(mergedCityMap.values());
 
-  // 4. Merge tiles (improvements, roads, cleared POIs, ownership changes by cid)
+  // 4. Merge tiles (improvements, roads, cleared POIs, ownership changes by cid) — never allow imp on a city tile
+  const cityTileSet = new Set<number>(g.cities.map((c) => idx(c.q, c.r)));
   for (let i = 0; i < g.tiles.length && i < submitted.tiles.length; i++) {
     const mt = g.tiles[i];
     const st = submitted.tiles[i];
     if (st.owner === cid || mt.owner === cid) {
       mt.owner = st.owner;
     }
-    if (st.imp !== undefined && st.imp !== mt.imp) mt.imp = st.imp;
+    if (!cityTileSet.has(i) && !mt.cityId && st.imp !== undefined && st.imp !== mt.imp) {
+      mt.imp = st.imp;
+    }
     if (st.road && !mt.road) mt.road = true;
     if (mt.poi && !st.poi && (submitted.fog?.[i] ?? 0) > 0) mt.poi = undefined;
+  }
+  // Ensure every city tile has cityId set and never carries a worker improvement
+  for (const c of g.cities) {
+    const ct = g.tiles[idx(c.q, c.r)];
+    if (ct) {
+      ct.cityId = c.id;
+      ct.owner = c.owner;
+      delete ct.imp;
+    }
   }
 
   // 5. Merge catastrophes (keep other civs' pending, replace cid's pending with submitted)
