@@ -311,6 +311,9 @@ import {
   clearRoomToken,
   getUrlRoomCode,
   normalizeRoomCode,
+  saveActiveMpSession,
+  loadActiveMpSession,
+  clearActiveMpSession,
   setUrlRoomCode,
 } from "./mp-client";
 import type {
@@ -750,6 +753,13 @@ export default function ImperiumRomanum() {
         if (msg.type === "room_joined") {
           setMpError(null);
           saveRoomToken(msg.room.code, msg.token);
+          const mePlayer = msg.room.players.find((p) => p.id === msg.room.myPlayerId);
+          saveActiveMpSession({
+            roomCode: msg.room.code,
+            role: msg.room.isHost ? "host" : "guest",
+            playerToken: msg.token,
+            playerName: mePlayer?.name || "Empereur",
+          });
           setUrlRoomCode(msg.room.code);
           setMpRoom(msg.room);
           if (msg.room.status === "playing" && msg.game) {
@@ -822,9 +832,24 @@ export default function ImperiumRomanum() {
     return client;
   }, []);
 
-  // Auto-join or prefill when ?room=CODE is present in URL
+  // Auto-reconnect on reload/tab switch from localStorage active session OR ?room=CODE
   useEffect(() => {
     const urlCode = getUrlRoomCode();
+    const active = loadActiveMpSession();
+
+    if (active && (!urlCode || urlCode === active.roomCode)) {
+      setMpJoinCode(active.roomCode);
+      setMpMode("menu");
+      setMpNotice(`🔄 Reconnexion au salon ${active.roomCode}…`);
+      const client = ensureMpClient();
+      if (active.role === "host" && loadHostRoomFromStorage(active.roomCode)) {
+        client.hostResumeRoom(active.roomCode);
+      } else {
+        client.send({ type: "join_room", code: active.roomCode, token: active.playerToken });
+      }
+      return;
+    }
+
     if (!urlCode) return;
     setMpJoinCode(urlCode);
     setMpMode("menu");
@@ -834,9 +859,6 @@ export default function ImperiumRomanum() {
       const client = ensureMpClient();
       client.send({ type: "join_room", code: urlCode, token: savedTok || undefined });
     }
-    return () => {
-      // keep socket alive while mounted
-    };
   }, [ensureMpClient]);
 
   useEffect(() => {
@@ -880,6 +902,7 @@ export default function ImperiumRomanum() {
   };
 
   const mpLeaveRoom = () => {
+    clearActiveMpSession();
     if (mpRoom) {
       clearRoomToken(mpRoom.code);
       if (mpRoom.isHost) clearHostRoomStorage(mpRoom.code);
@@ -2434,10 +2457,10 @@ export default function ImperiumRomanum() {
     const stepNames = ["Civilisation", "Le Sage", "Nom", "Révélation"];
     const qi = Math.min(setup.answers.length, 2);
     return (
-      <div style={{ minHeight: "100vh", background: theme.bg.base, color: theme.text.primary, fontFamily: theme.font.family, padding: "16px 12px 28px", boxSizing: "border-box", overflowX: "hidden" }}>
+      <div data-testid="setup-scroll-container" style={{ height: "100dvh", overflowY: "auto", overflowX: "hidden", WebkitOverflowScrolling: "touch", background: theme.bg.base, color: theme.text.primary, fontFamily: theme.font.family, padding: "14px 12px 96px", boxSizing: "border-box" }}>
         <div style={{ maxWidth: 720, margin: "0 auto" }}>
           <div style={{ marginBottom: 14 }}>
-            <div style={{ fontSize: 12, color: theme.text.secondary, letterSpacing: 1.2, textTransform: "uppercase" }}>753 av. J.-C. · 4X Méditerranéen · v11.2</div>
+            <div style={{ fontSize: 12, color: theme.text.secondary, letterSpacing: 1.2, textTransform: "uppercase" }}>753 av. J.-C. · 4X Méditerranéen · v11.3</div>
             <h1 style={{ margin: "4px 0", fontSize: 26, fontWeight: 700 }}>Imperium Romanum</h1>
           </div>
           {/* MODE SWITCHER: SOLO / MULTIJOUEUR EN LIGNE */}
@@ -2733,46 +2756,75 @@ export default function ImperiumRomanum() {
                   })}
                 </div>
 
-                <button type="button" onClick={() => { setSetup((st) => ({ ...setupSelectCiv(st, mpRoom.myCiv), step: 2, answers: [] })); setMpSageOpen((v) => !v); }}
-                  style={{ ...back, marginTop: 0, fontSize: 13, minHeight: 40 }}>
-                  📜 {mpSageOpen ? "Fermer le questionnaire du Sage" : "Personnaliser mon dirigeant (Questionnaire du Sage)"}
-                </button>
+                {(() => {
+                  const myPl = mpRoom.players.find((p) => p.id === mpRoom.myPlayerId);
+                  return (
+                    <button
+                      type="button"
+                      data-testid="mp-sage-btn"
+                      onClick={() => { setSetup((st) => ({ ...setupSelectCiv(st, mpRoom.myCiv), step: 2, answers: [] })); setMpSageOpen((v) => !v); }}
+                      style={{
+                        width: "100%", padding: "11px 12px", minHeight: 44, borderRadius: theme.radius.md, cursor: "pointer",
+                        background: mpSageOpen ? theme.bg.base : CIVS[mpRoom.myCiv].color,
+                        color: mpSageOpen ? theme.text.primary : "#ffffff",
+                        border: "1px solid " + (mpSageOpen ? theme.border.strong : CIVS[mpRoom.myCiv].color),
+                        fontWeight: 700, fontSize: 13, fontFamily: theme.font.family,
+                      }}
+                    >
+                      {mpSageOpen
+                        ? "✕ Fermer le récit de fondation"
+                        : myPl?.hasFounder
+                          ? `👑 Dirigeant : ${myPl.founderName} (Refaire le récit de fondation)`
+                          : "📜 Récit de fondation & Créer mon dirigeant"}
+                    </button>
+                  );
+                })()}
 
                 {mpSageOpen && (() => {
                   const sf = FOUNDING[mpRoom.myCiv];
-                  const sqi = setup.answers.length;
+                  const sqi = Math.min(setup.answers.length, 2);
                   const mpFounder = setup.step === 4 ? makeFounder({ ...setup, civ: mpRoom.myCiv }) : null;
                   return (
-                    <div style={{ marginTop: 10, padding: 12, borderRadius: theme.radius.md, background: theme.bg.elevated, border: "1px solid " + theme.border.default }}>
+                    <div data-testid="mp-sage-panel" style={{ marginTop: 10, padding: 12, borderRadius: theme.radius.md, background: theme.bg.elevated, border: "2px solid " + CIVS[mpRoom.myCiv].color, boxSizing: "border-box" }}>
                       {setup.step === 2 && (
                         <>
-                          <div style={{ fontSize: 12, color: theme.text.secondary, marginBottom: 4 }}>📜 {sf.sage} · Question {sqi + 1}/3</div>
-                          <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>{sf.q[sqi].q}</div>
-                          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                          <div data-testid="mp-sage-story" style={{ padding: "10px 12px", marginBottom: 10, borderRadius: theme.radius.md, background: theme.bg.subtle, borderLeft: "4px solid " + CIVS[mpRoom.myCiv].color, fontSize: 13, lineHeight: 1.55, fontStyle: "italic" }}>
+                            {sf.story}
+                          </div>
+                          <div style={{ fontSize: 12, color: theme.text.secondary, marginBottom: 4 }}>📜 {sf.sage} · Question {sqi + 1} sur 3</div>
+                          <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8, lineHeight: 1.35 }}>{sf.q[sqi].q}</div>
+                          <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
                             {sf.q[sqi].a.map((a, i) => (
-                              <button key={i} type="button" style={{ ...choice, padding: "9px 10px", fontSize: 13, minHeight: 38 }} onClick={() => setSetup((st) => setupAnswer({ ...st, civ: mpRoom.myCiv }, i))}>{a.text}</button>
+                              <button key={sqi + "-" + i} type="button" data-testid={"mp-sage-choice-" + i} style={{ ...choice, padding: "10px 12px", fontSize: 13, minHeight: 42 }} onClick={() => setSetup((st) => setupAnswer({ ...st, civ: mpRoom.myCiv }, i))}>{a.text}</button>
                             ))}
                           </div>
                         </>
                       )}
                       {setup.step === 3 && (
                         <>
-                          <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>👑 Nommez votre dirigeant</div>
-                          <input type="text" value={setup.name} placeholder={sf.defaultName} maxLength={32}
+                          <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 6 }}>👑 Nommez votre dirigeant</div>
+                          <input
+                            data-testid="mp-founder-name-input"
+                            type="text"
+                            value={setup.name}
+                            placeholder={sf.defaultName}
+                            maxLength={32}
                             onChange={(e: ChangeEvent<HTMLInputElement>) => { const v = e.currentTarget.value; setSetup((st) => ({ ...st, name: v })); }}
-                            style={{ width: "100%", boxSizing: "border-box", padding: "9px 10px", marginBottom: 8, borderRadius: theme.radius.md, border: "1px solid " + theme.border.default, background: theme.bg.base, color: theme.text.primary }} />
-                          <button type="button" disabled={!setup.name.trim()} onClick={() => setSetup((st) => setupConfirmName({ ...st, civ: mpRoom.myCiv }))} style={{ ...primary, minHeight: 40, fontSize: 14 }}>Valider →</button>
+                            onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => { if (e.key === "Enter" && setup.name.trim()) setSetup((st) => setupConfirmName({ ...st, civ: mpRoom.myCiv })); }}
+                            style={{ width: "100%", boxSizing: "border-box", padding: "11px 12px", minHeight: 44, fontSize: 15, marginBottom: 10, borderRadius: theme.radius.md, border: "1px solid " + theme.border.default, background: theme.bg.base, color: theme.text.primary }}
+                          />
+                          <button type="button" data-testid="mp-founder-name-confirm" disabled={!setup.name.trim()} onClick={() => setSetup((st) => setupConfirmName({ ...st, civ: mpRoom.myCiv }))} style={{ ...primary, minHeight: 44, fontSize: 14, opacity: setup.name.trim() ? 1 : 0.5 }}>Valider ce nom →</button>
                         </>
                       )}
                       {setup.step === 4 && mpFounder && (
                         <>
-                          <div style={{ fontWeight: 700, fontSize: 15 }}>👑 {mpFounder.name}</div>
-                          <div style={{ fontSize: 12, color: theme.text.secondary, marginBottom: 8 }}>{mpFounder.title}</div>
-                          <button type="button" onClick={() => {
+                          <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 4 }}>👑 {mpFounder.name}</div>
+                          <div style={{ fontSize: 13, color: theme.text.secondary, marginBottom: 10, lineHeight: 1.4 }}>{mpFounder.title}</div>
+                          <button type="button" data-testid="mp-founder-apply-btn" onClick={() => {
                             mpClientRef.current?.send({ type: "update_player", founder: mpFounder });
                             setMpSageOpen(false);
                             showMpNotice("👑 Dirigeant personnalisé enregistré !");
-                          }} style={{ ...primary, minHeight: 40, fontSize: 14, background: "#157347" }}>
+                          }} style={{ ...primary, minHeight: 44, fontSize: 14, background: "#157347" }}>
                             ✓ Utiliser ce dirigeant dans la partie
                           </button>
                         </>
@@ -4033,6 +4085,13 @@ export default function ImperiumRomanum() {
                   {pCiv.raceMod !== 0 && <div>{raceLabel(pCiv)}</div>}
                   {curTech && <div>Recherche : {curTech.name} ({Math.floor(pCiv.techProgress)}/{curTech.cost})</div>}
                 </div>
+                {isMpPlaying && (
+                  <div style={{ marginBottom: 10, display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    <button type="button" onClick={() => { setModal("none"); mpLeaveRoom(); }} style={{ ...btnStyle(), width: "100%", color: theme.text.danger, borderColor: theme.text.danger }}>
+                      🚪 Quitter le salon multijoueur
+                    </button>
+                  </div>
+                )}
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8 }}>
                   {([
                     ["cities", "🏛 Villes"], ["tech", "🔬 Techs"], ["trade", "🪙 Commerce"],

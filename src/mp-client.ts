@@ -24,6 +24,45 @@ export { normalizeRoomCode };
 
 const TOKEN_PREFIX = "imperium_mp_token_";
 const LAST_ROOM_KEY = "imperium_mp_last_room";
+const ACTIVE_SESSION_KEY = "imperium_active_mp_session";
+
+export interface ActiveMpSession {
+  roomCode: string;
+  role: "host" | "guest";
+  playerToken: string;
+  playerName: string;
+}
+
+export function saveActiveMpSession(session: ActiveMpSession): void {
+  try {
+    window.localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify({
+      ...session,
+      roomCode: normalizeRoomCode(session.roomCode),
+    }));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadActiveMpSession(): ActiveMpSession | null {
+  try {
+    const raw = window.localStorage.getItem(ACTIVE_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as ActiveMpSession;
+    if (!parsed || !parsed.roomCode || !parsed.playerToken) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function clearActiveMpSession(): void {
+  try {
+    window.localStorage.removeItem(ACTIVE_SESSION_KEY);
+  } catch {
+    // ignore
+  }
+}
 
 export function getSavedToken(code: string): string | null {
   try {
