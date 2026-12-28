@@ -2052,16 +2052,28 @@ export default function ImperiumRomanum() {
     const movingIntoAlly = moveHint && !!selUnit && selUnit.owner === game.playerCiv && !selUnit.fortified
       && !(selUnit.q === q && selUnit.r === r) && !citizenMode
       && (ownStack.length > 0 || game.cities.some((c) => c.q === q && c.r === r && c.owner === game.playerCiv));
-    // Tapping one of your own units selects it and cycles through the stack.
+    // Tapping a tile with your own unit(s) selects the unit first, cycles through any stack,
+    // and if an allied city sits on the same tile, tapping again after the last unit opens the city!
     if (ownStack.length > 0 && !citizenMode && !movingIntoAlly) {
       const ordered = ownStack.map((u, i) => ({ u, i })).sort((a, b) =>
         Number(!!a.u.fortified) - Number(!!b.u.fortified)
         || Number(b.u.moves > 0) - Number(a.u.moves > 0)
         || a.i - b.i).map((x) => x.u);
+      const ownCityHere = game.cities.find((c) => c.q === q && c.r === r && c.owner === game.playerCiv);
       const current = ordered.findIndex((u) => u.id === selUnitId);
+      if (ownCityHere && current === ordered.length - 1) {
+        setSelCityId(ownCityHere.id);
+        setSelUnitId(null);
+        setCityOpen(true);
+        setCityTab("production");
+        setCitizenMode(false);
+        setMoveHint(false);
+        return;
+      }
       const ownOnTile = current >= 0 ? ordered[(current + 1) % ordered.length] : ordered[0];
       setSelUnitId(ownOnTile.id);
       setSelCityId(null);
+      setCityOpen(false);
       setCitizenMode(false);
       setMoveHint(false);
       return;
@@ -2502,7 +2514,7 @@ export default function ImperiumRomanum() {
           <div style={{ marginBottom: 14, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div style={{ minWidth: 0 }}>
               <div data-testid="version-badge" style={{ fontSize: 12, color: theme.text.secondary, letterSpacing: 1.1, textTransform: "uppercase" }}>
-                {lang === "en" ? "753 BC · Ancient 4X · v12.5" : "753 av. J.-C. · 4X Antique · v12.5"}
+                {lang === "en" ? "753 BC · Ancient 4X · v12.6" : "753 av. J.-C. · 4X Antique · v12.6"}
               </div>
               <h1 style={{ margin: "4px 0 0", fontSize: 26, fontWeight: 700 }}>Imperium Romanum</h1>
             </div>
@@ -3535,7 +3547,7 @@ export default function ImperiumRomanum() {
                     <button key={gp.id} type="button" onClick={() => doFusion(gp.id, "army", selUnit.id)} style={compactBtn}>⚔ Fusionner {tGreatPerson(lang, gp.greatPersonId!)}</button>
                   ))}
                   {game.cities.filter((c) => c.owner === game.playerCiv && c.q === selUnit.q && c.r === selUnit.r).map((c) => (
-                    <button key={c.id} type="button" onClick={() => openCity(c)} style={compactBtn}>{lang === "en" ? `🏛 Open ${c.name}` : `🏛 Ouvrir ${c.name}`}</button>
+                    <button key={c.id} type="button" data-testid="unit-open-city-btn" onClick={() => openCity(c)} style={{ ...compactBtn, background: theme.fill.accentSubtle, fontWeight: 700 }}>{lang === "en" ? `🏛 Open ${c.name}` : `🏛 Ouvrir ${c.name}`}</button>
                   ))}
                   {!UNITS[selUnit.type].civil && !selUnit.fortified && selUnit.moves > 0 && (
                     <button type="button" onClick={doFortifyUnit} style={compactBtn}>{t(lang, "fortify")}</button>
@@ -3660,10 +3672,15 @@ export default function ImperiumRomanum() {
                   {isDarkAge(game) && <span style={{ flex: "0 0 auto", color: theme.text.warning, fontWeight: 700 }}>🌑 Croissance ÷2</span>}
                   <span style={{ color: penalty > 0 ? theme.text.warning : theme.text.secondary }}>🧼{hygiene}/{selCity.pop}{penalty >= 1 ? " · Bloquée (-100 %)" : penalty > 0 ? " · -" + Math.round(penalty * 100) + " %" : ""}</span>
                   {citizenMode ? (
-                    <button type="button" onClick={() => { setCitizenMode(false); setCityOpen(true); setCityTab("citizens"); }} style={compactBtn}>✓ Terminer citoyens</button>
+                    <button type="button" onClick={() => { setCitizenMode(false); setCityOpen(true); setCityTab("citizens"); }} style={compactBtn}>{lang === "en" ? "✓ Done Citizens" : "✓ Terminer citoyens"}</button>
                   ) : (
-                    <button type="button" onClick={() => { setCityOpen(true); setCityTab("production"); }} style={{ ...compactBtn, background: theme.fill.primary, color: theme.text.onPrimary }}>🏛 Ouvrir ville</button>
+                    <button type="button" data-testid="open-city-btn" onClick={() => { setCityOpen(true); setCityTab("production"); }} style={{ ...compactBtn, background: theme.fill.primary, color: theme.text.onPrimary }}>{lang === "en" ? "🏛 Open City" : "🏛 Ouvrir ville"}</button>
                   )}
+                  {mine && game.units.filter((u) => u.owner === game.playerCiv && u.q === selCity.q && u.r === selCity.r).map((gu) => (
+                    <button key={gu.id} type="button" data-testid={"select-garrison-" + gu.type} onClick={() => { setSelUnitId(gu.id); setSelCityId(null); setCityOpen(false); setCitizenMode(false); }} style={compactBtn}>
+                      {UNITS[gu.type].icon} {lang === "en" ? `Select ${tUnit(lang, gu.type)}` : `Sélectionner ${UNITS[gu.type].name}`}
+                    </button>
+                  ))}
                   {nearby.map((gp) => <button key={gp.id} type="button" onClick={() => doFusion(gp.id, "city", selCity.id)} style={compactBtn}>✨ Fusionner {tGreatPerson(lang, gp.greatPersonId!)}</button>)}
                   <button type="button" aria-label="Désélectionner la ville" onClick={close} style={{ ...compactBtn, marginLeft: "auto" }}>✕</button>
                 </div>
@@ -3673,9 +3690,14 @@ export default function ImperiumRomanum() {
               <div>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, marginBottom: 5 }}>
                   <strong style={{ fontSize: 15 }}>{selCity.isCapital ? "★ " : ""}{selCity.name} <span style={{ fontSize: 12, fontWeight: 400, color: theme.text.secondary }}>· {tCiv(lang, selCity.owner)} · Pop {selCity.pop} · PV {selCity.hp}/{selCity.maxHp}</span></strong>
-                  <div style={{ display: "flex", gap: 4 }}>
-                    <button type="button" onClick={() => setCityOpen(false)} style={compactBtn}>Réduire</button>
-                    <button type="button" aria-label="Fermer la ville" onClick={close} style={compactBtn}>✕</button>
+                  <div style={{ display: "flex", gap: 4, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                    {mine && game.units.filter((u) => u.owner === game.playerCiv && u.q === selCity.q && u.r === selCity.r).map((gu) => (
+                      <button key={gu.id} type="button" data-testid={"select-garrison-open-" + gu.type} onClick={() => { setSelUnitId(gu.id); setSelCityId(null); setCityOpen(false); setCitizenMode(false); }} style={{ ...compactBtn, background: theme.fill.accentSubtle, fontWeight: 700 }}>
+                        {UNITS[gu.type].icon} {lang === "en" ? `Select ${tUnit(lang, gu.type)}` : `Sélectionner ${UNITS[gu.type].name}`}
+                      </button>
+                    ))}
+                    <button type="button" onClick={() => setCityOpen(false)} style={compactBtn}>{lang === "en" ? "Minimize" : "Réduire"}</button>
+                    <button type="button" aria-label={lang === "en" ? "Close city" : "Fermer la ville"} onClick={close} style={compactBtn}>✕</button>
                   </div>
                 </div>
                 <div style={{ fontSize: 12, marginBottom: 4 }}>🌾+{y.food} · ⚒+{y.prod} · 🪙+{y.gold} · 🔬+{y.sci} · 🛡{y.def}{selCity.isCapital ? " · 🏛 Palais : +" + PALACE_GOLD + " Or inclus" : ""}</div>

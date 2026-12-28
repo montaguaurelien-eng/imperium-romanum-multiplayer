@@ -691,7 +691,10 @@ export function generateMap(seed = 753): Tile[] {
 
 // ─── GAME HELPERS ───────────────────────────────────────────────────────────
 let uidCounter = 1;
-export const nextId = (p: string): string => `${p}_${uidCounter++}`;
+const SESSION_UID_TAG = (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+  ? crypto.randomUUID().slice(0, 6)
+  : Math.random().toString(36).slice(2, 8));
+export const nextId = (p: string): string => `${p}_${SESSION_UID_TAG}_${uidCounter++}`;
 
 export const factionColor = (id: FactionId): string => (id === "barbarian" ? "#7B241C" : CIVS[id].color);
 export const factionName = (id: FactionId): string => (id === "barbarian" ? "Barbares" : CIVS[id].name);
@@ -5460,7 +5463,16 @@ export function mergePlayerTurn(
     // Only treat a visible enemy unit as killed if cid actively had vision (fog === 2) on its tile
     return (submitted.fog?.[idx(u.q, u.r)] ?? 0) < 2;
   });
-  const subUnits = submitted.units.filter((u) => u.owner === cid || visibleUnitIds.has(u.id));
+  const keptUnitIds = new Set(keptMasterUnits.map((u) => u.id));
+  const subUnits = submitted.units
+    .filter((u) => u.owner === cid || visibleUnitIds.has(u.id))
+    .map((u) => {
+      // Guard against legacy/cross-client ID collisions with another player's unit
+      if (u.owner === cid && keptUnitIds.has(u.id)) {
+        return { ...u, id: nextId("u") };
+      }
+      return { ...u };
+    });
   g.units = [...keptMasterUnits, ...subUnits];
 
   // 3. Merge cities: NEVER delete any existing city from master (cities can only be founded or captured, never vanished)
@@ -5471,9 +5483,12 @@ export function mergePlayerTurn(
   for (const sc of submitted.cities) {
     const orig = mergedCityMap.get(sc.id);
     if (sc.owner === cid) {
-      // Own city (existing, newly founded, or newly captured by cid)
-      mergedCityMap.set(sc.id, {
+      // Guard against cross-client ID collision with a different city at different coordinates
+      const idCollidesOtherCity = orig && (orig.q !== sc.q || orig.r !== sc.r);
+      const cityId = idCollidesOtherCity ? nextId("c") : sc.id;
+      mergedCityMap.set(cityId, {
         ...sc,
+        id: cityId,
         buildings: [...sc.buildings],
         ownedTiles: [...sc.ownedTiles],
         workedTiles: [...sc.workedTiles],
