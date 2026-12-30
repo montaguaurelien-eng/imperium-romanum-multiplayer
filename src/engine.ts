@@ -1,5 +1,26 @@
 import { HANDCRAFTED_MAPS, HANDCRAFTED_MAP_BY_ID, pickRandomHandcraftedMapId, generateHandcraftedMap } from "./handcraftedMaps";
 import { generateWorldMap, type WorldMapKind } from "./worldMaps";
+import {
+  ERA2_CHOICE_EVENTS,
+  applyEventSpecialEffects,
+  civBuffMultiplier,
+  civHasResourceAccess,
+  cloneDiplomacy,
+  declareWarWithConsequences,
+  hasTreaty,
+  initialDiplomacy,
+  migrateDiplomacy,
+  signTreatyInPlace,
+  executeTradeOfferInPlace,
+  breakTreaty,
+  runAIChoiceEvents,
+  type TreatyKind,
+  type TradeOffer,
+  updateDiplomacy,
+  type CivBuff,
+  type DiplomacyState,
+} from "./diplomacy";
+export * from "./diplomacy";
 export { HANDCRAFTED_MAPS, HANDCRAFTED_MAP_BY_ID, pickRandomHandcraftedMapId, generateHandcraftedMap };
 // ─── TYPES ──────────────────────────────────────────────────────────────────
 export type CivId = "rome" | "carthage" | "gaul" | "greece" | "egypt" | "persia" | "vandals";
@@ -84,6 +105,7 @@ export interface CivState {
   naturalBonuses?: NaturalWonderId[];
   spec?: SpecId; greatPeople: string[]; raceMod: number; econTurn?: number; econCities?: number;
   founder?: FounderProfile;
+  eventBuffs?: CivBuff[];
 }
 export interface WarAlert { civId: CivId; leaderName: string; reason: string; }
 export interface AttackAlert {
@@ -138,6 +160,7 @@ export interface GameState {
   /** Notification d'extension culturelle des frontières du joueur. */
   borderNotice?: string | null;
   borderNoticeEn?: string | null;
+  diplomacy?: DiplomacyState;
 }
 
 // ─── COMPACT DATA TABLES ────────────────────────────────────────────────────
@@ -1019,7 +1042,8 @@ export function computeTradeRoutes(g: GameState, civId: CivId): { routes: TradeR
           const wealthA = cityWealth(startCity, g.tiles);
           const wealthB = cityWealth(dest, g.tiles);
           const international = dest.owner !== civId;
-          const baseGold = (civId === "persia" ? 2 : 0) + Math.round((2 + wealthA + wealthB) * (international ? 1.5 : 1) * (civ.spec === "trade" ? 1.2 : 1));
+          const openBonus = international && hasTreaty(g, civId, dest.owner, "open_borders") ? 1.15 : 1;
+          const baseGold = (civId === "persia" ? 2 : 0) + Math.round((2 + wealthA + wealthB) * (international ? 1.5 : 1) * openBonus * (civ.spec === "trade" ? 1.2 : 1));
             const gold = fb(civ, "trade") ? baseGold + Math.max(1, Math.round(baseGold * fb(civ, "trade") / 100)) : baseGold;
           routes.push({ a: startCity, b: dest, international, wealthA, wealthB, gold });
         }
@@ -1226,6 +1250,12 @@ export function cityYields(city: City, tiles: Tile[], civ: CivState): { food: nu
   if (civ.spec === "agri") food = Math.round(food * 1.15);
   if (civ.spec === "trade") gold = Math.round(gold * 1.2);
   if (civ.spec === "learn") sci = Math.round(sci * 1.15);
+  if (civ.eventBuffs?.length) {
+    food = Math.max(0, Math.round(food * civBuffMultiplier(civ, "food")));
+    prod = Math.max(1, Math.round(prod * civBuffMultiplier(civ, "prod")));
+    gold = Math.max(0, Math.round(gold * civBuffMultiplier(civ, "gold")));
+    sci = Math.max(0, Math.round(sci * civBuffMultiplier(civ, "sci")));
+  }
   const prodMod = (civ.spec === "build" ? 1.15 : 1) * (1 + (civ.raceMod ?? 0));
   if (prodMod !== 1) prod = Math.max(1, Math.round(prod * prodMod));
   if (civ.founder) {
@@ -1343,6 +1373,8 @@ export function unitStats(u: Unit, g: GameState): { atk: number; def: number } {
   let d = def.def + TERRAINS[tile.terrain].def + (u.fortified ? 2 : 0) + xp.def;
   d += u.defBonus ?? 0;
   if (u.owner === "barbarian") return { atk: a, def: d };
+  if (g.civs[u.owner]?.eventBuffs?.length) a = Math.max(1, Math.round(a * civBuffMultiplier(g.civs[u.owner], "atk", g.turn)));
+  if (isMilitary(u) && (civHasResourceAccess(g, u.owner, "iron") || civHasResourceAccess(g, u.owner, "horses")) && !g.cities.some((c) => c.owner === u.owner && c.ownedTiles.some((ti) => g.tiles[ti]?.res === "iron" || g.tiles[ti]?.res === "horses"))) a += 1;
   const civ = g.civs[u.owner];
   if (!def.civil) {
     if (civ.spec === "war") a += 1;
@@ -2634,7 +2666,7 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
     darkAge: initialDarkAge(),
     log: [`🏛 753 av. J.-C. — Vous guidez ${CIVS[playerCiv].name}. Fondez votre capitale avec votre Colon !`, "🗺 Explorez le brouillard : ruines antiques sur terre et épaves en mer."],
     discovery: null, warAlert: null, victory: null,
-    mapType, mapSeed, mapPresetId, atlantisTiles, mapSize, territoryVersion: 3,
+    mapType, mapSeed, mapPresetId, atlantisTiles, mapSize, territoryVersion: 3, diplomacy: initialDiplomacy(),
   };
   g.log.unshift("🗺 Carte : " + mapLabelFr + ".");
   if (founder) g.log.unshift("👑 " + founder.name + ", " + founder.title + ", prend la tête de " + CIVS[playerCiv].name + ".");
@@ -3500,6 +3532,9 @@ export function ruleParagraphs(tab: RuleTab): string[] {
       ];
     case "trade":
       return [
+        "🤝 Diplomatie & Traités : signez des Alliances défensives (les alliés déclarent automatiquement la guerre à un agresseur), des Ouvertures des frontières (passage pacifique et +15 % de revenus commerciaux) ou des Pactes de non-agression (30 tours en Normal, renouvelables). Rompre un traité avant terme donne la réputation de Traître, de lourds griefs et une perte de loyauté.",
+        "⚖ Échanges & Exigences : négociez Or, Or/tour, ressources stratégiques ou de luxe (bonus temporaire), technologies et cases frontalières. Les civilisations IA évaluent vos offres (acceptation, refus ou contre-offre) et peuvent vous soumettre des exigences diplomatiques (tribut, aide militaire, case ou technologie) dont le refus crée un grief qui s'estompe lentement.",
+        "📜 Événements dès l'Ère 2 : à partir de l'Ère 2, les événements à choix multiples doublent de fréquence (~tous les 7 à 9 tours en Normal) avec des conséquences majeures, des suites différées et des crises impliquant vos voisins.",
         "La technologie Routes permet aux Ouvriers de construire des routes. Entrer sur une case avec une route divise par 2 le coût de déplacement du terrain : 0,5 point en plaine, 1 point en forêt, colline ou marais. Un Guerrier (2 Mvt) parcourt ainsi 4 cases de plaine avec route, et une Cavalerie (3 Mvt) en parcourt 6. Une route ne rapporte pas d'Or à elle seule.",
         "Trajets programmés : sélectionnez une unité puis touchez une case connue lointaine. L'unité suit le chemin le moins coûteux et continue automatiquement aux tours suivants. Le trajet s'annule avec ✖ Annuler trajet, si un ennemi apparaît à 2 cases ou moins, si l'unité est attaquée, si le chemin est bloqué ou si vous choisissez une nouvelle destination.",
         "Une unité alliée peut traverser une case occupée par une unité militaire alliée fortifiée, en ville comme en rase campagne, et peut s'y arrêter. Pour entrer dans une ville où se trouve déjà une unité alliée, touchez ➜ Déplacer puis la ville. Touchez plusieurs fois une case contenant plusieurs unités alliées pour passer de l'une à l'autre ; la première sélection privilégie une unité non fortifiée.",
@@ -4192,7 +4227,9 @@ export function exploreStopReason(g: GameState, u: Unit): string | null {
 function foreignPeaceTerritory(g: GameState, u: Unit, t: Tile): boolean {
   if (!t.owner || t.owner === u.owner || u.owner === "barbarian") return false;
   const rel = g.civs[u.owner]?.diplo[t.owner];
-  return rel?.status !== "war";
+  if (rel?.status === "war") return false;
+  if (hasTreaty(g, u.owner, t.owner, "open_borders")) return false;
+  return true;
 }
 
 function exploreBlocked(g: GameState, u: Unit, q: number, r: number): boolean {
@@ -4313,19 +4350,23 @@ export interface EventEffect {
   recruit?: number; great?: boolean; sea?: boolean; atlantis?: boolean;
   diplo?: number; damage?: number; fleet?: number;
   follow?: string; delay?: number;
+  freeBldg?: boolean; wonderProd?: number; loseCity?: boolean; gainCity?: boolean;
+  unitGift?: { type: string; count: number };
+  declareWar?: boolean; otherDiplo?: number; grievance?: string;
+  buff?: { kind: "prod" | "sci" | "gold" | "food" | "atk"; pct: number; turns: number; labelFr: string; labelEn: string };
 }
 export interface EventChoice { label: string; effect: EventEffect; }
 export interface ChoiceEvent {
   id: string; family: EventFamily; icon: string; title: string; text: string;
-  civ?: CivId; era?: number; needsProd?: boolean; followOnly?: boolean;
+  civ?: CivId; era?: number; minEra?: number; needsProd?: boolean; needsOtherCiv?: boolean; followOnly?: boolean;
   choices: EventChoice[];
 }
 export interface ChoiceEventState {
   era: number; eraStart: number; count: number; target: number;
   nextTurn: number; lastTurn: number; lastRandomTurn: number;
   seen: string[];
-  pending: { id: string; cityId: string; era: number; turn: number } | null;
-  followups: { id: string; due: number; cityId: string }[];
+  pending: { id: string; cityId: string; era: number; turn: number; otherCiv?: CivId } | null;
+  followups: { id: string; due: number; cityId: string; otherCiv?: CivId }[];
   history: { id: string; turn: number; era: number }[];
 }
 
@@ -4573,7 +4614,8 @@ export const CHOICE_EVENTS: ChoiceEvent[] = [
   ] },
 ];
 
-export const CHOICE_EVENT_MAP: Record<string, ChoiceEvent> = Object.fromEntries(CHOICE_EVENTS.map((e) => [e.id, e]));
+export const ALL_CHOICE_EVENTS: ChoiceEvent[] = [...CHOICE_EVENTS, ...ERA2_CHOICE_EVENTS];
+export const CHOICE_EVENT_MAP: Record<string, ChoiceEvent> = Object.fromEntries(ALL_CHOICE_EVENTS.map((e) => [e.id, e]));
 export const randInt = (min: number, max: number): number => min + Math.floor(Math.random() * (max - min + 1));
 
 export function initialChoiceEvents(g: GameState): ChoiceEventState {
@@ -4657,6 +4699,14 @@ export function eventEffectText(g: GameState, e: EventEffect, city: City): strin
   if (e.diplo) parts.push((e.diplo > 0 ? "+" : "") + e.diplo + " tension diplomatique");
   if (e.damage) parts.push("-" + e.damage + " PV à une unité militaire");
   if (e.fleet) parts.push("-" + e.fleet + " PV à chaque navire");
+  if (e.freeBldg) parts.push("Bâtiment gratuit à " + city.name);
+  if (e.wonderProd) parts.push("+" + e.wonderProd + " Production de chantier");
+  if (e.unitGift) parts.push("+" + e.unitGift.count + " " + (UNITS[e.unitGift.type]?.name ?? e.unitGift.type));
+  if (e.buff) parts.push(e.buff.labelFr + " (" + e.buff.turns + " t.)");
+  if (e.otherDiplo) parts.push((e.otherDiplo > 0 ? "+" : "") + e.otherDiplo + " tension avec ce voisin");
+  if (e.declareWar) parts.push("⚔ Déclare la guerre !");
+  if (e.loseCity) parts.push("⚠ Perte d'une ville secondaire");
+  if (e.gainCity) parts.push("⛺ +1 Pop & Colon libre");
   if (e.follow) parts.push("Suite dans environ " + (e.delay ?? 10) + " tours");
   return parts.length ? parts.join(" · ") : "Aucun changement";
 }
@@ -4665,7 +4715,9 @@ export function eventEligible(g: GameState, e: ChoiceEvent, era: number): boolea
   if (e.followOnly) return false;
   if (e.civ && e.civ !== g.playerCiv) return false;
   if (e.era && e.era !== era) return false;
+  if (e.minEra && era < e.minEra) return false;
   if (e.needsProd && !g.cities.some((c) => c.owner === g.playerCiv && c.prod?.kind === "bldg")) return false;
+  if (e.needsOtherCiv && !CIV_IDS.some((o) => o !== g.playerCiv && g.civs[o].alive && g.civs[g.playerCiv].diplo[o].met)) return false;
   return true;
 }
 
@@ -4681,9 +4733,11 @@ export function updateChoiceEvents(g: GameState): void {
   const era = getCivEra(g.civs[g.playerCiv]);
   const s = g.choiceEvents ? cloneChoiceEvents(g.choiceEvents) : initialChoiceEvents(g);
   g.choiceEvents = s;
+  const fastCadence = era >= 2;
+  const minGap = fastCadence ? Math.max(3, turnSpan(g, 5)) : turnSpan(g, 10);
   if (s.era !== era) {
-    s.era = era; s.eraStart = g.turn; s.count = 0; s.target = randInt(7, 8);
-    s.nextTurn = Math.max(g.turn + turnSpan(g, randInt(8, 11)), s.lastTurn + turnSpan(g, 10));
+    s.era = era; s.eraStart = g.turn; s.count = 0; s.target = fastCadence ? randInt(14, 16) : randInt(7, 8);
+    s.nextTurn = Math.max(g.turn + turnSpan(g, fastCadence ? randInt(4, 6) : randInt(8, 11)), s.lastTurn + minGap);
   }
   const cities = g.cities.filter((c) => c.owner === g.playerCiv);
   if (cities.length === 0 || s.pending) return;
@@ -4692,10 +4746,10 @@ export function updateChoiceEvents(g: GameState): void {
   if (due >= 0) {
     const f = s.followups.splice(due, 1)[0];
     const city = eventCity(g, f.cityId)!;
-    s.pending = { id: f.id, cityId: city.id, era, turn: g.turn };
+    s.pending = { id: f.id, cityId: city.id, era, turn: g.turn, otherCiv: f.otherCiv };
     s.count++; s.lastTurn = g.turn;
     s.history = [...s.history.slice(-39), { id: f.id, turn: g.turn, era }];
-    s.nextTurn = Math.max(s.nextTurn, g.turn + turnSpan(g, 10));
+    s.nextTurn = Math.max(s.nextTurn, g.turn + minGap);
     return;
   }
 
@@ -4703,18 +4757,18 @@ export function updateChoiceEvents(g: GameState): void {
   const civ = g.civs[g.playerCiv];
   const progress = eraTechCount(civ, era);
   const expected = Math.floor(progress / 12 * s.target);
-  if (s.count < expected && g.turn >= s.lastTurn + turnSpan(g, 10) && s.nextTurn > g.turn + 2 && s.followups.length === 0) {
-    s.nextTurn = Math.max(g.turn, s.lastTurn + turnSpan(g, 10), s.eraStart + turnSpan(g, 3));
+  if (s.count < expected && g.turn >= s.lastTurn + minGap && s.nextTurn > g.turn + 2 && s.followups.length === 0) {
+    s.nextTurn = Math.max(g.turn, s.lastTurn + minGap, s.eraStart + turnSpan(g, 3));
   }
 
   if (g.turn < s.nextTurn) return;
-  if (s.lastRandomTurn > 0 && g.turn - s.lastRandomTurn < 10) return;
-  if (s.lastTurn > 0 && g.turn - s.lastTurn < 10) return;
+  if (s.lastRandomTurn > 0 && g.turn - s.lastRandomTurn < minGap) return;
+  if (s.lastTurn > 0 && g.turn - s.lastTurn < minGap) return;
   if (s.count + s.followups.length >= s.target) return;
   // Ne pas déclencher un événement aléatoire juste avant une suite.
-  if (s.followups.some((f) => f.due - g.turn < 10)) return;
+  if (s.followups.some((f) => f.due - g.turn < minGap)) return;
 
-  const eligible = CHOICE_EVENTS.filter((e) => eventEligible(g, e, era));
+  const eligible = ALL_CHOICE_EVENTS.filter((e) => eventEligible(g, e, era));
   let pool = eligible.filter((e) => !s.seen.includes(e.id));
   if (pool.length === 0) { s.seen = []; pool = eligible; }
   // Réserver une place pour une éventuelle suite afin de rester à 7–8 événements.
@@ -4741,11 +4795,13 @@ export function updateChoiceEvents(g: GameState): void {
   const familyPool = pool.filter((e) => e.family === family);
   const ev = familyPool[Math.floor(Math.random() * familyPool.length)];
   const city = pickEventCity(g, ev);
-  s.pending = { id: ev.id, cityId: city.id, era, turn: g.turn };
+  const metOthers = CIV_IDS.filter((o) => o !== g.playerCiv && g.civs[o].alive && g.civs[g.playerCiv].diplo[o].met);
+  const otherCiv = ev.needsOtherCiv && metOthers.length ? metOthers[Math.floor(Math.random() * metOthers.length)] : undefined;
+  s.pending = { id: ev.id, cityId: city.id, era, turn: g.turn, otherCiv };
   s.count++; s.lastTurn = g.turn; s.lastRandomTurn = g.turn;
   s.seen.push(ev.id);
   s.history = [...s.history.slice(-39), { id: ev.id, turn: g.turn, era }];
-  s.nextTurn = g.turn + turnSpan(g, randInt(14, 17));
+  s.nextTurn = g.turn + turnSpan(g, fastCadence ? randInt(7, 9) : randInt(14, 17));
 }
 
 export function revealEventArea(g: GameState, cq: number, cr: number, radius: number): void {
@@ -4842,9 +4898,10 @@ export function resolveChoiceEvent(prev: GameState, choiceIndex: number): GameSt
     if (army[0]) army[0].hp = Math.max(1, army[0].hp - effect.damage);
   }
   if (effect.fleet) for (const u of g.units) if (u.owner === cid && UNITS[u.type].naval) u.hp = Math.max(1, u.hp - effect.fleet);
+  applyEventSpecialEffects(g, cid, city, effect, pending.otherCiv);
   if (effect.follow) {
-    const delay = Math.max(8, Math.min(12, effect.delay ?? 10));
-    g.choiceEvents!.followups.push({ id: effect.follow, due: g.turn + delay, cityId: city.id });
+    const delay = Math.max(5, Math.min(12, turnSpan(g, effect.delay ?? 10)));
+    g.choiceEvents!.followups.push({ id: effect.follow, due: g.turn + delay, cityId: city.id, otherCiv: pending.otherCiv });
   }
   g.choiceEvents!.pending = null;
   g.log.unshift(ev.icon + " " + ev.title + " — " + ev.choices[choiceIndex].label + " : " + description);
@@ -5353,6 +5410,7 @@ export function decodeSave(text: string): SaveData {
   migrateSpeed(game);
   migrateCulture(game);
   migrateAtlantis(game);
+  migrateDiplomacy(game);
   normalizeNaturalWonderCitizens(game);
   for (const c of game.cities) {
     if (c.prod?.kind === "project" && !CITY_PROJECTS[c.prod.id]) c.prod = null;
@@ -5821,10 +5879,12 @@ export function runEndTurn(prev: GameState): GameState {
       techs: [...prev.civs[id].techs],
       firstTechDiscounts: [...prev.civs[id].firstTechDiscounts],
       greatPeople: [...prev.civs[id].greatPeople],
+      eventBuffs: (prev.civs[id].eventBuffs ?? []).map((b) => ({ ...b })),
       diplo: Object.fromEntries(ALL_CIVS.map((o) => [o, { ...prev.civs[id].diplo[o], grievances: [...prev.civs[id].diplo[o].grievances] }])) as Record<CivId, DiploRel>,
     }])) as Record<CivId, CivState>,
     firstDiscovererByTech: { ...prev.firstDiscovererByTech },
     worldWondersBuilt: { ...prev.worldWondersBuilt },
+    diplomacy: cloneDiplomacy(prev.diplomacy),
     attackAlerts: [],
     cityRebellionAlerts: [],
     borderNotice: null,
@@ -6170,9 +6230,8 @@ export function runEndTurn(prev: GameState): GameState {
       if (aiDef.personality === "aggressive" && g.turn > 8) rel.tension = Math.min(100, rel.tension + 1);
       if (rel.tension >= 45 && rel.status === "peace") rel.status = "tense";
       const warThreshold = aiDef.personality === "aggressive" ? 55 : aiDef.personality === "expansionist" ? 75 : 90;
-      if (rel.tension >= warThreshold) {
-        rel.status = "war";
-        ai.diplo[g.playerCiv].status = "war";
+      if (rel.tension >= warThreshold && !hasTreaty(g, cid, g.playerCiv, "non_aggression")) {
+        declareWarWithConsequences(g, cid, g.playerCiv);
         const reason = rel.grievances[0] ?? (aiDef.personality === "aggressive"
           ? "Leur tempérament belliqueux les pousse à envahir vos terres !"
           : "Leurs ambitions territoriales se heurtent à votre expansion.");
@@ -6488,7 +6547,9 @@ export function runEndTurn(prev: GameState): GameState {
   updateDarkAge(g, darkTurn);
   updateInvasions(g, darkTurn && !isDarkAge(g));
   updateBarbarianEra(g);
+  updateDiplomacy(g);
   updateChoiceEvents(g);
+  runAIChoiceEvents(g);
   updateCatastrophes(g);
   recordHistory(g);
   if (g.attackAlerts.length > 1) {
@@ -7351,6 +7412,7 @@ export function projectStateForCiv(
     civs,
     catastrophes,
     choiceEvents: master.playerCiv === cid ? master.choiceEvents : undefined,
+    diplomacy: cloneDiplomacy(master.diplomacy),
     attackAlerts: master.attackAlerts.filter((a) => a.attackerCiv !== cid),
   };
 
@@ -7542,6 +7604,9 @@ export function mergePlayerTurn(
   if (cid === master.playerCiv && submitted.choiceEvents) {
     g.choiceEvents = cloneChoiceEvents(submitted.choiceEvents);
   }
+  if (submitted.diplomacy) {
+    g.diplomacy = cloneDiplomacy(submitted.diplomacy);
+  }
 
   // 6. Merge log (prepend new lines from submitted that aren't already in master.log)
   const existingLog = new Set(master.log.slice(0, 30));
@@ -7580,8 +7645,9 @@ export function applyHumanDiploAction(
   master: GameState,
   fromCiv: CivId,
   toCiv: CivId,
-  kind: "peace" | "road_pact" | "tribute" | "war",
-  amount = 30
+  kind: "peace" | "road_pact" | "tribute" | "war" | "treaty" | "trade" | "break_treaty",
+  amount = 30,
+  extra?: { treatyKind?: TreatyKind; tradeOffer?: TradeOffer }
 ): { ok: boolean; error?: string; message?: string } {
   const from = master.civs[fromCiv];
   const to = master.civs[toCiv];
@@ -7590,12 +7656,7 @@ export function applyHumanDiploAction(
   to.diplo[fromCiv].met = true;
 
   if (kind === "war") {
-    from.diplo[toCiv].status = "war";
-    to.diplo[fromCiv].status = "war";
-    from.diplo[toCiv].roadAccess = false;
-    to.diplo[fromCiv].roadAccess = false;
-    from.diplo[toCiv].tension = 100;
-    to.diplo[fromCiv].tension = 100;
+    declareWarWithConsequences(master, fromCiv, toCiv);
     const msg = `⚔ ${CIVS[fromCiv].name} déclare la guerre à ${CIVS[toCiv].name} !`;
     master.log.unshift(msg);
     return { ok: true, message: msg };
@@ -7625,6 +7686,25 @@ export function applyHumanDiploAction(
     to.diplo[fromCiv].tension = Math.max(0, to.diplo[fromCiv].tension - 20);
     const msg = `🎁 ${CIVS[fromCiv].name} verse ${gold} Or à ${CIVS[toCiv].name}.`;
     master.log.unshift(msg);
+    return { ok: true, message: msg };
+  }
+  if (kind === "treaty" && extra?.treatyKind) {
+    signTreatyInPlace(master, fromCiv, toCiv, extra.treatyKind);
+    const msg = `📜 ${CIVS[fromCiv].name} et ${CIVS[toCiv].name} signent un traité (${extra.treatyKind}).`;
+    return { ok: true, message: msg };
+  }
+  if (kind === "break_treaty" && extra?.treatyKind) {
+    const next = breakTreaty(master, fromCiv, toCiv, extra.treatyKind);
+    master.diplomacy = next.diplomacy;
+    master.civs = next.civs;
+    master.cities = next.cities;
+    master.log = next.log;
+    return { ok: true, message: next.log[0] ?? "Traité rompu." };
+  }
+  if (kind === "trade" && extra?.tradeOffer) {
+    const ok = executeTradeOfferInPlace(master, extra.tradeOffer);
+    if (!ok) return { ok: false, error: "Échange invalide ou ressources insuffisantes." };
+    const msg = `⚖ Échange commercial conclu entre ${CIVS[fromCiv].name} et ${CIVS[toCiv].name}.`;
     return { ok: true, message: msg };
   }
   return { ok: false, error: "Action diplomatique inconnue." };

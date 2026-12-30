@@ -1,6 +1,7 @@
 import type { CivId, FounderProfile, GameSpeed, GameState, MapType, MapSize } from "./engine";
+import type { TreatyKind, TradeOffer } from "./engine";
 
-export type DiploProposalKind = "peace" | "road_pact" | "tribute" | "war";
+export type DiploProposalKind = "peace" | "road_pact" | "tribute" | "war" | "treaty" | "trade" | "break_treaty";
 
 export interface DiploProposal {
   id: string;
@@ -10,6 +11,8 @@ export interface DiploProposal {
   toName: string;
   kind: DiploProposalKind;
   amount?: number;
+  treatyKind?: TreatyKind;
+  tradeOffer?: TradeOffer;
   status: "pending" | "accepted" | "rejected";
   turn: number;
   createdAt: number;
@@ -70,7 +73,7 @@ export type ClientMessage =
   | { type: "end_turn"; game: GameState }
   | { type: "sync_state"; game: GameState }
   | { type: "chat_send"; text: string }
-  | { type: "diplo_propose"; toCiv: CivId; kind: DiploProposalKind; amount?: number }
+  | { type: "diplo_propose"; toCiv: CivId; kind: DiploProposalKind; amount?: number; treatyKind?: TreatyKind; tradeOffer?: TradeOffer }
   | { type: "diplo_respond"; proposalId: string; accept: boolean }
   | { type: "leave_room" }
   | { type: "switch_to_ai"; targetCiv: CivId }

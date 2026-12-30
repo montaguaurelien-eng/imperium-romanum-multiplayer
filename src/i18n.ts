@@ -941,6 +941,9 @@ export function tRuleParagraphs(lang: Lang, tab: string, frParagraphs: string[])
       ];
     case "trade":
       return [
+        "🤝 Diplomacy & Treaties: sign Defensive Alliances (allies automatically declare war on any aggressor), Open Borders (peaceful transit and +15% trade route income), or Non-Aggression Pacts (30 turns on Normal, renewable). Breaking a treaty early grants a Traitor reputation, heavy grievances with all known civs, and a loyalty hit.",
+        "⚖ Trade & Demands: negotiate Gold, Gold/turn, strategic/luxury resources (timed bonus), technologies, and adjacent border tiles. AI civs value deals (accept, refuse, or counter-offer) and periodically make diplomatic demands (tribute, join war, border tile, tech) where refusal creates slowly decaying grievances.",
+        "📜 Era 2+ Events: from Era 2 onward, multiple-choice events double in frequency (~every 7–9 turns on Normal) with major consequences, delayed follow-ups, and crises involving known neighbours.",
         "Roads halve terrain movement cost (0.5 on plains, 1 on forest/hill/marsh). Workers build roads on valid non-city tiles.",
         "Planned paths: select a unit and tap a distant explored tile to auto-move over multiple turns. Cancels automatically if an enemy appears within 2 tiles.",
         "With Trade Routes tech, two cities linked by a continuous road create an automatic trade route. International routes earn ×1.5 Gold (requires a Road Pact in Diplomacy).",

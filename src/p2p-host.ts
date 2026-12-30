@@ -895,8 +895,8 @@ export class BrowserMqttHost {
       const targetPlayer = this.room.players.find((p) => p.civ === msg.toCiv);
       if (!targetPlayer || targetPlayer.civ === player.civ) return;
 
-      if (msg.kind === "war") {
-        const res = applyHumanDiploAction(this.room.masterState, player.civ, targetPlayer.civ, "war");
+      if (msg.kind === "war" || msg.kind === "break_treaty") {
+        const res = applyHumanDiploAction(this.room.masterState, player.civ, targetPlayer.civ, msg.kind, undefined, { treatyKind: msg.treatyKind });
         if (!res.ok) {
           this.sendErrorToPlayer(player, res.error || "Action impossible.", directClientId);
           return;
@@ -959,7 +959,7 @@ export class BrowserMqttHost {
         return;
       }
 
-      const res = applyHumanDiploAction(this.room.masterState, prop.fromCiv, prop.toCiv, prop.kind, prop.amount);
+      const res = applyHumanDiploAction(this.room.masterState, prop.fromCiv, prop.toCiv, prop.kind, prop.amount, { treatyKind: prop.treatyKind, tradeOffer: prop.tradeOffer });
       if (!res.ok) {
         this.sendErrorToPlayer(player, res.error || "Impossible d'appliquer l'accord.", directClientId);
         return;

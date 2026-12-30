@@ -204,6 +204,7 @@ import {
   updateChoiceEvents,
   revealEventArea,
   resolveChoiceEvent,
+  declareWarWithConsequences,
   DARK_AGE_DURATION,
   DARK_AGE_BARB_CAP,
   NORMAL_BARB_CAP,
@@ -329,6 +330,7 @@ import {
   type CatastropheDebuff,
   type CatastropheEffect,
 } from "./engine";
+import { DiplomacyPanel } from "./DiplomacyPanel";
 import { loadSavedLang, saveLang, t, tCiv, tTerrain, tRes, tImp, tUnit, tUnitSpecial, tBldg, tBldgDesc, tProject, tTech, tTechDesc, tSpec, tEra, tGreatPerson, tFounding, tCatastrophe, tMapTypeLabel, tMapTypeDesc, tMapPresetName, tUnitTitle, tEventFamily, tRuleTabLabel, tRuleParagraphs, tText, type Lang } from "./i18n";
 import {
   MultiplayerClient,
@@ -2705,8 +2707,14 @@ export default function ImperiumRomanum() {
         p.gold -= 15; rel.roadAccess = true; rel.tension = Math.max(0, rel.tension - 8);
         log.unshift(`🛣 Accord de route commerciale conclu avec ${CIVS[target].name} (15 Or) ! Reliez une de vos villes aux leurs.`);
       } else if (act === "war") {
-        rel.status = "war"; rel.tension = 100; rel.roadAccess = false;
-        log.unshift(`⚔ Vous déclarez la guerre à ${CIVS[target].name} !`);
+        const copy: GameState = {
+          ...prev,
+          civs: Object.fromEntries(ALL_CIVS.map((id) => [id, { ...prev.civs[id], diplo: Object.fromEntries(ALL_CIVS.map((o) => [o, { ...prev.civs[id].diplo[o], grievances: [...prev.civs[id].diplo[o].grievances] }])) as any }])) as any,
+          cities: prev.cities.map((c) => ({ ...c })),
+          log: [...prev.log],
+        };
+        declareWarWithConsequences(copy, prev.playerCiv, target);
+        return copy;
       }
       p.diplo[target] = rel;
       return { ...prev, civs: { ...prev.civs, [prev.playerCiv]: p }, log };
@@ -2732,7 +2740,7 @@ export default function ImperiumRomanum() {
           <div style={{ marginBottom: 14, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div style={{ minWidth: 0 }}>
               <div data-testid="version-badge" style={{ fontSize: 12, color: theme.text.secondary, letterSpacing: 1.1, textTransform: "uppercase" }}>
-                {lang === "en" ? "753 BC · Ancient 4X · v12.14" : "753 av. J.-C. · 4X Antique · v12.14"}
+                {lang === "en" ? "753 BC · Ancient 4X · v12.15" : "753 av. J.-C. · 4X Antique · v12.15"}
               </div>
               <h1 style={{ margin: "4px 0 0", fontSize: 26, fontWeight: 700 }}>Imperium Romanum</h1>
             </div>
@@ -4526,105 +4534,18 @@ export default function ImperiumRomanum() {
             ))}
 
             {modal === "diplo" && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {isMpPlaying && mpRoom && mpRoom.proposals.filter((p) => p.status === "pending" && (p.toCiv === mpRoom.myCiv || p.fromCiv === mpRoom.myCiv)).length > 0 && (
-                  <div data-testid="mp-diplo-inbox" style={{ padding: 10, borderRadius: 8, background: theme.fill.warningSubtle, border: "1px solid " + theme.text.warning }}>
-                    <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 6 }}>{lang === "en" ? "📜 Diplomatic Inbox" : "📜 Boîte de réception diplomatique"}</div>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                      {mpRoom.proposals.filter((p) => p.status === "pending" && (p.toCiv === mpRoom.myCiv || p.fromCiv === mpRoom.myCiv)).map((prop) => {
-                        const incoming = prop.toCiv === mpRoom.myCiv;
-                        const label = prop.kind === "peace" ? "🕊 Pacte de paix" : prop.kind === "road_pact" ? "🛣 Route commerciale" : `🎁 Don de ${prop.amount ?? 30} Or`;
-                        return (
-                          <div key={prop.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6, padding: "6px 8px", borderRadius: 6, background: theme.bg.elevated, fontSize: 12 }}>
-                            <span>
-                              {incoming
-                                ? <><strong>{prop.fromName}</strong> ({tCiv(lang, prop.fromCiv)}) vous propose : <strong>{label}</strong></>
-                                : <>En attente de <strong>{prop.toName}</strong> ({tCiv(lang, prop.toCiv)}) : <strong>{label}</strong></>}
-                            </span>
-                            {incoming && (
-                              <div style={{ display: "flex", gap: 5 }}>
-                                <button type="button" onClick={() => mpClientRef.current?.send({ type: "diplo_respond", proposalId: prop.id, accept: true })} style={{ ...btnStyle(true), background: "#157347", color: "#fff", border: "none", padding: "4px 8px", fontSize: 11 }}>✅ Accepter</button>
-                                <button type="button" onClick={() => mpClientRef.current?.send({ type: "diplo_respond", proposalId: prop.id, accept: false })} style={{ ...btnStyle(), padding: "4px 8px", fontSize: 11 }}>❌ Refuser</button>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-                {ALL_CIVS.filter((id) => id !== game.playerCiv && (id !== "vandals" || game.civs.vandals.alive || pCiv.diplo.vandals.met)).map((cid) => {
-                  const rel = pCiv.diplo[cid];
-                  const cDef = CIVS[cid];
-                  const cState = game.civs[cid];
-                  const leader = cDef.leaders.find((l) => l.id === cState.leaderId);
-                  if (!rel.met) {
-                    return (
-                      <div key={cid} style={{ padding: 10, borderRadius: 8, background: theme.bg.subtle, fontSize: 13, color: theme.text.tertiary }}>
-                        {lang === "en" ? "❓ Unknown civilization — explore the map to meet them." : "❓ Civilisation inconnue — explorez la Méditerranée pour la rencontrer."}
-                      </div>
-                    );
-                  }
-                  const persLabel = cDef.personality === "aggressive" ? "Agressive" : cDef.personality === "expansionist" ? "Expansionniste" : "Pacifique";
-                  return (
-                    <div key={cid} style={{ padding: 12, borderRadius: 8, background: theme.bg.subtle, border: `1px solid ${rel.status === "war" ? theme.text.danger : theme.border.default}` }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
-                        <div>
-                          <strong style={{ color: cDef.color }}>{cDef.name}</strong> · {leader?.name} {(() => {
-                            const hp = isMpPlaying ? mpRoom?.players.find((pl) => pl.civ === cid) : undefined;
-                            return hp
-                              ? <span style={{ fontSize: 11, padding: "2px 6px", borderRadius: 99, background: "#1d5f8a", color: "#fff", fontWeight: 700 }}>👤 {hp.name}</span>
-                              : <span style={{ fontSize: 12, color: theme.text.secondary }}>({persLabel})</span>;
-                          })()}
-                          <div style={{ fontSize: 12, color: theme.text.secondary }}>
-                            Statut : <strong style={{ color: rel.status === "war" ? theme.text.danger : rel.status === "tense" ? theme.text.warning : theme.text.success }}>
-                              {rel.status === "war" ? "EN GUERRE" : rel.status === "tense" ? "Tension" : "Paix"}
-                            </strong> · Tension {rel.tension}/100
-                          </div>
-                          {rel.grievances.length > 0 && <div style={{ fontSize: 11, color: theme.text.warning }}>Griefs : {rel.grievances.join(" · ")}</div>}
-                        </div>
-                        {(() => {
-                          const humanTarget = isMpPlaying ? mpRoom?.players.find((pl) => pl.civ === cid) : undefined;
-                          if (humanTarget) {
-                            return (
-                              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                                {rel.status !== "war" && !rel.roadAccess && (
-                                  <button type="button" onClick={() => mpClientRef.current?.send({ type: "diplo_propose", toCiv: cid, kind: "road_pact" })} style={btnStyle()}>🛣 Proposer route comm.</button>
-                                )}
-                                {rel.roadAccess && rel.status !== "war" && (
-                                  <span style={{ fontSize: 11, padding: "4px 8px", borderRadius: 6, background: theme.fill.successSubtle, color: theme.text.success, fontWeight: 600 }}>🛣 Route comm. ✓</span>
-                                )}
-                                {rel.status !== "war" && (
-                                  <button type="button" disabled={pCiv.gold < 30} onClick={() => mpClientRef.current?.send({ type: "diplo_propose", toCiv: cid, kind: "tribute", amount: 30 })} style={btnStyle()}>🎁 Don (30 Or)</button>
-                                )}
-                                {rel.status === "war" && (
-                                  <button type="button" onClick={() => mpClientRef.current?.send({ type: "diplo_propose", toCiv: cid, kind: "peace" })} style={btnStyle()}>🕊 Proposer la paix</button>
-                                )}
-                                {rel.status !== "war" && (
-                                  <button type="button" onClick={() => mpClientRef.current?.send({ type: "diplo_propose", toCiv: cid, kind: "war" })} style={btnStyle()}>⚔ Guerre</button>
-                                )}
-                              </div>
-                            );
-                          }
-                          return (
-                            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                              {rel.status !== "war" && !rel.roadAccess && (
-                                <button type="button" disabled={mpLocked || pCiv.gold < 15} onClick={() => diploAction(cid, "road_pact")} style={btnStyle()}>🛣 Demander route comm. (15 Or)</button>
-                              )}
-                              {rel.roadAccess && rel.status !== "war" && (
-                                <span style={{ fontSize: 11, padding: "4px 8px", borderRadius: 6, background: theme.fill.successSubtle, color: theme.text.success, fontWeight: 600 }}>🛣 Route comm. ✓</span>
-                              )}
-                              {rel.status !== "war" && <button type="button" disabled={mpLocked || pCiv.gold < 30} onClick={() => diploAction(cid, "tribute")} style={btnStyle()}>🎁 Tribut (30 Or)</button>}
-                              {rel.status === "war" && <button type="button" disabled={mpLocked || pCiv.gold < 40} onClick={() => diploAction(cid, "peace")} style={btnStyle()}>🕊 Paix (40 Or)</button>}
-                              {rel.status !== "war" && <button type="button" disabled={mpLocked} onClick={() => diploAction(cid, "war")} style={btnStyle()}>⚔ Guerre</button>}
-                            </div>
-                          );
-                        })()}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+              <DiplomacyPanel
+                game={game}
+                setGame={setGame}
+                lang={lang}
+                theme={theme}
+                btnStyle={btnStyle}
+                mpLocked={mpLocked}
+                isMpPlaying={isMpPlaying}
+                mpRoom={mpRoom}
+                mpClient={mpClientRef.current}
+                diploAction={diploAction}
+              />
             )}
 
             {modal === "map" && (
@@ -4793,7 +4714,7 @@ export default function ImperiumRomanum() {
                     ["tech", lang === "en" ? "🔬 Techs" : "🔬 Techs"],
                     ["trade", lang === "en" ? "🪙 Trade" : "🪙 Commerce"],
                     ["science", lang === "en" ? "📊 Science" : "📊 Science"],
-                    ["diplo", lang === "en" ? "🤝 Diplomacy" : "🤝 Diplomatie"],
+                    ["diplo", (() => { const n = ((game.diplomacy?.pendingDemands ?? []).filter((x) => x.to === game.playerCiv).length) + ((game.diplomacy?.pendingTreaties ?? []).filter((x) => x.to === game.playerCiv).length) + ((game.diplomacy?.pendingTrades ?? []).filter((x) => x.to === game.playerCiv).length); return (lang === "en" ? "🤝 Diplomacy" : "🤝 Diplomatie") + (n > 0 ? ` (${n})` : ""); })()],
                     ["wonders", lang === "en" ? "🏺 Wonders" : "🏺 Merveilles"],
                     ["illustres", lang === "en" ? "🌟 Great People" : "🌟 Illustres"],
                     ["map", lang === "en" ? "🗺 Map" : "🗺 Carte"],
@@ -5309,8 +5230,8 @@ export default function ImperiumRomanum() {
           <div role="dialog" aria-modal="true" aria-label={ev.title} data-testid="choice-event" style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.68)", display: "flex", alignItems: "center", justifyContent: "center", padding: 10, zIndex: 59, boxSizing: "border-box" }}>
             <div data-testid="choice-event-panel" style={{ width: "100%", maxWidth: 520, maxHeight: "calc(100dvh - 20px)", overflowY: "auto", overscrollBehavior: "contain", WebkitOverflowScrolling: "touch", touchAction: "pan-y", boxSizing: "border-box", background: theme.bg.elevated, color: theme.text.primary, borderRadius: theme.radius.xl, border: "2px solid " + pDef.color, padding: 16 }}>
               <div style={{ fontSize: 12, color: theme.text.secondary, marginBottom: 6 }}>{tEventFamily(lang, EVENT_FAMILIES[ev.family])} · {lang === "en" ? "Era" : "Ère"} {pending.era} · {city.name}</div>
-              <h2 style={{ margin: "0 0 10px", fontSize: 20 }}>{ev.icon} {ev.title}</h2>
-              <p style={{ margin: "0 0 8px", lineHeight: 1.5, fontSize: 14 }}>{ev.text.replaceAll("{city}", city.name)}</p>
+              <h2 style={{ margin: "0 0 10px", fontSize: 20 }}>{ev.icon} {ev.title.replaceAll("{other}", pending.otherCiv ? tCiv(lang, pending.otherCiv) : "")}</h2>
+              <p style={{ margin: "0 0 8px", lineHeight: 1.5, fontSize: 14 }}>{ev.text.replaceAll("{city}", city.name).replaceAll("{other}", pending.otherCiv ? tCiv(lang, pending.otherCiv) : "")}</p>
               <div style={{ fontSize: 12, color: theme.text.secondary, marginBottom: 12 }}>Trésor disponible : 🪙 {fmtGold(pCiv.gold)} Or</div>
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {ev.choices.map((choice, i) => {
@@ -5320,7 +5241,7 @@ export default function ImperiumRomanum() {
                   return (
                     <button key={i} type="button" disabled={disabled} onClick={() => setGame((p) => p ? resolveChoiceEvent(p, i) : p)}
                       style={{ ...btnStyle(), width: "100%", minHeight: 48, padding: "10px 12px", textAlign: "left", whiteSpace: "normal", overflowWrap: "anywhere", opacity: disabled ? 0.5 : 1, cursor: disabled ? "not-allowed" : "pointer" }}>
-                      <div style={{ fontSize: 14, fontWeight: 700 }}>{choice.label}</div>
+                      <div style={{ fontSize: 14, fontWeight: 700 }}>{choice.label.replaceAll("{other}", pending.otherCiv ? tCiv(lang, pending.otherCiv) : "")}</div>
                       <div style={{ fontSize: 12, fontWeight: 400, marginTop: 4, lineHeight: 1.4 }}>{eventEffectText(game, effect, city)}</div>
                       {disabled && <div style={{ fontSize: 12, fontWeight: 600, marginTop: 4, color: theme.text.danger }}>Or insuffisant : il manque {fmtGold(cost - pCiv.gold)} Or.</div>}
                     </button>
