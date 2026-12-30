@@ -30,7 +30,12 @@ function cityNear(g, nw, cid = "rome") {
   for (const t of candidates) {
     const copy = clone(g);
     const c = E.foundCity(copy, cid, t.q, t.r);
-    if (c.ownedTiles.includes(nw.r * g.w + nw.q)) return E.foundCity(g, cid, t.q, t.r);
+    E.expandCityTerritory(copy, c);
+    if (c.ownedTiles.includes(nw.r * g.w + nw.q)) {
+      const city = E.foundCity(g, cid, t.q, t.r);
+      E.expandCityTerritory(g, city);
+      return city;
+    }
   }
   throw new Error("no city site near " + nw.id);
 }
@@ -58,6 +63,8 @@ test("cities control and work all 36 tiles within radius 3", () => {
   const g = plainGame();
   const c = E.foundCity(g, "rome", 20, 20);
   assert.equal(E.CITY_RADIUS, 3);
+  assert.equal(c.ownedTiles.length, 6, "v12.13: une ville fondée ne contrôle que l'anneau 1");
+  E.expandCityTerritory(g, c);
   assert.equal(c.ownedTiles.length, 36);
   for (const [ring, count] of [[1, 6], [2, 12], [3, 18]]) {
     assert.equal(c.ownedTiles.filter((ti) => E.hexDist(20, 20, g.tiles[ti].q, g.tiles[ti].r) === ring).length, count);
@@ -76,6 +83,7 @@ test("cities control and work all 36 tiles within radius 3", () => {
 test("overlapping cities never share or steal owned tiles", () => {
   const g = plainGame();
   const a = E.foundCity(g, "rome", 20, 20);
+  E.expandCityTerritory(g, a);
   const first = [...a.ownedTiles];
   const foreign = first.find((ti) => E.hexDist(20, 20, g.tiles[ti].q, g.tiles[ti].r) === 3);
   g.playerCiv = "carthage";
@@ -98,6 +106,8 @@ test("old saves migrate territories and natural wonders only onto free tiles", (
   const g = plainGame();
   const a = E.foundCity(g, "rome", 20, 20);
   const b = E.foundCity(g, "carthage", 25, 20);
+  E.expandCityTerritory(g, a);
+  E.expandCityTerritory(g, b);
   for (const c of [a, b]) {
     for (const ti of c.ownedTiles) {
       if (E.hexDist(c.q, c.r, g.tiles[ti].q, g.tiles[ti].r) > 2) delete g.tiles[ti].owner;
@@ -203,6 +213,7 @@ test("natural wonder yields and all unique bonuses apply only while controlled",
   for (const id of Object.keys(E.NATURAL_WONDERS)) {
     const g = plainGame();
     const c = E.foundCity(g, "rome", 20, 20);
+    E.expandCityTerritory(g, c);
     const ti = c.ownedTiles.find((i) => E.hexDist(20, 20, g.tiles[i].q, g.tiles[i].r) === 3);
     const t = g.tiles[ti];
     const other = E.foundCity(g, "rome", 40, 20);
@@ -255,7 +266,8 @@ test("natural wonder yields and all unique bonuses apply only while controlled",
 test("natural wonders block workers, reward first discovery once, and attract mayor and AI", () => {
   const g = plainGame();
   const c = E.foundCity(g, "rome", 20, 20);
-  const ti = c.ownedTiles.find((i) => E.hexDist(20, 20, g.tiles[i].q, g.tiles[i].r) === 3);
+  E.expandCityTerritory(g, c);
+    const ti = c.ownedTiles.find((i) => E.hexDist(20, 20, g.tiles[i].q, g.tiles[i].r) === 3);
   const t = g.tiles[ti];
      c.workedTiles = [c.ownedTiles[0]];
   t.naturalWonder = "olympus";

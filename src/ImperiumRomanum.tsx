@@ -86,6 +86,11 @@ import {
   hygieneLabel,
   cityGrowth,
   expandCityTerritory,
+  cityCultureBreakdown,
+  cultureTileCost,
+  tilePurchaseCost,
+  cityClaimableTiles,
+  buyCityTile,
   isMilitary,
   roundGold,
   fmtGold,
@@ -1875,6 +1880,37 @@ export default function ImperiumRomanum() {
       }
     }
 
+    // Cases achetables en mode citoyens : prix en or
+    if (citizenMode && selCity && selCity.owner === game.playerCiv) {
+      for (const ti of cityClaimableTiles(game, selCity)) {
+        if (game.fog[ti] === 0) continue;
+        const t = game.tiles[ti];
+        const [wx, wy] = hexToPixel(t.q, t.r);
+        const sx = wx * z + ox, sy = wy * z + oy;
+        if (sx < -100 || sy < -100 || sx > vw + 100 || sy > vh + 100) continue;
+        const cost = tilePurchaseCost(game, selCity, ti);
+        const afford = game.civs[selCity.owner].gold + 0.000001 >= cost;
+        const fs = Math.max(9, Math.min(13, Math.round(10 * z)));
+        const label = "🪙" + cost;
+        ctx.save();
+        ctx.font = "bold " + fs + "px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const bw = ctx.measureText(label).width + 8;
+        ctx.fillStyle = afford ? "rgba(120,80,10,0.92)" : "rgba(70,70,70,0.85)";
+        ctx.fillRect(sx - bw / 2, sy - fs * 0.7, bw, fs * 1.4);
+        ctx.fillStyle = afford ? "#FFE08A" : "#CCCCCC";
+        ctx.fillText(label, sx, sy);
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = afford ? "#F1C40F" : "#95A5A6";
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(sx, sy, hr * 0.72, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
     // Noms des merveilles naturelles dessinés après le terrain pour rester lisibles
     if (hr >= 22) {
       for (const site of game.naturalWonders ?? []) {
@@ -2207,6 +2243,10 @@ export default function ImperiumRomanum() {
     const ti = idx(q, r);
 
     // Citizen toggle mode
+    if (!mpLocked && citizenMode && selCity && selCity.owner === game.playerCiv && cityClaimableTiles(game, selCity).includes(ti)) {
+      setGame((prev) => prev ? buyCityTile(prev, selCity.id, ti) : prev);
+      return;
+    }
     if (!mpLocked && citizenMode && selCity && selCity.owner === game.playerCiv && selCity.ownedTiles.includes(ti)) {
       setGame((prev) => {
         if (!prev) return prev;
@@ -2692,7 +2732,7 @@ export default function ImperiumRomanum() {
           <div style={{ marginBottom: 14, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div style={{ minWidth: 0 }}>
               <div data-testid="version-badge" style={{ fontSize: 12, color: theme.text.secondary, letterSpacing: 1.1, textTransform: "uppercase" }}>
-                {lang === "en" ? "753 BC · Ancient 4X · v12.12" : "753 av. J.-C. · 4X Antique · v12.12"}
+                {lang === "en" ? "753 BC · Ancient 4X · v12.13" : "753 av. J.-C. · 4X Antique · v12.13"}
               </div>
               <h1 style={{ margin: "4px 0 0", fontSize: 26, fontWeight: 700 }}>Imperium Romanum</h1>
             </div>
@@ -3681,14 +3721,15 @@ export default function ImperiumRomanum() {
       )}
 
       {/* DISCOVERY BANNER */}
-      {(game.discovery || game.loyaltyAlert || !!game.catastrophes?.notices.length) && (
+      {(game.discovery || game.loyaltyAlert || game.borderNotice || !!game.catastrophes?.notices.length) && (
         <div style={{ position: "absolute", top: 42, left: 6, right: 48, zIndex: 12, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 6, padding: "5px 8px", borderRadius: theme.radius.md, background: game.loyaltyAlert ? theme.fill.dangerSubtle : theme.bg.elevated, border: `1px solid ${game.loyaltyAlert ? theme.text.danger : theme.border.default}`, fontSize: 11, maxHeight: "22vh", overflowY: "auto" }}>
           <div>
             {game.loyaltyAlert && <div style={{ color: theme.text.danger, fontWeight: 700 }}>{game.loyaltyAlert}</div>}
+            {game.borderNotice && <div data-testid="border-notice" style={{ fontWeight: 700 }}>{lang === "en" ? (game.borderNoticeEn ?? game.borderNotice) : game.borderNotice}</div>}
             {game.discovery && <div><strong>{lang === "en" ? (game.discovery.titleEn ?? game.discovery.title) : game.discovery.title}</strong> — {lang === "en" ? (game.discovery.bodyEn ?? game.discovery.body) : game.discovery.body}</div>}
             {(game.catastrophes?.notices ?? []).map((msg, i) => <div key={i} data-testid="catastrophe-notice" style={{ fontWeight: 600 }}>{msg}</div>)}
           </div>
-          <button type="button" onClick={() => setGame((p) => p ? { ...p, discovery: null, loyaltyAlert: null, catastrophes: p.catastrophes ? { ...p.catastrophes, notices: [] } : undefined } : p)} style={compactBtn}>OK</button>
+          <button type="button" onClick={() => setGame((p) => p ? { ...p, discovery: null, loyaltyAlert: null, borderNotice: null, borderNoticeEn: null, catastrophes: p.catastrophes ? { ...p.catastrophes, notices: [] } : undefined } : p)} style={compactBtn}>OK</button>
         </div>
       )}
 
@@ -4314,6 +4355,51 @@ export default function ImperiumRomanum() {
                       );
                     })}
                     {cityResTiles.length > 0 && <div style={{ marginTop: 6, fontSize: 11, color: theme.text.secondary }}>Ressources : {cityResTiles.map((t) => RESOURCES[t.res!].icon + " " + RESOURCES[t.res!].name).join(" · ")}</div>}
+                    {(() => {
+                      const cb = cityCultureBreakdown(selCity, game.tiles);
+                      const need = cultureTileCost(game, selCity);
+                      const have = Math.floor(selCity.culture ?? 0);
+                      const buyable = mine ? cityClaimableTiles(game, selCity) : [];
+                      const gold = game.civs[selCity.owner].gold;
+                      return (
+                        <div data-testid="city-culture" style={{ marginTop: 10, padding: 8, borderRadius: 8, background: theme.bg.subtle, fontSize: 12 }}>
+                          <div style={{ fontWeight: 700 }}>
+                            🎭 {lang === "en" ? "Culture" : "Culture"} : {cb.total}/{lang === "en" ? "turn" : "tour"}
+                            {" · "}{have}/{need} {lang === "en" ? "toward next tile" : "vers la prochaine case"}
+                          </div>
+                          <div style={{ height: 6, borderRadius: 3, background: theme.border.default, marginTop: 4, overflow: "hidden" }}>
+                            <div style={{ width: Math.min(100, Math.round(100 * have / Math.max(1, need))) + "%", height: "100%", background: "#8E44AD" }} />
+                          </div>
+                          <div style={{ marginTop: 4, color: theme.text.secondary }}>
+                            {lang === "en"
+                              ? "Base " + cb.base + (cb.capital ? " · Capital +" + cb.capital : "") + (cb.buildings ? " · Buildings +" + cb.buildings : "") + (cb.wonders ? " · Wonders +" + cb.wonders : "") + (cb.natural ? " · Natural wonders +" + cb.natural : "") + ". A new city controls only its center and the first ring; culture and gold purchases extend the borders up to radius 3."
+                              : "Base " + cb.base + (cb.capital ? " · Capitale +" + cb.capital : "") + (cb.buildings ? " · Bâtiments +" + cb.buildings : "") + (cb.wonders ? " · Merveilles +" + cb.wonders : "") + (cb.natural ? " · Merveilles naturelles +" + cb.natural : "") + ". Une nouvelle ville ne contrôle que son centre et le premier anneau ; la culture et l'achat contre de l'or étendent les frontières jusqu'au rayon 3."}
+                          </div>
+                          {buyable.length > 0 && (
+                            <div style={{ marginTop: 8 }}>
+                              <div style={{ fontWeight: 700, marginBottom: 4 }}>{lang === "en" ? "🪙 Buy a tile (" + fmtGold(gold) + " Gold)" : "🪙 Acheter une case (" + fmtGold(gold) + " Or)"}</div>
+                              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(130px, 1fr))", gap: 5 }}>
+                                {buyable.map((ti) => {
+                                  const t = game.tiles[ti];
+                                  const cost = tilePurchaseCost(game, selCity, ti);
+                                  const afford = gold + 0.000001 >= cost && !mpLocked;
+                                  const ty = tileYields(t, game.civs[selCity.owner]);
+                                  const ring = hexDist(selCity.q, selCity.r, t.q, t.r);
+                                  const nw = t.naturalWonder ? NATURAL_WONDERS[t.naturalWonder] : undefined;
+                                  return (
+                                    <button key={ti} type="button" data-testid={"buy-tile-" + ti} data-cost={cost} disabled={!afford} onClick={() => setGame((prev) => prev ? buyCityTile(prev, selCity.id, ti) : prev)} style={{ ...compactBtn, textAlign: "left", padding: 7, minHeight: 48, opacity: afford ? 1 : 0.55, border: "1px dashed #D4AC0D" }}>
+                                      <div style={{ fontWeight: 700 }}>{nw ? nw.icon + " " + (lang === "en" ? nw.nameEn : nw.nameFr) : tTerrain(lang, t.terrain)}{t.res ? " " + RESOURCES[t.res].icon : ""}</div>
+                                      <div>🌾{ty[0]} ⚒{ty[1]} 🪙{ty[2]} 🔬{ty[3]} · {lang === "en" ? "ring " : "anneau "}{ring}</div>
+                                      <div style={{ fontWeight: 700 }}>🪙 {cost} {lang === "en" ? "Gold" : "Or"}{afford ? "" : (lang === "en" ? " · not enough" : " · insuffisant")}</div>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
               </div>
@@ -4570,8 +4656,8 @@ export default function ImperiumRomanum() {
                     <ul style={{ margin: 0, paddingLeft: 18, color: theme.text.secondary, lineHeight: 1.5 }}>
                       <li><strong>Ressources & aménagements</strong> : exploitez le <strong>Marbre</strong> avec une Carrière (<code>+1 Sci</code>) et assignez vos citoyens sur vos meilleures cases.</li>
                       <li>{lang === "en"
-  ? <><strong>Specialists</strong>: citizens without a worked tile become Specialists (<code>+1 Science, +1 Gold</code> each). A city can work up to 36 tiles within a radius of 3. Each natural wonder can be worked by at most 2 citizens of the same city, and each receives the full yield.</>
-  : <><strong>Spécialistes</strong> : les citoyens qui ne travaillent aucune case deviennent Spécialistes (<code>+1 Sci, +1 Or</code> chacun). Une ville peut exploiter jusqu'à 36 cases dans un rayon de 3. Chaque merveille naturelle peut être exploitée par 2 citoyens max de la même ville, et chacun reçoit le rendement complet.</>}</li>
+  ? <><strong>Specialists</strong>: citizens without a worked tile become Specialists (<code>+1 Science, +1 Gold</code> each). A newly founded city controls only its center and the first ring; Culture and Gold purchases extend its borders. A city can work up to 36 tiles within a radius of 3. Each natural wonder can be worked by at most 2 citizens of the same city, and each receives the full yield.</>
+  : <><strong>Spécialistes</strong> : les citoyens qui ne travaillent aucune case deviennent Spécialistes (<code>+1 Sci, +1 Or</code> chacun). Une ville nouvellement fondée ne contrôle que son centre et le premier anneau ; la Culture et l'achat contre de l'Or étendent ses frontières. Une ville peut exploiter jusqu'à 36 cases dans un rayon de 3. Chaque merveille naturelle peut être exploitée par 2 citoyens max de la même ville, et chacun reçoit le rendement complet.</>}</li>
                       <li><strong>Bâtiments clés</strong> : Bibliothèque (<code>+3</code>), Temple (<code>+2</code>), Forum (<code>+3</code>), Académie (<code>+5</code>), Acropole ★ (<code>+5</code>), Aqueduc ★ (<code>+2</code>).</li>
                       <li><strong>Merveilles & Techs</strong> : Bibliothèque d'Alexandrie (<code>+6</code> + 1 tech), Panthéon (<code>+4</code>), Philosophie (<code>+2/ville</code>), Impérialisme (<code>+20%</code>).</li>
                     </ul>
@@ -5110,8 +5196,8 @@ export default function ImperiumRomanum() {
                 <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
                   <div>⛺ <strong>Fondez votre première ville</strong> avec votre Colon : sélectionnez-le puis touchez « Fonder une ville ».</div>
                   <div>{lang === "en"
-  ? <>🌾 Each city works <strong>up to 36 tiles</strong>, within a radius of 3. Natural wonders provide very high yields and unique bonuses. <strong>Max 2 citizens</strong> from the same city can work each one, and each gets the full yield.</>
-  : <>🌾 Chaque ville exploite <strong>jusqu'à 36 cases</strong>, dans un rayon de 3. Les merveilles naturelles offrent de très hauts rendements et des bonus uniques. <strong>2 citoyens max</strong> de la même ville peuvent exploiter chacune d'elles, et chacun reçoit le rendement complet.</>}</div>
+  ? <>🌾 A new city starts with <strong>its center and the first ring</strong>. 🎭 Culture and 🪙 Gold purchases extend its borders, up to <strong>36 tiles</strong> within a radius of 3. Natural wonders provide very high yields and unique bonuses. <strong>Max 2 citizens</strong> from the same city can work each one, and each gets the full yield.</>
+  : <>🌾 Une nouvelle ville commence avec <strong>son centre et le premier anneau</strong>. La 🎭 Culture et l'achat 🪙 contre de l'Or étendent ses frontières, jusqu'à <strong>36 cases</strong> dans un rayon de 3. Les merveilles naturelles offrent de très hauts rendements et des bonus uniques. <strong>2 citoyens max</strong> de la même ville peuvent exploiter chacune d'elles, et chacun reçoit le rendement complet.</>}</div>
                   <div>🧼 Surveillez l'<strong>Hygiène dès 6 de population</strong> : sans amélioration, la croissance baisse de 25 % par habitant supplémentaire et se bloque à 9 habitants.</div>
                   <div>⚔ Respectez le <strong>cap militaire</strong> : 2 habitants permettent d'entretenir 1 unité. Au-delà, l'entretien augmente fortement.</div>
                 </div>

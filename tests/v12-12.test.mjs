@@ -20,6 +20,8 @@ function setup(id = "atlas", pop = 4) {
   delete g.civs.rome.founder;
   const c = E.foundCity(g, "rome", 20, 20);
   const other = E.foundCity(g, "carthage", 40, 20);
+  E.expandCityTerritory(g, c);
+  E.expandCityTerritory(g, other);
   const ring = c.ownedTiles.filter((i) => E.hexDist(20, 20, g.tiles[i].q, g.tiles[i].r) === 3);
   const ti = ring[0];
   const ordinary = ring.slice(1);
@@ -202,9 +204,11 @@ test("multiplayer synchronizes two citizens and rejects assignments by another c
     const copy = clone(master);
     E.foundCity(copy, "rome", t.q, t.r);
     const found = copy.cities[copy.cities.length - 1];
+    if (found) E.expandCityTerritory(copy, found);
     if (found?.ownedTiles.includes(ti)) {
       E.foundCity(master, "rome", t.q, t.r);
       city = master.cities[master.cities.length - 1];
+      E.expandCityTerritory(master, city);
       break;
     }
   }

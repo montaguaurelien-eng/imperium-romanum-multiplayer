@@ -66,6 +66,10 @@ export interface City {
   loyalty?: number; loyaltyOwner?: CivId; eventHygiene?: number; naturalHygiene?: number; naturalLoyalty?: number; naturalWonderProd?: boolean;
   /** Maire : 1 ou 2 objectifs. Absent = contrôle manuel. */
   mayor?: { goals: MayorGoal[]; manageBuildings?: boolean } | null;
+  /** Culture accumulée vers la prochaine case (v12.13). */
+  culture?: number;
+  /** Nombre de cases du territoire initial (anneau 1), sert au coût des cases suivantes. */
+  cultureBase?: number;
 }
 export interface DiploRel {
   met: boolean; status: DiploStatus; tension: number; grievances: string[]; warnedClose?: boolean; roadAccess?: boolean;
@@ -130,6 +134,9 @@ export interface GameState {
   history?: GameHistory;
   /** Vitesse de partie. Absent = Normal (anciennes sauvegardes). */
   speed?: GameSpeed;
+  /** Notification d'extension culturelle des frontières du joueur. */
+  borderNotice?: string | null;
+  borderNoticeEn?: string | null;
 }
 
 // ─── COMPACT DATA TABLES ────────────────────────────────────────────────────
@@ -1477,6 +1484,199 @@ function collectCityTiles(g: GameState, q: number, r: number, limit: number): nu
   return out;
 }
 
+
+// ─── v12.13 : CULTURE ET ACHAT DE CASES ─────────────────────────────────────
+/** Culture par tour apportée par les bâtiments religieux, culturels ou de loisirs. */
+export const CULTURE_BUILDINGS: Record<string, number> = {
+  monument: 2, shrine: 1, temple: 2, library: 1, amphitheater: 3, forum: 1, academy: 1, baths: 1,
+  royal_garden: 2, acropolis: 2, scriptorium: 1, library_2: 1, library_3: 1, observatory: 1, ancient_university: 1,
+};
+export const WORLD_WONDER_CULTURE = 3;
+export const NATIONAL_WONDER_CULTURE = 1;
+
+export function cityCultureBreakdown(city: City, tiles: Tile[]): { base: number; capital: number; buildings: number; wonders: number; natural: number; total: number } {
+  const base = 1;
+  const capital = city.isCapital ? 1 : 0;
+  let buildings = 0, wonders = 0;
+  for (const id of city.buildings) {
+    const b = BUILDINGS[id];
+    if (!b) continue;
+    if (b.wonder === "world") wonders += WORLD_WONDER_CULTURE;
+    else if (b.wonder === "national") wonders += NATIONAL_WONDER_CULTURE;
+    buildings += CULTURE_BUILDINGS[id] ?? 0;
+  }
+  const workedNatural = new Set(city.workedTiles.filter((ti) => !!tiles[ti]?.naturalWonder && city.ownedTiles.includes(ti)));
+  const natural = workedNatural.size;
+  return { base, capital, buildings, wonders, natural, total: base + capital + buildings + wonders + natural };
+}
+
+export function cityCulturePerTurn(city: City, tiles: Tile[]): number {
+  return cityCultureBreakdown(city, tiles).total;
+}
+
+function cultureSpeedScale(g: GameState | null | undefined): number {
+  return paceFactor(g) / NORMAL_PACE;
+}
+
+/** Nombre de cases acquises depuis la fondation (culture ou achat). */
+export function cityAcquiredTiles(city: City): number {
+  const base = city.cultureBase ?? Math.min(city.ownedTiles.length, 6);
+  return Math.max(0, city.ownedTiles.length - base);
+}
+
+/** Culture nécessaire pour la prochaine case : (8 + 3 × n^1.15), divisé par 2 en Rapide. */
+export function cultureTileCost(g: GameState | null | undefined, city: City): number {
+  const n = cityAcquiredTiles(city);
+  return Math.max(1, Math.round((8 + 3 * Math.pow(n, 1.15)) * cultureSpeedScale(g)));
+}
+
+/** Prix d'achat d'une case : (15 + 5 × cases acquises + 10 × (anneau − 1)), divisé par 2 en Rapide. */
+export function tilePurchaseCost(g: GameState | null | undefined, city: City, ti: number): number {
+  const t = g?.tiles[ti] ?? null;
+  const ring = t ? hexDist(city.q, city.r, t.q, t.r) : 2;
+  return Math.max(1, Math.round((15 + 5 * cityAcquiredTiles(city) + 10 * (ring - 1)) * cultureSpeedScale(g)));
+}
+
+function tileAdjacentToCity(g: GameState, city: City, ti: number): boolean {
+  const t = g.tiles[ti];
+  if (!t) return false;
+  if (hexDist(city.q, city.r, t.q, t.r) === 1) return true;
+  const owned = new Set(city.ownedTiles);
+  return neighbors(t.q, t.r).some(([nq, nr]) => nq >= 0 && nr >= 0 && nq < g.w && nr < g.h && owned.has(nr * g.w + nq));
+}
+
+/** Cases libres, dans le rayon 3, adjacentes au territoire, qu'une ville peut acquérir. */
+export function cityClaimableTiles(g: GameState, city: City): number[] {
+  const claims = territoryClaims(g);
+  const centers = new Set(g.cities.map((c) => c.r * g.w + c.q));
+  const out: number[] = [];
+  if (city.ownedTiles.length >= CITY_TILE_LIMIT) return out;
+  for (const ti of nearbyCityTiles(g, city.q, city.r)) {
+    const t = g.tiles[ti];
+    if (!t || t.owner || t.cityId || claims.has(ti) || centers.has(ti) || TERRAINS[t.terrain].impassable) continue;
+    if (city.ownedTiles.includes(ti)) continue;
+    if (!tileAdjacentToCity(g, city, ti)) continue;
+    out.push(ti);
+  }
+  return out;
+}
+
+export function cityTileClaimScore(g: GameState, city: City, ti: number): number {
+  const t = g.tiles[ti];
+  const ring = hexDist(city.q, city.r, t.q, t.r);
+  const [f, p, gold, sci] = tileYields(t, g.civs[city.owner]);
+  // L'anneau 2 passe toujours avant l'anneau 3.
+  return -ring * 1000 + (t.naturalWonder ? 60 : 0) + (t.res ? 12 : 0) + f * 2 + p + gold + sci;
+}
+
+function bestClaimableTile(g: GameState, city: City): number | undefined {
+  const list = cityClaimableTiles(g, city);
+  list.sort((a, b) => cityTileClaimScore(g, city, b) - cityTileClaimScore(g, city, a) || a - b);
+  return list[0];
+}
+
+function claimTileForCity(g: GameState, city: City, ti: number): void {
+  city.ownedTiles = [...city.ownedTiles, ti];
+  g.tiles[ti].owner = city.owner;
+  // Un citoyen sans case (spécialiste) peut travailler la nouvelle case.
+  if (city.workedTiles.length < cityWorkLimit(city, g.tiles) && !city.workedTiles.includes(ti)) {
+    const t = g.tiles[ti];
+    const blocked = !!t.naturalWonder && g.cities.some((o) => o.id !== city.id && (o.ownedTiles.includes(ti) || o.workedTiles.includes(ti)));
+    if (!blocked) city.workedTiles = [...city.workedTiles, ti];
+  }
+  if (city.mayor?.goals?.length && isHumanCiv(g, city.owner)) assignMayorCitizens(g, city);
+}
+
+function borderMessage(g: GameState, city: City, ti: number, bought: boolean): void {
+  if (city.owner !== g.playerCiv) return;
+  const t = g.tiles[ti];
+  const what = t.naturalWonder ? " (" + NATURAL_WONDERS[t.naturalWonder].nameFr + ")" : "";
+  const whatEn = t.naturalWonder ? " (" + NATURAL_WONDERS[t.naturalWonder].nameEn + ")" : "";
+  const fr = bought ? "🪙 " + city.name + " achète une case" + what + "." : "🎭 " + city.name + " étend ses frontières" + what + ".";
+  const en = bought ? "🪙 " + city.name + " buys a tile" + whatEn + "." : "🎭 " + city.name + " expands its borders" + whatEn + ".";
+  g.borderNotice = fr;
+  g.borderNoticeEn = en;
+  g.log.unshift(fr);
+}
+
+/** Accumulation de culture et extension automatique. */
+export function growCityBorders(g: GameState, city: City): void {
+  if (city.cultureBase === undefined) city.cultureBase = Math.min(city.ownedTiles.length, 6);
+  city.culture = (city.culture ?? 0) + cityCulturePerTurn(city, g.tiles);
+  let guard = 0;
+  while (guard++ < 5) {
+    const cost = cultureTileCost(g, city);
+    if (city.culture < cost) break;
+    const ti = bestClaimableTile(g, city);
+    if (ti === undefined) { city.culture = Math.min(city.culture, cost); break; }
+    city.culture -= cost;
+    claimTileForCity(g, city, ti);
+    borderMessage(g, city, ti, false);
+  }
+}
+
+export function canBuyCityTile(g: GameState, city: City, ti: number): boolean {
+  return cityClaimableTiles(g, city).includes(ti);
+}
+
+/** Achat d'une case par le joueur (solo, hotseat ou multijoueur : l'état est fusionné par l'hôte). */
+export function buyCityTile(prev: GameState, cityId: string, ti: number): GameState {
+  const city = prev.cities.find((c) => c.id === cityId);
+  if (!city || (!isHumanCiv(prev, city.owner) && city.owner !== prev.playerCiv)) return prev;
+  if (!canBuyCityTile(prev, city, ti)) return prev;
+  const cost = tilePurchaseCost(prev, city, ti);
+  if (prev.civs[city.owner].gold + 0.000001 < cost) return prev;
+  const g: GameState = {
+    ...prev,
+    tiles: prev.tiles.map((t) => ({ ...t })),
+    cities: prev.cities.map((c) => ({ ...c, ownedTiles: [...c.ownedTiles], workedTiles: [...c.workedTiles] })),
+    civs: { ...prev.civs, [city.owner]: { ...prev.civs[city.owner] } },
+    log: [...prev.log],
+  };
+  const c = g.cities.find((x) => x.id === cityId)!;
+  if (c.cultureBase === undefined) c.cultureBase = Math.min(c.ownedTiles.length, 6);
+  g.civs[c.owner].gold = roundGold(g.civs[c.owner].gold - cost);
+  claimTileForCity(g, c, ti);
+  borderMessage(g, c, ti, true);
+  return g;
+}
+
+/** IA et maires : achètent une case intéressante sans vider le trésor. */
+export function autoBuyTiles(g: GameState, cid: CivId): void {
+  const civ = g.civs[cid];
+  if (!civ?.alive) return;
+  const human = isHumanCiv(g, cid);
+  for (const city of g.cities) {
+    if (city.owner !== cid) continue;
+    if (human && !city.mayor?.goals?.length) continue;
+    const options = cityClaimableTiles(g, city);
+    if (!options.length) continue;
+    options.sort((a, b) => cityTileClaimScore(g, city, b) - cityTileClaimScore(g, city, a) || a - b);
+    const ti = options[0];
+    const t = g.tiles[ti];
+    const goals = city.mayor?.goals ?? [];
+    const valuable = !!t.naturalWonder || !!t.res;
+    const wantsGrowth = goals.includes("growth") && tileYields(t, civ)[0] >= 3;
+    if (!valuable && !wantsGrowth && city.ownedTiles.length >= 12) continue;
+    if (!valuable && !wantsGrowth && human) continue;
+    const cost = tilePurchaseCost(g, city, ti);
+    const reserve = valuable ? 40 : 80;
+    if (civ.gold < cost + reserve) continue;
+    if (city.cultureBase === undefined) city.cultureBase = Math.min(city.ownedTiles.length, 6);
+    civ.gold = roundGold(civ.gold - cost);
+    claimTileForCity(g, city, ti);
+    if (human) borderMessage(g, city, ti, true);
+  }
+}
+
+/** Anciennes sauvegardes : territoires conservés, champs de culture ajoutés. */
+export function migrateCulture(g: GameState): void {
+  for (const c of g.cities) {
+    if (c.cultureBase === undefined || !Number.isFinite(c.cultureBase)) c.cultureBase = Math.min(c.ownedTiles.length, 6);
+    if (c.culture === undefined || !Number.isFinite(c.culture)) c.culture = 0;
+  }
+}
+
 export function expandCityTerritory(g: GameState, city: City, limit = CITY_TILE_LIMIT): void {
   const remaining = limit - city.ownedTiles.length;
   if (remaining <= 0) return;
@@ -1875,7 +2075,8 @@ export function foundCity(g: GameState, owner: CivId, q: number, r: number, sett
   civ.cityIdx += 1;
   const isCapital = !g.cities.some((c) => c.owner === owner);
   const cIdx = idx(q, r);
-  const owned: number[] = collectCityTiles(g, q, r, CITY_TILE_LIMIT);
+  // v12.13 : une nouvelle ville ne contrôle que son centre et l'anneau 1. Les autres cases s'acquièrent par la culture ou l'achat.
+  const owned: number[] = collectCityTiles(g, q, r, CITY_TILE_LIMIT).filter((ti) => hexDist(q, r, g.tiles[ti].q, g.tiles[ti].r) === 1);
   // Le centre d'une nouvelle ville appartient uniquement à cette ville.
   g.cities = g.cities.some((c) => c.ownedTiles.includes(cIdx))
     ? g.cities.map((c) => c.ownedTiles.includes(cIdx)
@@ -1892,6 +2093,7 @@ export function foundCity(g: GameState, owner: CivId, q: number, r: number, sett
   const city: City = {
     id: nextId("c"), name, owner, q, r, isCapital, loyalty: 100, loyaltyOwner: owner, foundedBy: owner, founderHygiene: fb(civ, "hygiene"), pop: 1, food: 0, hp: 20, maxHp: 20,
     buildings: [], ownedTiles: owned, workedTiles: bestTile !== undefined ? [bestTile] : [], prod: null,
+    culture: 0, cultureBase: owned.length,
   };
   g.tiles[cIdx].cityId = city.id;
   g.cities.push(city);
@@ -3226,7 +3428,7 @@ export function ruleParagraphs(tab: RuleTab): string[] {
     case "cities":
       return [
         "Sélectionnez un Colon et fondez une ville sur une terre libre. Une nouvelle ville doit être à au moins 3 cases de toute autre ville et ne peut pas être fondée sur le territoire d'une autre civilisation. Recruter un Colon coûte 1 point de population ; la ville doit avoir au moins 2 habitants.",
-        "Chaque ville peut exploiter jusqu'à 36 cases, dans un rayon de 3 cases autour de son centre. Chaque citoyen travaille une case ; les citoyens sans case deviennent des spécialistes et apportent chacun +1 Or et +1 Science. Si les zones de plusieurs villes se chevauchent, chaque case appartient à une seule ville : la première qui l'a acquise la conserve, sauf conquête de cette ville.",
+        "Une ville nouvellement fondée ne contrôle que son centre et le premier anneau (7 cases). La culture étend ensuite les frontières : 1 Culture/tour, +1 pour la capitale, plus les bâtiments culturels (Monument +2, Temple +2, Amphithéâtre +3, Bibliothèque +1…), +3 par merveille mondiale, +1 par merveille nationale et +1 par merveille naturelle exploitée. La case suivante coûte 8 + 3 × n^1,15 Culture (n = cases déjà acquises), moitié moins en vitesse Rapide. Vous pouvez aussi acheter une case libre adjacente avec de l'Or dans l'onglet Citoyens ou sur la carte : 15 + 5 × cases acquises + 10 × (anneau − 1) Or, moitié moins en Rapide. Les cases d'une autre ville ne sont jamais prises. Chaque ville peut exploiter jusqu'à 36 cases, dans un rayon de 3 cases autour de son centre. Chaque citoyen travaille une case ; les citoyens sans case deviennent des spécialistes et apportent chacun +1 Or et +1 Science. Si les zones de plusieurs villes se chevauchent, chaque case appartient à une seule ville : la première qui l'a acquise la conserve, sauf conquête de cette ville.",
         "La nourriture excédentaire fait grandir la ville. Il faut 12 + 7 × population points de nourriture pour gagner un habitant. Les Ouvriers construisent fermes, mines, routes et autres aménagements.",
         DARK_AGE_RULE,
         "L'Hygiène de base est de 5. Sans bâtiment d'Hygiène, une ville de 5 habitants ou moins grandit normalement. Avec 6 habitants, la croissance est réduite de 25 % ; avec 7, de 50 % ; avec 8, de 75 %. À partir de 9 habitants, la croissance est totalement bloquée (-100 %) jusqu'à ce que l'Hygiène augmente. Chaque point d'Hygiène supplémentaire décale ces seuils d'un habitant.",
@@ -5032,6 +5234,7 @@ export function decodeSave(text: string): SaveData {
   migrateV1210(game);
   migrateHistory(game);
   migrateSpeed(game);
+  migrateCulture(game);
   normalizeNaturalWonderCitizens(game);
   for (const c of game.cities) {
     if (c.prod?.kind === "project" && !CITY_PROJECTS[c.prod.id]) c.prod = null;
@@ -5506,6 +5709,8 @@ export function runEndTurn(prev: GameState): GameState {
     worldWondersBuilt: { ...prev.worldWondersBuilt },
     attackAlerts: [],
     cityRebellionAlerts: [],
+    borderNotice: null,
+    borderNoticeEn: null,
     warAlert: null,
     loyaltyAlert: null,
     log: prev.log.slice(0, 30),
@@ -5542,7 +5747,7 @@ export function runEndTurn(prev: GameState): GameState {
       // Growth slowed by insufficient hygiene
       c.food = Math.round((c.food + worldCityGrowth(g, c, y.food, civ)) * 100) / 100;
       const need = growthNeed(g, c.pop);
-      if (c.ownedTiles.length < CITY_TILE_LIMIT) expandCityTerritory(g, c);
+      if (c.ownedTiles.length < CITY_TILE_LIMIT) growCityBorders(g, c);
       if (c.food >= need && hygienePenalty(c) < 1) {
         c.food -= need;
         c.pop += 1;
@@ -5657,6 +5862,7 @@ export function runEndTurn(prev: GameState): GameState {
       civ.gold = Math.max(0, roundGold(civ.gold - buildingsCost));
     }
     payMilitaryUpkeep(g, cid);
+    autoBuyTiles(g, cid);
 
     // Research
     if (civ.currentTech && !canResearch(civ, TECH_MAP[civ.currentTech])) civ.currentTech = nextResearch(civ)?.id ?? null;
