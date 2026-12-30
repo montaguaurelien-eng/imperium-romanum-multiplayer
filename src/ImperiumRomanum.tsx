@@ -12,6 +12,10 @@ import {
 } from "grok/canvas";
 import {
   MAP_W,
+  CITY_TILE_LIMIT,
+  NATURAL_WONDERS,
+  naturalWonderYieldText,
+  refreshNaturalWonderState,
   setMapDimensions,
   MAP_H,
   ATLANTIS,
@@ -1337,6 +1341,11 @@ export default function ImperiumRomanum() {
   }, [game]);
 
   useEffect(() => {
+    if (!game || !game.naturalWonders || mpLocked || game.victory) return;
+    setGame((prev) => prev ? refreshNaturalWonderState(prev) : prev);
+  }, [game, mpLocked]);
+
+  useEffect(() => {
     const sync = () => setSaves(listSaves());
     window.addEventListener("storage", sync);
     return () => window.removeEventListener("storage", sync);
@@ -1774,6 +1783,45 @@ export default function ImperiumRomanum() {
           }
         }
 
+        // Merveilles naturelles : visibles uniquement sur les cases explorées
+        if (tile.naturalWonder && NATURAL_WONDERS[tile.naturalWonder]) {
+          ctx.save();
+          const nw = NATURAL_WONDERS[tile.naturalWonder];
+          ctx.beginPath();
+          ctx.moveTo(pts[0][0], pts[0][1]);
+          for (let k = 1; k < 6; k++) ctx.lineTo(pts[k][0], pts[k][1]);
+          ctx.closePath();
+          ctx.fillStyle = "rgba(255,215,80,0.20)";
+          ctx.fill();
+          ctx.strokeStyle = "#FFD700";
+          ctx.lineWidth = Math.max(2, 3 * z);
+          ctx.stroke();
+          const radius = Math.max(9, Math.min(hr * 0.72, 19 * z));
+          ctx.beginPath();
+          ctx.arc(sx, sy, radius, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(48,35,20,0.90)";
+          ctx.fill();
+          ctx.strokeStyle = "#FFE58A";
+          ctx.lineWidth = Math.max(1.5, 2 * z);
+          ctx.stroke();
+          ctx.font = Math.round(radius * 1.35) + "px sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = "#FFFFFF";
+          ctx.fillText(nw.icon, sx, sy + 1);
+          if (hr >= 22) {
+            const label = lang === "en" ? nw.nameEn : nw.nameFr;
+            const fs = Math.max(9, Math.min(13, Math.round(11 * z)));
+            ctx.font = "bold " + fs + "px sans-serif";
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = "rgba(25,18,10,0.95)";
+            ctx.strokeText(label, sx, sy + radius + fs * 0.65);
+            ctx.fillStyle = "#FFF4C2";
+            ctx.fillText(label, sx, sy + radius + fs * 0.65);
+          }
+          ctx.restore();
+        }
+
         // Ruins, Wrecks & Barbarian Camps
         if (tile.poi) {
           ctx.fillStyle = tile.poi === "atlantis" ? "#00BCD4" : tile.poi === "ruin" ? "#B7950B" : tile.poi === "wreck" ? "#1F618D" : "#7B241C";
@@ -2116,7 +2164,7 @@ export default function ImperiumRomanum() {
           if (c.id !== selCity.id) return c;
           const worked = c.workedTiles.includes(ti)
             ? c.workedTiles.filter((x) => x !== ti)
-            : c.workedTiles.length < Math.min(18, c.pop)
+            : c.workedTiles.length < Math.min(CITY_TILE_LIMIT, c.pop)
               ? [...c.workedTiles, ti]
               : [...c.workedTiles.slice(1), ti];
           return { ...c, workedTiles: worked };
@@ -2336,7 +2384,7 @@ export default function ImperiumRomanum() {
     if (!canFoundAt(game, selUnit.q, selUnit.r)) return;
     setGame((prev) => {
       if (!prev) return prev;
-      const g: GameState = { ...prev, tiles: prev.tiles.map((t) => ({ ...t })), units: [...prev.units], cities: [...prev.cities], civs: { ...prev.civs, [prev.playerCiv]: { ...prev.civs[prev.playerCiv] } }, log: [...prev.log] };
+      const g: GameState = { ...prev, tiles: prev.tiles.map((t) => ({ ...t })), units: prev.units.map((u) => ({ ...u })), cities: prev.cities.map((c) => ({ ...c, ownedTiles: [...c.ownedTiles], workedTiles: [...c.workedTiles] })), civs: { ...Object.fromEntries(ALL_CIVS.map((id) => [id, prev.civs[id].naturalBonuses ? { ...prev.civs[id] } : prev.civs[id]])) as GameState["civs"], [prev.playerCiv]: { ...prev.civs[prev.playerCiv] } }, log: [...prev.log] };
       const founderUnit = g.units.find((u) => u.id === selUnit.id);
       const foundTile = g.tiles[idx(selUnit.q, selUnit.r)];
       if (founderUnit && (foundTile.poi === "ruin" || foundTile.poi === "atlantis")) {
@@ -2599,7 +2647,7 @@ export default function ImperiumRomanum() {
           <div style={{ marginBottom: 14, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div style={{ minWidth: 0 }}>
               <div data-testid="version-badge" style={{ fontSize: 12, color: theme.text.secondary, letterSpacing: 1.1, textTransform: "uppercase" }}>
-                {lang === "en" ? "753 BC · Ancient 4X · v12.9" : "753 av. J.-C. · 4X Antique · v12.9"}
+                {lang === "en" ? "753 BC · Ancient 4X · v12.10" : "753 av. J.-C. · 4X Antique · v12.10"}
               </div>
               <h1 style={{ margin: "4px 0 0", fontSize: 26, fontWeight: 700 }}>Imperium Romanum</h1>
             </div>
@@ -3793,6 +3841,11 @@ export default function ImperiumRomanum() {
                       {lang === "en" ? "🏙 Cannot build improvements on a city tile." : "🏙 Construction d'aménagement impossible sur une ville."}
                     </span>
                   )}
+                  {(selUnit.type === "worker" || selUnit.type === "settler") && selUnit.owner === game.playerCiv && game.tiles[idx(selUnit.q, selUnit.r)]?.naturalWonder && (
+                    <span data-testid="natural-wonder-blocked" style={{ fontSize: 11, color: theme.text.secondary, padding: "4px 6px" }}>
+                      {lang === "en" ? "✨ Natural wonder: cannot build improvements or found a city here." : "✨ Merveille naturelle : impossible d'y construire un aménagement ou d'y fonder une ville."}
+                    </span>
+                  )}
                   {selUnit.type === "worker" && selUnit.moves > 0 && !isCityTile(game, selUnit.q, selUnit.r) && (
                     Object.values(IMPROVEMENTS)
                       .filter((im) => canWorkerBuildImp(game, selUnit, im.id))
@@ -3992,7 +4045,7 @@ export default function ImperiumRomanum() {
                 ))}
                 <div role="tablist" style={{ display: "flex", gap: 4, marginBottom: 8 }}>
                   {([["production", "⚒ Production"], ["built", "🏗 Construits"], ["citizens", "👥 Citoyens"]] as const).map(([id, label]) => (
-                    <button key={id} type="button" role="tab" aria-selected={cityTab === id} onClick={() => setCityTab(id)} style={{ ...btnStyle(cityTab === id), flex: 1, padding: "5px 3px" }}>{label}</button>
+                    <button key={id} type="button" role="tab" aria-selected={cityTab === id} onClick={() => setCityTab(id)} style={{ ...btnStyle(cityTab === id), flex: 1, padding: "5px 3px" }}>{lang === "en" ? (id === "citizens" ? "👥 Citizens" : id === "built" ? "🏗 Built" : label) : label}</button>
                   ))}
                 </div>
 
@@ -4137,34 +4190,54 @@ export default function ImperiumRomanum() {
                 )}
 
                 {cityTab === "citizens" && (
-                  <div>
+                  <div data-testid="city-citizens">
                     <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 6, marginBottom: 6 }}>
-                      <span>{selCity.workedTiles.length}/{Math.min(18, selCity.pop)} citoyens assignés · {selCity.ownedTiles.length}/18 cases contrôlées · {y.specialists} spécialiste(s) (+1 Or, +1 Sci chacun)</span>
-                      {mine && <button type="button" onClick={() => setCitizenMode(true)} style={compactBtn}>🗺 Choisir sur la carte</button>}
+                      <span>{lang === "en"
+                        ? selCity.workedTiles.length + "/" + Math.min(CITY_TILE_LIMIT, selCity.pop) + " citizens assigned · " + selCity.ownedTiles.length + "/36 tiles controlled · " + y.specialists + " specialist(s) (+1 Gold, +1 Science each)"
+                        : selCity.workedTiles.length + "/" + Math.min(CITY_TILE_LIMIT, selCity.pop) + " citoyens assignés · " + selCity.ownedTiles.length + "/36 cases contrôlées · " + y.specialists + " spécialiste(s) (+1 Or, +1 Sci chacun)"}</span>
+                      {mine && <button type="button" onClick={() => setCitizenMode(true)} style={compactBtn}>{lang === "en" ? "🗺 Choose on map" : "🗺 Choisir sur la carte"}</button>}
                     </div>
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(135px, 1fr))", gap: 4 }}>
-                      {selCity.ownedTiles.map((ti) => {
+                    {[1, 2, 3, 0].map((ring) => {
+                      const ringTiles = selCity.ownedTiles.filter((ti) => {
                         const t = game.tiles[ti];
-                        const worked = selCity.workedTiles.includes(ti);
-                        const ty = tileYields(t, ownerCiv);
-                        return (
-                          <button key={ti} type="button" disabled={!mine} aria-pressed={worked} onClick={() => setGame((prev) => {
-                            if (!prev) return prev;
-                            return { ...prev, cities: prev.cities.map((c) => {
-                              if (c.id !== selCity.id) return c;
-                              const limit = Math.min(18, c.pop);
-                              const next = c.workedTiles.includes(ti) ? c.workedTiles.filter((x) => x !== ti)
-                                : c.workedTiles.length < limit ? [...c.workedTiles, ti] : [...c.workedTiles.slice(1), ti];
-                              return { ...c, workedTiles: next };
-                            }) };
-                          })} style={{ ...btnStyle(worked), textAlign: "left", padding: 5, fontSize: 11, fontWeight: 400 }}>
-                            <div style={{ fontWeight: 700 }}>{worked ? "✓ " : ""}{tTerrain(lang, t.terrain)}{t.res ? " " + RESOURCES[t.res].icon : ""}</div>
-                            <div>🌾{ty[0]} ⚒{ty[1]} 🪙{ty[2]} 🔬{ty[3]}</div>
-                            {(t.imp || t.road) && <div>{t.imp ? IMPROVEMENTS[t.imp].name : ""}{t.road ? " 🛣" : ""}</div>}
-                          </button>
-                        );
-                      })}
-                    </div>
+                        const d = hexDist(selCity.q, selCity.r, t.q, t.r);
+                        return ring === 0 ? d < 1 || d > 3 : d === ring;
+                      });
+                      if (!ringTiles.length) return null;
+                      return (
+                        <section key={ring} data-testid={"citizen-ring-" + ring} style={{ marginTop: 10 }}>
+                          <div style={{ fontWeight: 700, fontSize: 12, marginBottom: 5 }}>
+                            {ring ? (lang === "en" ? "Ring " + ring : "Anneau " + ring) : (lang === "en" ? "Other tiles" : "Autres cases")}
+                            {" · "}{ringTiles.length} {lang === "en" ? "tiles" : "cases"}
+                          </div>
+                          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(130px, 1fr))", gap: 5 }}>
+                            {ringTiles.map((ti) => {
+                              const t = game.tiles[ti];
+                              const worked = selCity.workedTiles.includes(ti);
+                              const ty = tileYields(t, ownerCiv);
+                              const nw = t.naturalWonder && game.fog[ti] !== 0 ? NATURAL_WONDERS[t.naturalWonder] : undefined;
+                              return (
+                                <button key={ti} type="button" data-tile={ti} data-ring={ring} data-natural-wonder={nw?.id} disabled={!mine} aria-pressed={worked} onClick={() => setGame((prev) => {
+                                  if (!prev) return prev;
+                                  return { ...prev, cities: prev.cities.map((c) => {
+                                    if (c.id !== selCity.id) return c;
+                                    const limit = Math.min(CITY_TILE_LIMIT, c.pop);
+                                    const next = c.workedTiles.includes(ti) ? c.workedTiles.filter((x) => x !== ti)
+                                      : c.workedTiles.length < limit ? [...c.workedTiles, ti] : [...c.workedTiles.slice(1), ti];
+                                    return { ...c, workedTiles: next };
+                                  }) };
+                                })} style={{ ...btnStyle(worked), textAlign: "left", padding: 7, minHeight: 48, minWidth: 0, fontSize: 12, fontWeight: 400, overflowWrap: "anywhere", ...(nw ? { border: "2px solid #D4AC0D" } : {}) }}>
+                                  <div style={{ fontWeight: 700 }}>{worked ? "✓ " : ""}{nw ? nw.icon + " " + (lang === "en" ? nw.nameEn : nw.nameFr) : tTerrain(lang, t.terrain)}{t.res ? " " + RESOURCES[t.res].icon : ""}</div>
+                                  <div style={{ marginTop: 2 }}>🌾{ty[0]} ⚒{ty[1]} 🪙{ty[2]} 🔬{ty[3]}</div>
+                                  {nw && <div style={{ marginTop: 2, fontSize: 11 }}>{lang === "en" ? nw.bonusEn : nw.bonusFr}</div>}
+                                  {(t.imp || t.road) && <div>{t.imp ? tImp(lang, t.imp) : ""}{t.road ? " 🛣" : ""}</div>}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </section>
+                      );
+                    })}
                     {cityResTiles.length > 0 && <div style={{ marginTop: 6, fontSize: 11, color: theme.text.secondary }}>Ressources : {cityResTiles.map((t) => RESOURCES[t.res!].icon + " " + RESOURCES[t.res!].name).join(" · ")}</div>}
                   </div>
                 )}
@@ -4182,10 +4255,30 @@ export default function ImperiumRomanum() {
                   <strong>{tTerrain(lang, t.terrain)}</strong>
                   {t.river ? " · 🌊 Rivière" : ""}
                   {t.res ? " · " + RESOURCES[t.res].icon + " " + RESOURCES[t.res].name : ""}
-                  {improvement ? " · " + improvement : ""}
+                  {!t.naturalWonder && improvement ? " · " + (lang === "en" && !t.imp ? "(not improved)" : lang === "en" && t.imp ? "✓ " + tImp(lang, t.imp) : improvement) : ""}
                   {hasRoad ? " · 🛣 Route" : ""}
                   {" · "}🌾{fmtGold(yields[0])} ⚒{fmtGold(yields[1])} 🪙{fmtGold(yields[2])} 🔬{fmtGold(yields[3])}
                   {t.owner ? " · " + CIVS[t.owner].name : ""}
+                  {t.naturalWonder && NATURAL_WONDERS[t.naturalWonder] && (() => {
+                    const nw = NATURAL_WONDERS[t.naturalWonder];
+                    const tileIndex = idx(t.q, t.r);
+                    const controller = game.cities.find((c) => c.ownedTiles.includes(tileIndex));
+                    const site = game.naturalWonders?.find((n) => n.q === t.q && n.r === t.r);
+                    const en = lang === "en";
+                    return (
+                      <div data-testid="natural-wonder-info" style={{ marginTop: 5, padding: 8, borderRadius: 7, border: "1px solid #D4AC0D", background: theme.fill.accentSubtle, lineHeight: 1.45 }}>
+                        <strong style={{ fontSize: 13 }}>{nw.icon} {en ? nw.nameEn : nw.nameFr}</strong>
+                        <div>{en ? "Natural wonder" : "Merveille naturelle"}</div>
+                        <div>{en ? "Added tile yields: " : "Rendements ajoutés : "}{naturalWonderYieldText(nw.id, en)}</div>
+                        <div><strong>{en ? "Bonus: " : "Bonus : "}</strong> {en ? nw.bonusEn : nw.bonusFr}</div>
+                        <div>{controller
+                          ? (en ? "Controlled by " : "Contrôlée par ") + controller.name + " (" + CIVS[controller.owner].name + ")"
+                          : (en ? "Uncontrolled: the bonus applies while a city controls this tile." : "Non contrôlée : le bonus s'applique tant qu'une ville possède cette case.")}</div>
+                        {site?.discoveredBy && <div>{en ? "Discovered by " : "Découverte par "}{CIVS[site.discoveredBy].name}</div>}
+                        <div style={{ color: theme.text.secondary }}>{en ? "No improvements or cities can be built here." : "Impossible d'y construire un aménagement ou d'y fonder une ville."}</div>
+                      </div>
+                    );
+                  })()}
                 </div>
                 <button type="button" aria-label="Fermer les informations de la case" onClick={() => setSelTilePos(null)} style={{ ...compactBtn, minHeight: 28, minWidth: 28 }}>✕</button>
               </div>
@@ -4395,7 +4488,9 @@ export default function ImperiumRomanum() {
                     <div style={{ fontWeight: 700, marginBottom: 4 }}>Comment maximiser votre Science ?</div>
                     <ul style={{ margin: 0, paddingLeft: 18, color: theme.text.secondary, lineHeight: 1.5 }}>
                       <li><strong>Ressources & aménagements</strong> : exploitez le <strong>Marbre</strong> avec une Carrière (<code>+1 Sci</code>) et assignez vos citoyens sur vos meilleures cases.</li>
-                      <li><strong>Spécialistes</strong> : toute population au-delà des cases travaillées (ou &gt; 12) devient Spécialiste (<code>+1 Sci, +1 Or</code> chacun).</li>
+                      <li>{lang === "en"
+  ? <><strong>Specialists</strong>: citizens without a worked tile become Specialists (<code>+1 Science, +1 Gold</code> each). A city can work up to 36 tiles within a radius of 3.</>
+  : <><strong>Spécialistes</strong> : les citoyens qui ne travaillent aucune case deviennent Spécialistes (<code>+1 Sci, +1 Or</code> chacun). Une ville peut exploiter jusqu'à 36 cases dans un rayon de 3.</>}</li>
                       <li><strong>Bâtiments clés</strong> : Bibliothèque (<code>+3</code>), Temple (<code>+2</code>), Forum (<code>+3</code>), Académie (<code>+5</code>), Acropole ★ (<code>+5</code>), Aqueduc ★ (<code>+2</code>).</li>
                       <li><strong>Merveilles & Techs</strong> : Bibliothèque d'Alexandrie (<code>+6</code> + 1 tech), Panthéon (<code>+4</code>), Philosophie (<code>+2/ville</code>), Impérialisme (<code>+20%</code>).</li>
                     </ul>
@@ -4609,6 +4704,20 @@ export default function ImperiumRomanum() {
 
             {modal === "wonders" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 12 }}>
+                {(game.naturalWonders ?? []).some((n) => game.fog[n.r * game.w + n.q] > 0) && (
+                  <div data-testid="natural-wonders-list" style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                    <strong style={{ fontSize: 14 }}>✨ {lang === "en" ? "Discovered natural wonders" : "Merveilles naturelles découvertes"}</strong>
+                    {(game.naturalWonders ?? []).filter((n) => game.fog[n.r * game.w + n.q] > 0).map((n) => {
+                      const nw = NATURAL_WONDERS[n.id];
+                      const owner = game.tiles[n.r * game.w + n.q]?.owner;
+                      return <div key={n.id} style={{ padding: "6px 8px", borderRadius: 6, background: theme.bg.subtle }}>
+                        <strong>{nw.icon} {lang === "en" ? nw.nameEn : nw.nameFr}</strong>
+                        <div>{naturalWonderYieldText(n.id, lang === "en")} · {lang === "en" ? nw.bonusEn : nw.bonusFr}</div>
+                        <div style={{ color: theme.text.secondary }}>{owner ? (lang === "en" ? "Controlled by " : "Contrôlée par ") + CIVS[owner].name : (lang === "en" ? "Uncontrolled" : "Non contrôlée")}</div>
+                      </div>;
+                    })}
+                  </div>
+                )}
                 <strong style={{ fontSize: 14 }}>🏆 Merveilles de victoire</strong>
                 {["w_victory_science", "w_victory_trade"].map((id) => {
                   const b = BUILDINGS[id];
@@ -4911,7 +5020,9 @@ export default function ImperiumRomanum() {
                 {pCiv.founder && <p style={{ margin: "0 0 10px" }}>Bienvenue, <strong>{pCiv.founder.name}</strong>. Le destin de votre civilisation ({pDef.name}) est entre vos mains.</p>}
                 <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
                   <div>⛺ <strong>Fondez votre première ville</strong> avec votre Colon : sélectionnez-le puis touchez « Fonder une ville ».</div>
-                  <div>🌾 Chaque ville exploite <strong>jusqu'à 18 cases</strong> autour d'elle.</div>
+                  <div>{lang === "en"
+  ? <>🌾 Each city works <strong>up to 36 tiles</strong>, within a radius of 3. Natural wonders provide high yields and unique bonuses.</>
+  : <>🌾 Chaque ville exploite <strong>jusqu'à 36 cases</strong>, dans un rayon de 3. Les merveilles naturelles offrent des rendements élevés et des bonus uniques.</>}</div>
                   <div>🧼 Surveillez l'<strong>Hygiène dès 6 de population</strong> : sans amélioration, la croissance baisse de 25 % par habitant supplémentaire et se bloque à 9 habitants.</div>
                   <div>⚔ Respectez le <strong>cap militaire</strong> : 2 habitants permettent d'entretenir 1 unité. Au-delà, l'entretien augmente fortement.</div>
                 </div>

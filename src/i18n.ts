@@ -1,4 +1,5 @@
 import {
+  naturalWonderRules,
   BUILDINGS,
   CATASTROPHE_MAP,
   CIVS,
@@ -895,8 +896,8 @@ export function tRuleParagraphs(lang: Lang, tab: string, frParagraphs: string[])
       ];
     case "cities":
       return [
-        "Select a Settler and found a city on open land at least 3 tiles from any other city. Recruiting a Settler costs 1 Population (minimum 2 Population required).",
-        "Each city works up to 18 tiles within a 2-tile radius. Unassigned citizens become Specialists generating +1 Gold and +1 Science each.",
+        "Select a Settler and found a city on open land at least 3 tiles from any other city, outside other civilizations' territory. Recruiting a Settler costs 1 Population (minimum 2 Population required).",
+        "Each city works up to 36 tiles within a 3-tile radius. Unassigned citizens become Specialists generating +1 Gold and +1 Science each. If cities overlap, each tile belongs to only one city: the first city to acquire it keeps it unless that city is conquered.",
         "Surplus Food grows the city (12 + 7 × Population required). Workers build farms, mines, roads, and improvements — never on a city tile itself.",
         "Base Hygiene is 5. Above Hygiene, growth slows by 25% / 50% / 75% and stops at +4 over Hygiene. Build Hygiene buildings (Wells, Aqueducts, Baths, Sewers) to sustain large cities.",
         "Building upkeep: regular buildings cost 1–3 Gold/turn depending on era. Wonders cost 0 upkeep. The capital Palace provides +8 Gold/turn.",
@@ -922,6 +923,7 @@ export function tRuleParagraphs(lang: Lang, tab: string, frParagraphs: string[])
       ];
     case "wonders":
       return [
+        ...naturalWonderRules(true),
         "There are 24 unique World Wonders. If another civilization finishes the same Wonder first, your project is refunded partially. Capturing a city transfers its Wonders.",
         "Each civilization also has era-specific National Wonders, and two special Victory Wonders exist: Grand Universal Observatory (48 techs) and Grand World Emporium (80% world trade share).",
         "Great People are mobile units: move one onto or adjacent to a city or military unit to merge permanently.",

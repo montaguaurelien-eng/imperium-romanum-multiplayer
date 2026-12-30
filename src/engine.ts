@@ -40,7 +40,7 @@ export interface FusionRecord { id: string; owner: CivId; kind: "city" | "army";
 export interface Tile {
   q: number; r: number; terrain: TerrainId; river?: boolean;
   res?: ResId; imp?: ImpId; road?: boolean; poi?: "ruin" | "wreck" | "barb_camp" | "atlantis";
-  owner?: CivId; cityId?: string;
+  owner?: CivId; cityId?: string; naturalWonder?: NaturalWonderId;
 }
 export interface Unit {
   id: string; type: string; owner: FactionId; q: number; r: number;
@@ -50,6 +50,7 @@ export interface Unit {
   xp?: number; kills?: number; ruinsFound?: number; logistics?: boolean;
   plannedPath?: [number, number][]; pathKnownThreats?: string[]; pathTurn?: number; aiGarrisonTurn?: number;
   exploring?: boolean;
+  naturalNavalBonus?: boolean;
   loyalty?: number; greatPersonId?: string; mergedGreatPeople?: string[]; defBonus?: number; armyMov?: number;   rebelFrom?: CivId; rebelTurn?: number;
 }
 export interface City {
@@ -60,7 +61,7 @@ export interface City {
   projectsDone?: Record<string, number>;
   catastrophe?: CatastropheDebuff;
   founderHygiene?: number; foundedBy?: CivId;
-  loyalty?: number; loyaltyOwner?: CivId; eventHygiene?: number;
+  loyalty?: number; loyaltyOwner?: CivId; eventHygiene?: number; naturalHygiene?: number; naturalLoyalty?: number; naturalWonderProd?: boolean;
   /** Maire : 1 ou 2 objectifs. Absent = contrôle manuel. */
   mayor?: { goals: MayorGoal[]; manageBuildings?: boolean } | null;
 }
@@ -74,6 +75,7 @@ export interface CivState {
   gold: number; sci: number; techs: string[]; currentTech: string | null; techProgress: number;
   cityIdx: number; diplo: Record<CivId, DiploRel>;
   firstTechDiscounts: string[];
+  naturalBonuses?: NaturalWonderId[];
   spec?: SpecId; greatPeople: string[]; raceMod: number; econTurn?: number; econCities?: number;
   founder?: FounderProfile;
 }
@@ -120,6 +122,9 @@ export interface GameState {
   victoryType?: VictoryId; atlantisDiscovered?: boolean;
   mapType?: MapType; mapSeed?: number; mapPresetId?: string; atlantisTiles?: [number, number][]; mapSize?: MapSize;
   humanCivs?: CivId[];
+  naturalWonders?: NaturalWonderSite[];
+  /** Rayon territorial appliqué. Absent = anciennes sauvegardes (rayon 2). */
+  territoryVersion?: number;
   history?: GameHistory;
   /** Vitesse de partie. Absent = Normal (anciennes sauvegardes). */
   speed?: GameSpeed;
@@ -1000,7 +1005,8 @@ export function computeTradeRoutes(g: GameState, civId: CivId): { routes: TradeR
 export function cityScienceBreakdown(city: City, tiles: Tile[], civ: CivState): { base: number; tiles: number; buildings: number; specialists: number; bonuses: number; total: number } {
   const base = 2;
   let tileSci = tileYields(tiles[idx(city.q, city.r)], civ)[3];
-  const worked = city.workedTiles.slice(0, Math.min(18, city.pop));
+  if (city.ownedTiles.some((ti) => tiles[ti]?.naturalWonder === "plitvice")) tileSci += 1;
+  const worked = city.workedTiles.slice(0, Math.min(CITY_TILE_LIMIT, city.pop));
   for (const ti of worked) tileSci += tileYields(tiles[ti], civ)[3];
   const specialists = Math.max(0, city.pop - worked.length);
   let bldgSci = 0;
@@ -1029,6 +1035,10 @@ export function tileYields(tile: Tile, civState?: CivState): [number, number, nu
     const imp = IMPROVEMENTS[tile.imp];
     f += imp.yields[0]; p += imp.yields[1]; g += imp.yields[2];
   }
+  if (tile.naturalWonder && NATURAL_WONDERS[tile.naturalWonder]) {
+    const nw = NATURAL_WONDERS[tile.naturalWonder].yields;
+    f += nw[0]; p += nw[1]; g += nw[2]; s += nw[3];
+  }
   if (tile.res) {
     const r = RESOURCES[tile.res];
     const bonus = tile.imp === r.imp ? r.full : r.raw;
@@ -1047,12 +1057,12 @@ export function cityYields(city: City, tiles: Tile[], civ: CivState): { food: nu
   const cY = tileYields(tiles[idx(city.q, city.r)], civ);
   food += cY[0]; prod += cY[1]; gold += cY[2]; sci += cY[3];
   // Worked tiles (max 12)
-  const worked = city.workedTiles.slice(0, Math.min(18, city.pop));
+  const worked = city.workedTiles.slice(0, Math.min(CITY_TILE_LIMIT, city.pop));
   for (const ti of worked) {
     const y = tileYields(tiles[ti], civ);
     food += y[0]; prod += y[1]; gold += y[2]; sci += y[3];
   }
-  // Specialists for pop > worked.length (including pop > 18)
+  // Specialists for pop > worked.length (including pop > 36)
   const specialists = Math.max(0, city.pop - worked.length);
   gold += specialists; sci += specialists;
 
@@ -1108,6 +1118,15 @@ export function cityYields(city: City, tiles: Tile[], civ: CivState): { food: nu
     sci = apply(sci, "sci", "sciPct");
     def += fb(civ, "cityDef");
   }
+  const activeLocal = (id: NaturalWonderId): boolean => city.ownedTiles.some((ti) => tiles[ti]?.naturalWonder === id);
+  if (civ.naturalBonuses?.length) {
+    if (civHasNaturalWonder(civ, "olympus")) sci += Math.max(1, Math.round(sci * 0.10));
+    if (civHasNaturalWonder(civ, "nile")) food += Math.max(1, Math.round(food * 0.10));
+    if (civHasNaturalWonder(civ, "blue_grotto")) gold += Math.max(1, Math.round(gold * 0.10));
+    if (civHasNaturalWonder(civ, "atlas")) prod += Math.max(1, Math.round(prod * 0.10));
+    if (civHasNaturalWonder(civ, "meteora")) def += 4;
+  }
+  if (city.ownedTiles.length && activeLocal("plitvice")) { gold += 2; sci += 1; }
   if (city.catastrophe) {
     food = Math.max(0, food - city.catastrophe.food);
     prod = Math.max(1, prod - city.catastrophe.prod);
@@ -1292,6 +1311,7 @@ export function syncFounderHygiene(g: GameState): void {
 }
 export function syncEconomy(g: GameState): void {
   syncFounderHygiene(g);
+  syncNaturalWonders(g);
   for (const cid of ALL_CIVS) {
     g.civs[cid].econTurn = g.turn;
     g.civs[cid].econCities = g.cities.filter((c) => c.owner === cid).length;
@@ -1305,7 +1325,7 @@ export function buildingCostFactor(civ: CivState): number {
   return eraFactor * (1 + cityInflation + timeInflation);
 }
 export function cityHygiene(city: City): number {
-  let h = 5 + (city.founderHygiene ?? 0) + (city.eventHygiene ?? 0);
+  let h = 5 + (city.founderHygiene ?? 0) + (city.eventHygiene ?? 0) + (city.naturalHygiene ?? 0);
   for (const id of city.buildings) h += BUILDINGS[id]?.hygiene ?? 0;
   for (const id of city.greatPeople ?? []) h += GREAT_PEOPLE[id]?.hygiene ?? 0;
   return h;
@@ -1323,22 +1343,191 @@ export function hygieneLabel(city: City): string {
 export function cityGrowth(city: City, food: number, civ?: CivState): number {
   return food > 0 ? Math.round(food * (1 - hygienePenalty(city)) * (1 + fb(civ, "growth") / 100) * 100) / 100 : food;
 }
-export function expandCityTerritory(g: GameState, city: City, limit = 18): void {
-  const candidates: Tile[] = [];
-  for (let r = Math.max(0, city.r - 2); r <= Math.min(MAP_H - 1, city.r + 2); r++) {
-    for (let q = Math.max(0, city.q - 2); q <= Math.min(MAP_W - 1, city.q + 2); q++) {
-      const d = hexDist(city.q, city.r, q, r);
-      const t = g.tiles[idx(q, r)];
-      if (d >= 1 && d <= 2 && !t.owner && !TERRAINS[t.terrain].impassable) candidates.push(t);
+export const CITY_RADIUS = 3;
+/** Rayon 3 : 6 + 12 + 18 = 36 cases autour du centre. */
+export const CITY_TILE_LIMIT = 36;
+/** Distance minimale conservée à 3 cases pour préserver l'implantation sur les petites cartes. */
+export const MIN_CITY_DISTANCE = 3;
+
+function territoryClaims(g: GameState): Map<number, City> {
+  const claims = new Map<number, City>();
+  for (const c of g.cities) {
+    for (const ti of c.ownedTiles) if (!claims.has(ti)) claims.set(ti, c);
+  }
+  for (const c of g.cities) claims.set(c.r * g.w + c.q, c);
+  return claims;
+}
+
+function nearbyCityTiles(g: GameState, q: number, r: number): number[] {
+  const out: number[] = [];
+  for (let radius = 1; radius <= CITY_RADIUS; radius++) {
+    for (let tr = Math.max(0, r - radius); tr <= Math.min(g.h - 1, r + radius); tr++) {
+      for (let tq = Math.max(0, q - radius); tq <= Math.min(g.w - 1, q + radius); tq++) {
+        if (hexDist(q, r, tq, tr) === radius) out.push(tr * g.w + tq);
+      }
     }
   }
-  candidates.sort((a, b) => hexDist(city.q, city.r, a.q, a.r) - hexDist(city.q, city.r, b.q, b.r));
-  for (const t of candidates) {
-    if (city.ownedTiles.length >= limit) break;
-    t.owner = city.owner;
-    city.ownedTiles.push(idx(t.q, t.r));
+  return out;
+}
+
+function collectCityTiles(g: GameState, q: number, r: number, limit: number): number[] {
+  const claims = territoryClaims(g);
+  const out: number[] = [];
+  for (const ti of nearbyCityTiles(g, q, r)) {
+    if (out.length >= limit) break;
+    const t = g.tiles[ti];
+    if (t && !t.owner && !t.cityId && !claims.has(ti) && !TERRAINS[t.terrain].impassable) out.push(ti);
+  }
+  return out;
+}
+
+export function expandCityTerritory(g: GameState, city: City, limit = CITY_TILE_LIMIT): void {
+  const remaining = limit - city.ownedTiles.length;
+  if (remaining <= 0) return;
+  if (!nearbyCityTiles(g, city.q, city.r).some((ti) => {
+    const t = g.tiles[ti];
+    return t && !t.owner && !t.cityId && !TERRAINS[t.terrain].impassable;
+  })) return;
+  for (const ti of collectCityTiles(g, city.q, city.r, remaining)) {
+    g.tiles[ti].owner = city.owner;
+    city.ownedTiles.push(ti);
   }
 }
+
+/** Migration v12.10 : conserve les territoires existants et répartit les cases libres vers la ville la plus proche. */
+export function migrateCityTerritories(g: GameState): void {
+  if (g.territoryVersion === 3) return;
+  const claims = territoryClaims(g);
+  const previous = new Map(g.cities.map((c) => [c, c.ownedTiles.length]));
+  const candidates = new Set<number>();
+  for (const c of g.cities) for (const ti of nearbyCityTiles(g, c.q, c.r)) candidates.add(ti);
+
+  for (const ti of [...candidates].sort((a, b) => a - b)) {
+    const t = g.tiles[ti];
+    if (!t || t.owner || t.cityId || claims.has(ti) || TERRAINS[t.terrain].impassable) continue;
+    let best: City | undefined;
+    let bestD = Infinity;
+    for (const c of g.cities) {
+      if (c.ownedTiles.length >= CITY_TILE_LIMIT) continue;
+      const d = hexDist(c.q, c.r, t.q, t.r);
+      if (d < 1 || d > CITY_RADIUS) continue;
+      if (!best || d < bestD || (d === bestD && c.ownedTiles.length < best.ownedTiles.length)) {
+        best = c;
+        bestD = d;
+      }
+    }
+    if (best) {
+      best.ownedTiles = [...best.ownedTiles, ti];
+      t.owner = best.owner;
+      claims.set(ti, best);
+    }
+  }
+
+  for (const c of g.cities) {
+    if (c.ownedTiles.length === previous.get(c)) continue;
+    if (c.mayor?.goals?.length) {
+      assignMayorCitizens(g, c);
+      continue;
+    }
+    // Seuls les spécialistes forcés par l'ancienne limite de territoire reçoivent une nouvelle case.
+    const before = previous.get(c) ?? 0;
+    const forced = Math.max(0, Math.min(CITY_TILE_LIMIT, c.pop) - Math.max(before, c.workedTiles.length));
+    if (forced <= 0) continue;
+    const civ = g.civs[c.owner];
+    const free = c.ownedTiles.filter((ti) => !c.workedTiles.includes(ti) && ti !== c.r * g.w + c.q);
+    const score = (ti: number) => {
+      const [f, p, gold, sci] = tileYields(g.tiles[ti], civ);
+      return f * 2 + p + gold + sci;
+    };
+    free.sort((a, b) => score(b) - score(a) || a - b);
+    c.workedTiles = [...c.workedTiles, ...free.slice(0, forced)];
+  }
+  g.territoryVersion = 3;
+}
+
+function migrateV1210(g: GameState): void {
+  migrateCityTerritories(g);
+  migrateNaturalWonders(g);
+  syncNaturalWonders(g);
+}
+
+function migratedTerritoryCopy(g: GameState): GameState {
+  if (g.territoryVersion === 3 && g.naturalWonders) return g;
+  const copy: GameState = {
+    ...g,
+    tiles: g.tiles.map((t) => ({ ...t })),
+    cities: g.cities.map((c) => ({ ...c, ownedTiles: [...c.ownedTiles], workedTiles: [...c.workedTiles] })),
+    units: g.units.map((u) => ({ ...u })),
+    civs: Object.fromEntries(ALL_CIVS.map((cid) => [cid, { ...g.civs[cid] }])) as Record<CivId, CivState>,
+  };
+  migrateV1210(copy);
+  return copy;
+}
+
+/** Le maître conserve les territoires déjà attribués ; seules les cases libres peuvent être ajoutées. */
+function reconcileMergedTerritories(g: GameState, master: GameState): void {
+  const centers = new Map<number, City>();
+  for (const c of g.cities) centers.set(c.r * g.w + c.q, c);
+  const cities = new Map(g.cities.map((c) => [c.id, c]));
+  const masterCities = new Map(master.cities.map((c) => [c.id, c]));
+  const assigned = new Map<number, string>();
+  const result = new Map<string, number[]>(g.cities.map((c) => [c.id, []]));
+
+  const assign = (c: City, ti: number, existing: boolean): void => {
+    const t = g.tiles[ti];
+    if (!t || assigned.has(ti)) return;
+    const center = centers.get(ti);
+    if (center && !(center.id === c.id && existing)) return;
+    const list = result.get(c.id)!;
+    if (!existing) {
+      if (list.length >= CITY_TILE_LIMIT || TERRAINS[t.terrain].impassable) return;
+      const d = hexDist(c.q, c.r, t.q, t.r);
+      if (d < 1 || d > CITY_RADIUS) return;
+      const original = master.tiles[ti];
+      if (original?.owner && !masterClaims.has(ti)) return;
+    }
+    assigned.set(ti, c.id);
+    list.push(ti);
+  };
+  const masterClaims = territoryClaims(master);
+
+  for (const mc of master.cities) {
+    const c = cities.get(mc.id);
+    if (!c) continue;
+    for (const ti of mc.ownedTiles) assign(c, ti, true);
+  }
+  for (const c of g.cities) {
+    for (const ti of c.ownedTiles) {
+      if (masterClaims.has(ti)) continue;
+      const center = centers.get(ti);
+      if (center?.id === c.id && !masterCities.has(c.id)) continue;
+      assign(c, ti, false);
+    }
+  }
+
+  for (const c of g.cities) {
+    const next = result.get(c.id)!;
+    const allowed = new Set(next);
+    const removed = new Set(c.ownedTiles.filter((ti) => !allowed.has(ti)));
+    c.ownedTiles = next;
+    if (removed.size) {
+      c.workedTiles = c.workedTiles.filter((ti) => !removed.has(ti));
+      const civ = g.civs[c.owner];
+      const free = next.filter((ti) => !c.workedTiles.includes(ti));
+      free.sort((a, b) => {
+        const ya = tileYields(g.tiles[a], civ), yb = tileYields(g.tiles[b], civ);
+        return (yb[0] * 2 + yb[1] + yb[2] + (g.tiles[b].naturalWonder ? 20 + yb[3] : 0))
+      - (ya[0] * 2 + ya[1] + ya[2] + (g.tiles[a].naturalWonder ? 20 + ya[3] : 0));
+      });
+      const missing = Math.max(0, Math.min(removed.size, Math.min(CITY_TILE_LIMIT, c.pop) - c.workedTiles.length));
+      c.workedTiles = [...c.workedTiles, ...free.slice(0, missing)];
+    }
+    for (const ti of next) g.tiles[ti].owner = c.owner;
+  }
+  for (const [ti, c] of centers) if (g.tiles[ti]) g.tiles[ti].owner = c.owner;
+  g.territoryVersion = 3;
+}
+
 export const isMilitary = (u: Unit): boolean => !UNITS[u.type].civil;
 export const roundGold = (n: number): number => Math.round(n * 100) / 100;
 export const fmtGold = (n: number): string => String(Math.round(n * 10) / 10);
@@ -1580,20 +1769,16 @@ export function foundCity(g: GameState, owner: CivId, q: number, r: number, sett
   const name = def.cities[civ.cityIdx] ?? `Colonie ${civ.cityIdx + 1}`;
   civ.cityIdx += 1;
   const isCapital = !g.cities.some((c) => c.owner === owner);
-  const owned: number[] = [];
   const cIdx = idx(q, r);
+  const owned: number[] = collectCityTiles(g, q, r, CITY_TILE_LIMIT);
+  // Le centre d'une nouvelle ville appartient uniquement à cette ville.
+  g.cities = g.cities.some((c) => c.ownedTiles.includes(cIdx))
+    ? g.cities.map((c) => c.ownedTiles.includes(cIdx)
+      ? { ...c, ownedTiles: c.ownedTiles.filter((ti) => ti !== cIdx), workedTiles: c.workedTiles.filter((ti) => ti !== cIdx) }
+      : c)
+    : g.cities;
   g.tiles[cIdx].owner = owner;
-  for (let radius = 1; radius <= 2; radius++) {
-    for (let tr = Math.max(0, r - radius); tr <= Math.min(MAP_H - 1, r + radius); tr++) {
-      for (let tq = Math.max(0, q - radius); tq <= Math.min(MAP_W - 1, q + radius); tq++) {
-        const ni = idx(tq, tr);
-        if (hexDist(q, r, tq, tr) === radius && !g.tiles[ni].owner && !TERRAINS[g.tiles[ni].terrain].impassable && owned.length < 18) {
-          g.tiles[ni].owner = owner;
-          owned.push(ni);
-        }
-      }
-    }
-  }
+  for (const ti of owned) g.tiles[ti].owner = owner;
   // Auto-pick best worked tile for pop 1
   const bestTile = [...owned].sort((a, b) => {
     const ya = tileYields(g.tiles[a], civ), yb = tileYields(g.tiles[b], civ);
@@ -1643,6 +1828,377 @@ export function generateRandomContinentsMap(inputSeed?: number, presetId?: strin
   const chosenPreset = presetId ?? (inputSeed !== undefined ? HANDCRAFTED_MAPS[Math.abs(inputSeed) % HANDCRAFTED_MAPS.length].id : pickRandomHandcraftedMapId());
   return generateHandcraftedMap(chosenPreset, inputSeed);
 }
+// ─── V12.10 : MERVEILLES NATURELLES ─────────────────────────────────────────
+export type NaturalWonderId = "etna" | "vesuvius" | "olympus" | "nile" | "gibraltar" | "blue_grotto" | "sinai" | "meteora" | "cedars" | "pamukkale" | "atlas" | "plitvice";
+export const MAX_NATURAL_WONDERS = 10;
+export interface NaturalWonderDef {
+  id: NaturalWonderId; nameFr: string; nameEn: string; icon: string;
+  yields: [number, number, number, number];
+  bonusFr: string; bonusEn: string;
+  reward: "gold" | "science";
+  med: [number, number]; south?: boolean;
+}
+export interface NaturalWonderSite { id: NaturalWonderId; q: number; r: number; discoveredBy?: CivId; }
+
+export const NATURAL_WONDERS: Record<NaturalWonderId, NaturalWonderDef> = {
+  etna:        { id: "etna", nameFr: "L'Etna", nameEn: "Mount Etna", icon: "🌋", yields: [1, 3, 1, 0], bonusFr: "+15 % de production pour les Merveilles", bonusEn: "+15% production towards Wonders", reward: "gold", med: [48, 28] },
+  vesuvius:    { id: "vesuvius", nameFr: "Le Vésuve", nameEn: "Mount Vesuvius", icon: "🌺", yields: [3, 1, 1, 0], bonusFr: "+2 Hygiène dans la ville qui exploite cette case", bonusEn: "+2 Hygiene in the city controlling this tile", reward: "science", med: [43, 25] },
+  olympus:     { id: "olympus", nameFr: "Le Mont Olympe", nameEn: "Mount Olympus", icon: "⚡", yields: [0, 1, 1, 4], bonusFr: "+10 % de Science dans toutes vos villes", bonusEn: "+10% Science in all your cities", reward: "science", med: [57, 21] },
+  nile:        { id: "nile", nameFr: "Les Cataractes du Nil", nameEn: "Cataracts of the Nile", icon: "💦", yields: [4, 0, 1, 1], bonusFr: "+10 % de Nourriture dans toutes vos villes", bonusEn: "+10% Food in all your cities", reward: "gold", med: [70, 49], south: true },
+  gibraltar:   { id: "gibraltar", nameFr: "Le Rocher de Gibraltar", nameEn: "Rock of Gibraltar", icon: "🪨", yields: [0, 2, 3, 0], bonusFr: "+1 mouvement à tous vos navires", bonusEn: "+1 movement for all your ships", reward: "gold", med: [16, 27] },
+  blue_grotto: { id: "blue_grotto", nameFr: "La Grotte bleue", nameEn: "Blue Grotto", icon: "💎", yields: [1, 0, 3, 1], bonusFr: "+10 % d'Or dans toutes vos villes", bonusEn: "+10% Gold in all your cities", reward: "gold", med: [38, 24] },
+  sinai:       { id: "sinai", nameFr: "Le Mont Sinaï", nameEn: "Mount Sinai", icon: "☀️", yields: [0, 1, 1, 3], bonusFr: "−2 perte de loyauté par tour dans toutes vos villes", bonusEn: "−2 loyalty loss per turn in all your cities", reward: "science", med: [76, 43], south: true },
+  meteora:     { id: "meteora", nameFr: "Les Météores", nameEn: "Meteora", icon: "⛰️", yields: [0, 2, 1, 2], bonusFr: "+4 Défense dans toutes vos villes", bonusEn: "+4 Defense in all your cities", reward: "science", med: [52, 21] },
+  cedars:      { id: "cedars", nameFr: "Les Cèdres du Liban", nameEn: "Cedars of Lebanon", icon: "🌲", yields: [1, 3, 1, 0], bonusFr: "+1 PV par tour à vos unités à 2 cases ou moins de cette merveille", bonusEn: "+1 HP per turn to your units within 2 tiles of this wonder", reward: "gold", med: [76, 29] },
+  pamukkale:   { id: "pamukkale", nameFr: "Les Terrasses de Pamukkale", nameEn: "Pamukkale Terraces", icon: "💧", yields: [2, 0, 2, 1], bonusFr: "+1 Hygiène dans toutes vos villes", bonusEn: "+1 Hygiene in all your cities", reward: "science", med: [66, 22] },
+  atlas:       { id: "atlas", nameFr: "Les Monts Atlas", nameEn: "Atlas Mountains", icon: "🦁", yields: [2, 2, 1, 0], bonusFr: "+10 % de Production dans toutes vos villes", bonusEn: "+10% Production in all your cities", reward: "gold", med: [18, 42], south: true },
+  plitvice:    { id: "plitvice", nameFr: "Les Lacs de Plitvice", nameEn: "Plitvice Lakes", icon: "🏞️", yields: [2, 0, 1, 2], bonusFr: "+2 Or et +1 Science par tour dans la ville qui exploite cette case", bonusEn: "+2 Gold and +1 Science per turn in the city controlling this tile", reward: "science", med: [46, 12] },
+};
+
+export function isMediterraneanAfrica(g: Pick<GameState, "w" | "h">, col: number, row: number): boolean {
+  const q = col * 79 / Math.max(1, g.w - 1), r = row * 51 / Math.max(1, g.h - 1);
+  const ell = (cx: number, cy: number, rx: number, ry: number) => ((q - cx) / rx) ** 2 + ((r - cy) / ry) ** 2 <= 1;
+  return q >= 8 && ((r >= 38 && q <= 39) || ell(35, 36, 5.5, 4) || r >= 42 || ell(70, 43, 7, 5));
+}
+
+export function naturalWonderCount(g: Pick<GameState, "w" | "mapSeed">): number {
+  const n = g.w <= 40 ? 4 : g.w < 80 ? 6 : 8 + (Math.abs(g.mapSeed ?? 753) % 3);
+  return Math.min(MAX_NATURAL_WONDERS, n);
+}
+
+export function placeNaturalWonders(g: GameState): void {
+  if (g.naturalWonders) return;
+  const w = g.w, h = g.h;
+  const at = (q: number, r: number) => r * w + q;
+  const atl = new Set(getAtlantisTiles(g).map(([q, r]) => at(q, r)));
+  const claims = territoryClaims(g);
+  const occupied = new Set(g.units.map((u) => at(u.q, u.r)));
+  const starts: [number, number][] = [
+    ...g.cities.map((c): [number, number] => [c.q, c.r]),
+    ...g.units.filter((u) => u.owner !== "barbarian").map((u): [number, number] => [u.q, u.r]),
+  ];
+  if (g.cities.length === 0) {
+    // Au départ, seules les unités civiles et leur escorte définissent les départs.
+  } else {
+    // Les capitales et villes existantes sont déjà incluses.
+  }
+  const origins: [number, number][] = g.turn <= 1 && g.cities.length === 0
+    ? starts
+    : [...g.cities.map((c): [number, number] => [c.q, c.r]), ...g.units.filter((u) => u.type === "settler" && u.owner !== "barbarian").map((u): [number, number] => [u.q, u.r])];
+
+  const atlantisNear = g.tiles.map((t) => getAtlantisTiles(g).some(([q, r]) => hexDist(q, r, t.q, t.r) <= 2));
+  const rng = seededRand(((g.mapSeed ?? 753) ^ 0x5eed1210) >>> 0);
+  const count = naturalWonderCount(g);
+  const target = Math.min(count, MAX_NATURAL_WONDERS);
+
+  const nb = (q: number, r: number): [number, number][] => {
+    const d: [number, number][] = (r & 1)
+      ? [[1, 0], [1, -1], [0, -1], [-1, 0], [0, 1], [1, 1]]
+      : [[1, 0], [0, -1], [-1, -1], [-1, 0], [-1, 1], [0, 1]];
+    return d.map(([a, b]): [number, number] => [q + a, r + b]).filter(([x, y]) => x >= 0 && y >= 0 && x < w && y < h);
+  };
+  const seen = new Uint8Array(g.tiles.length);
+  const components: number[][] = [];
+  for (let i = 0; i < g.tiles.length; i++) {
+    const t = g.tiles[i];
+    if (seen[i] || TERRAINS[t.terrain].water || atl.has(i)) continue;
+    const comp = [i];
+    seen[i] = 1;
+    for (let k = 0; k < comp.length; k++) {
+      const c = g.tiles[comp[k]];
+      for (const [x, y] of nb(c.q, c.r)) {
+        const j = at(x, y);
+        if (!seen[j] && !TERRAINS[g.tiles[j].terrain].water && !atl.has(j)) { seen[j] = 1; comp.push(j); }
+      }
+    }
+    components.push(comp);
+  }
+  components.sort((a, b) => b.length - a.length);
+  const mediterranean = (g.mapType ?? "mediterranean") === "mediterranean";
+  const sx = (w - 1) / 79, sy = (h - 1) / 51;
+  let groups: number[][];
+  if (mediterranean) {
+    const land = components.flat();
+    groups = [land.filter((i) => !isMediterraneanAfrica(g, g.tiles[i].q, g.tiles[i].r)), land.filter((i) => isMediterraneanAfrica(g, g.tiles[i].q, g.tiles[i].r))];
+  } else {
+    groups = [components[0] ?? [], components[1] ?? []];
+  }
+  const groupSets = groups.map((a) => new Set(a));
+
+  const ids = Object.keys(NATURAL_WONDERS) as NaturalWonderId[];
+  for (let i = ids.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+  }
+  if (mediterranean && (w < 80 || target <= 10)) {
+    // Réserver plusieurs sites africains pour répartir les deux rives.
+    const southFirst: NaturalWonderId[] = rng() < 0.5 ? ["nile", "atlas"] : ["atlas", "nile"];
+    for (const id of [...southFirst].reverse()) {
+      ids.splice(ids.indexOf(id), 1);
+      ids.unshift(id);
+    }
+  }
+
+  const minStart = w <= 40 ? 4 : w < 80 ? 5 : 6;
+  const placed: NaturalWonderSite[] = [];
+  const used = new Set<NaturalWonderId>(g.tiles.filter((t) => t.naturalWonder).map((t) => t.naturalWonder!));
+
+  const valid = (i: number, startDist: number): boolean => {
+    const t = g.tiles[i];
+    if (!t || TERRAINS[t.terrain].water || TERRAINS[t.terrain].impassable) return false;
+    if (t.owner || t.cityId || t.poi || t.imp || t.road || t.res || t.naturalWonder || claims.has(i) || occupied.has(i) || atl.has(i)) return false;
+    if (atlantisNear[i]) return false;
+    return origins.every(([q, r]) => hexDist(q, r, t.q, t.r) >= startDist);
+  };
+
+  // Quotas : plusieurs merveilles sur chaque continent.
+  const quotas = mediterranean
+    ? [target - Math.floor(target / 3), Math.floor(target / 3)]
+    : [Math.ceil(target / 2), Math.floor(target / 2)];
+
+  for (let n = 0; n < target; n++) {
+    const gi = placed.filter((p) => groupSets[0].has(at(p.q, p.r))).length < quotas[0] && (n % 2 === 0 || placed.filter((p) => groupSets[1].has(at(p.q, p.r))).length >= quotas[1])
+      ? 0
+      : placed.filter((p) => groupSets[1].has(at(p.q, p.r))).length < quotas[1] ? 1 : 0;
+    let chosenId: NaturalWonderId | undefined;
+    let chosenTile: number | undefined;
+
+    const idOptions = ids.filter((id) => !used.has(id));
+    if (mediterranean) {
+      const preferred = idOptions.filter((id) => !!NATURAL_WONDERS[id].south === (gi === 1));
+      // En Méditerranée historique, chaque site reste sur sa rive d'origine.
+      idOptions.splice(0, idOptions.length, ...preferred);
+    }
+
+    for (const id of idOptions) {
+      const def = NATURAL_WONDERS[id];
+      for (const spacing of (w <= 40 ? [5, 3, 2] : w < 80 ? [7, 4, 2] : [10, 6, 3, 2])) {
+        for (const startDist of [minStart, 4]) {
+          let candidates = groups[gi].filter((i) => valid(i, startDist) && placed.every((p) => hexDist(p.q, p.r, g.tiles[i].q, g.tiles[i].r) >= spacing));
+          if (!candidates.length) continue;
+          if (mediterranean) {
+            const mx = Math.round(def.med[0] * sx), my = Math.round(def.med[1] * sy);
+            if (id === "gibraltar" || id === "blue_grotto") {
+              const coastal = candidates.filter((i) => nb(g.tiles[i].q, g.tiles[i].r).some(([q, r]) => TERRAINS[g.tiles[at(q, r)].terrain].water));
+              if (coastal.length) candidates = coastal;
+            }
+            candidates.sort((a, b) => hexDist(mx, my, g.tiles[a].q, g.tiles[a].r) - hexDist(mx, my, g.tiles[b].q, g.tiles[b].r) || a - b);
+            chosenTile = candidates[0];
+          } else {
+            chosenTile = candidates[Math.floor(rng() * candidates.length)];
+          }
+          chosenId = id;
+          break;
+        }
+        if (chosenTile !== undefined) break;
+      }
+      if (chosenTile !== undefined) break;
+    }
+    if (chosenId === undefined || chosenTile === undefined) continue;
+    const t = g.tiles[chosenTile];
+    t.naturalWonder = chosenId;
+    used.add(chosenId);
+    placed.push({ id: chosenId, q: t.q, r: t.r });
+  }
+  g.naturalWonders = placed;
+}
+
+export function civHasNaturalWonder(civ: CivState | undefined, id: NaturalWonderId): boolean {
+  return !!civ?.naturalBonuses?.includes(id);
+}
+
+/** Une merveille n'apporte son bonus que tant qu'une ville de la civilisation possède sa case. */
+export function activeNaturalWonders(g: GameState, cid: CivId): NaturalWonderSite[] {
+  if (!g.naturalWonders?.length) return [];
+  return g.naturalWonders.filter((nw) => {
+    const ti = nw.r * g.w + nw.q;
+    return g.tiles[ti]?.naturalWonder === nw.id && g.cities.some((c) => c.owner === cid && c.ownedTiles.includes(ti));
+  });
+}
+
+export function naturalBonusSnapshot(g: GameState): Map<CivId, NaturalWonderId[]> {
+  return new Map(ALL_CIVS.map((cid) => [cid, activeNaturalWonders(g, cid).map((n) => n.id)]));
+}
+
+export function syncNaturalWonders(g: GameState): void {
+  if (!g.naturalWonders) return;
+  const snap = naturalBonusSnapshot(g);
+  for (const cid of ALL_CIVS) {
+    const civ = g.civs[cid];
+    if (!civ) continue;
+    const next = snap.get(cid) ?? [];
+    if ((civ.naturalBonuses ?? []).join(",") !== next.join(",")) {
+      if (next.length) civ.naturalBonuses = next;
+      else delete civ.naturalBonuses;
+    }
+  }
+  for (const c of g.cities) {
+    const bonuses = snap.get(c.owner) ?? [];
+    let h = bonuses.includes("pamukkale") ? 1 : 0;
+    if (c.ownedTiles.some((ti) => g.tiles[ti]?.naturalWonder === "vesuvius")) h += 2;
+    const loyalty = bonuses.includes("sinai") ? 2 : 0;
+    const wonderProd = bonuses.includes("etna");
+    if (h !== (c.naturalHygiene ?? 0)) { if (h) c.naturalHygiene = h; else delete c.naturalHygiene; }
+    if (loyalty !== (c.naturalLoyalty ?? 0)) { if (loyalty) c.naturalLoyalty = loyalty; else delete c.naturalLoyalty; }
+    if (wonderProd !== !!c.naturalWonderProd) { if (wonderProd) c.naturalWonderProd = true; else delete c.naturalWonderProd; }
+  }
+  for (const u of g.units) {
+    const want = u.owner !== "barbarian" && !!UNITS[u.type]?.naval && !!snap.get(u.owner)?.includes("gibraltar");
+    if (want !== !!u.naturalNavalBonus) {
+      const delta = want ? 1 : -1;
+      u.maxMoves = Math.max(1, u.maxMoves + delta);
+      if (!u.fortified) u.moves = Math.max(0, u.moves + delta);
+      if (want) u.naturalNavalBonus = true;
+      else delete u.naturalNavalBonus;
+    }
+  }
+}
+
+export function discoverNaturalWonders(g: GameState): void {
+  if (!g.naturalWonders?.some((n) => !n.discoveredBy)) return;
+  const order: CivId[] = [g.playerCiv, ...ALL_CIVS.filter((c) => c !== g.playerCiv)];
+  for (let k = 0; k < g.naturalWonders.length; k++) {
+    const nw = g.naturalWonders[k];
+    if (nw.discoveredBy) continue;
+    const ti = nw.r * g.w + nw.q;
+    const finder = order.find((cid) => {
+      const civ = g.civs[cid];
+      if (!civ?.alive) return false;
+      if (cid === g.playerCiv && g.fog[ti] > 0) return true;
+      if (g.cities.some((c) => c.owner === cid && hexDist(c.q, c.r, nw.q, nw.r) <= 3 + c.buildings.reduce((a, id) => a + (BUILDINGS[id]?.vision ?? 0), 0))) return true;
+      return g.units.some((u) => u.owner === cid && hexDist(u.q, u.r, nw.q, nw.r) <= (UNITS[u.type].naval ? 3 : 2) + (isDiscoverer(u) ? 1 : 0) + (civ.spec === "explore" ? 1 : 0));
+    });
+    if (!finder) continue;
+    awardNaturalDiscovery(g, k, finder);
+  }
+}
+
+function awardNaturalDiscovery(g: GameState, k: number, finder: CivId): void {
+  const nw = g.naturalWonders![k];
+  const def = NATURAL_WONDERS[nw.id];
+  g.naturalWonders = g.naturalWonders!.map((n, i) => i === k ? { ...n, discoveredBy: finder } : n);
+  const civ = { ...g.civs[finder] };
+  if (def.reward === "gold") civ.gold += 25;
+  else civ.techProgress = Math.round((civ.techProgress + 25) * 100) / 100;
+  g.civs = { ...g.civs, [finder]: civ };
+  const rewardFr = def.reward === "gold" ? "+25 Or" : "+25 Science";
+  const message = def.icon + " " + CIVS[finder].name + " découvre la merveille naturelle " + def.nameFr + " (" + rewardFr + ").";
+  g.log = [message, ...g.log];
+  if (finder === g.playerCiv && !g.discovery) {
+    g.discovery = {
+      title: def.icon + " Merveille naturelle : " + def.nameFr,
+      body: "Premier découvreur : " + rewardFr + ". " + def.bonusFr + ", tant qu'une de vos villes possède cette case.",
+      titleEn: def.icon + " Natural wonder: " + def.nameEn,
+      bodyEn: "First discoverer: " + (def.reward === "gold" ? "+25 Gold" : "+25 Science") + ". " + def.bonusEn + ", while one of your cities controls this tile.",
+    };
+  }
+}
+
+function discoverMultiplayerNaturalWonders(g: GameState): void {
+  if (!g.naturalWonders?.some((n) => !n.discoveredBy)) return;
+  const fog = g.fog;
+  g.fog = new Array<FogState>(fog.length).fill(0);
+  try { discoverNaturalWonders(g); } finally { g.fog = fog; }
+}
+
+/** L'IA affecte en priorité ses citoyens aux merveilles naturelles de son territoire. */
+export function assignAINaturalWonders(g: GameState, c: City): void {
+  const center = c.r * g.w + c.q;
+  const wonders = c.ownedTiles.filter((ti) => ti !== center && !!g.tiles[ti]?.naturalWonder && !c.workedTiles.includes(ti));
+  if (!wonders.length) return;
+  const civ = g.civs[c.owner];
+  const score = (ti: number): number => {
+    const [f, p, gold, sci] = tileYields(g.tiles[ti], civ);
+    return f * 2 + p + gold + sci;
+  };
+  for (const ti of wonders) {
+    if (c.workedTiles.length < Math.min(CITY_TILE_LIMIT, c.pop)) {
+      c.workedTiles = [...c.workedTiles, ti];
+    } else {
+      let worst = -1;
+      for (let k = 0; k < c.workedTiles.length; k++) {
+        const current = c.workedTiles[k];
+        if (g.tiles[current]?.naturalWonder) continue;
+        if (worst < 0 || score(current) < score(c.workedTiles[worst])) worst = k;
+      }
+      if (worst >= 0) {
+        c.workedTiles = [...c.workedTiles];
+        c.workedTiles[worst] = ti;
+      }
+    }
+  }
+}
+
+/** Bonus de destination pour les colons de l'IA : se rapprocher des merveilles naturelles libres. */
+function aiNaturalSettlerScore(g: GameState, cid: CivId, q: number, r: number): number {
+  if (!g.naturalWonders?.length) return 0;
+  let score = 0;
+  for (const nw of g.naturalWonders) {
+    const t = g.tiles[nw.r * g.w + nw.q];
+    if (!t || (t.owner && t.owner !== cid) || t.owner === cid) continue;
+    const d = hexDist(q, r, nw.q, nw.r);
+    // L'IA exploite les merveilles à proximité, sans coloniser la merveille elle-même.
+    const visible = g.units.some((u) => u.owner === cid && hexDist(u.q, u.r, nw.q, nw.r) <= 4)
+      || g.cities.some((c) => c.owner === cid && hexDist(c.q, c.r, nw.q, nw.r) <= 5);
+    if (!visible || d > 7) continue;
+    score = Math.max(score, d >= 1 && d <= CITY_RADIUS ? 2.5 : (8 - d) * 0.25);
+  }
+  return score;
+}
+
+export function naturalWonderYieldText(id: NaturalWonderId, en = false): string {
+  const labels = en ? ["Food", "Production", "Gold", "Science"] : ["Nourriture", "Production", "Or", "Science"];
+  return NATURAL_WONDERS[id].yields.map((v, i) => v ? "+" + v + " " + labels[i] : "").filter(Boolean).join(", ");
+}
+
+export function naturalWonderRules(en = false): string[] {
+  const intro = en
+    ? "Natural wonders: each map contains at most 10 (8–10 on Normal, 6 on Small, 4 on Tiny), spread across both continents, far from starting positions. They add high yields when a citizen works the tile. A city must control the tile for its unique bonus to apply. The first civilization to see one receives 25 Gold or 25 Science. Workers cannot build on natural wonders, and no city can be founded on them."
+    : "Merveilles naturelles : chaque carte en contient au maximum 10 (8 à 10 en Normale, 6 en Petite, 4 en Très petite), réparties sur les deux continents et loin des départs. Elles ajoutent des rendements élevés lorsqu'un citoyen exploite leur case. Une ville doit posséder la case pour bénéficier de son bonus unique. La première civilisation qui découvre une merveille reçoit 25 Or ou 25 Science. Les Ouvriers ne peuvent rien y construire et aucune ville ne peut y être fondée.";
+  return [intro, ...Object.values(NATURAL_WONDERS).map((n) =>
+    n.icon + " " + (en ? n.nameEn : n.nameFr) + " — " + naturalWonderYieldText(n.id, en) + ". " + (en ? n.bonusEn : n.bonusFr) + ".")];
+}
+
+export function migrateNaturalWonders(g: GameState): void {
+  if (g.naturalWonders) return;
+  placeNaturalWonders(g);
+  // Les sites déjà explorés dans une ancienne partie ne déclenchent pas de récompense immédiate.
+  g.naturalWonders = (g.naturalWonders ?? []).map((nw) => g.fog[nw.r * g.w + nw.q] > 0 ? { ...nw, discoveredBy: g.playerCiv } : nw);
+}
+
+export function refreshNaturalWonderState(prev: GameState): GameState {
+  if (!prev.naturalWonders) return prev;
+  const undiscoveredVisible = prev.naturalWonders.some((nw) => !nw.discoveredBy && prev.fog[nw.r * prev.w + nw.q] > 0);
+  const snap = naturalBonusSnapshot(prev);
+  const changed = ALL_CIVS.some((cid) => (prev.civs[cid]?.naturalBonuses ?? []).join(",") !== (snap.get(cid) ?? []).join(","));
+  const cityChanged = prev.cities.some((c) => {
+    let h = snap.get(c.owner)?.includes("pamukkale") ? 1 : 0;
+    const ves = prev.naturalWonders!.find((n) => n.id === "vesuvius");
+    if (ves && c.ownedTiles.includes(ves.r * prev.w + ves.q)) h += 2;
+    const bonuses = snap.get(c.owner) ?? [];
+    return (c.naturalHygiene ?? 0) !== h || (c.naturalLoyalty ?? 0) !== (bonuses.includes("sinai") ? 2 : 0) || !!c.naturalWonderProd !== bonuses.includes("etna");
+  });
+  const unitChanged = prev.units.some((u) => {
+    const want = u.owner !== "barbarian" && !!UNITS[u.type]?.naval && !!snap.get(u.owner)?.includes("gibraltar");
+    return want !== !!u.naturalNavalBonus;
+  });
+  if (!undiscoveredVisible && !changed && !cityChanged && !unitChanged) return prev;
+  const g: GameState = {
+    ...prev,
+    cities: prev.cities.map((c) => ({ ...c })),
+    units: prev.units.map((u) => ({ ...u })),
+    civs: Object.fromEntries(ALL_CIVS.map((cid) => [cid, { ...prev.civs[cid] }])) as Record<CivId, CivState>,
+  };
+  if (undiscoveredVisible) {
+    for (let k = 0; k < g.naturalWonders!.length; k++) {
+      const nw = g.naturalWonders![k];
+      if (!nw.discoveredBy && g.fog[nw.r * g.w + nw.q] > 0) awardNaturalDiscovery(g, k, g.playerCiv);
+    }
+  }
+  syncNaturalWonders(g);
+  return g;
+}
+
 export function initGame(playerCiv: CivId, playerLeader: string, founder?: FounderProfile, options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string; speed?: GameSpeed; mapSize?: MapSize }): GameState {
   uidCounter = 1;
   const mapSize = applyMapSize(options?.mapSize);
@@ -1712,13 +2268,26 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
     darkAge: initialDarkAge(),
     log: [`🏛 753 av. J.-C. — Vous guidez ${CIVS[playerCiv].name}. Fondez votre capitale avec votre Colon !`, "🗺 Explorez le brouillard : ruines antiques sur terre et épaves en mer."],
     discovery: null, warAlert: null, victory: null,
-    mapType, mapSeed, mapPresetId, atlantisTiles, mapSize,
+    mapType, mapSeed, mapPresetId, atlantisTiles, mapSize, territoryVersion: 3,
   };
   g.log.unshift("🗺 Carte : " + mapLabelFr + ".");
   if (founder) g.log.unshift("👑 " + founder.name + ", " + founder.title + ", prend la tête de " + CIVS[playerCiv].name + ".");
+  placeNaturalWonders(g);
   g.fog = recomputeFog(g);
+  discoverNaturalWonders(g);
   applyGameSpeed(g, options?.speed === "fast" ? "fast" : "normal");
   return g;
+}
+
+export function healNaturalWonderUnits(g: GameState): void {
+  const nw = g.naturalWonders?.find((n) => n.id === "cedars");
+  if (!nw) return;
+  const ti = nw.r * g.w + nw.q;
+  const owner = g.cities.find((c) => c.ownedTiles.includes(ti))?.owner;
+  if (!owner) return;
+  for (const u of g.units) {
+    if (u.owner === owner && u.hp > 0 && u.hp < u.maxHp && hexDist(u.q, u.r, nw.q, nw.r) <= 2) u.hp = Math.min(u.maxHp, u.hp + 1);
+  }
 }
 
 export function healAmount(u: Unit, g: GameState): number {
@@ -2410,8 +2979,9 @@ export function founderMoveBonus(type: string, civ: CivState): number {
 }
 export function canFoundAt(g: GameState, q: number, r: number): boolean {
   const t = g.tiles[idx(q, r)];
-  if (!t || TERRAINS[t.terrain].water || TERRAINS[t.terrain].impassable) return false;
-  return !g.cities.some((c) => hexDist(c.q, c.r, q, r) <= 2);
+  if (!t || t.naturalWonder || TERRAINS[t.terrain].water || TERRAINS[t.terrain].impassable) return false;
+  if (t.owner && t.owner !== g.playerCiv) return false;
+  return !g.cities.some((c) => hexDist(c.q, c.r, q, r) < MIN_CITY_DISTANCE);
 }
 
 export const CLASSIC_WORLD_WONDERS = (): BldgDef[] => Object.values(BUILDINGS).filter((b) => b.wonder === "world");
@@ -2517,8 +3087,8 @@ export function ruleParagraphs(tab: RuleTab): string[] {
       return ["Les cinq conditions sont vérifiées à la fin de chaque tour. La première que vous remplissez vous donne la victoire. Vous perdez si vous n'avez plus aucune ville ni aucun Colon.", DARK_AGE_RULE, INVASION_RULE];
     case "cities":
       return [
-        "Sélectionnez un Colon et fondez une ville sur une terre libre. Une nouvelle ville doit être à au moins 3 cases de toute autre ville. Recruter un Colon coûte 1 point de population ; la ville doit avoir au moins 2 habitants.",
-        "Chaque ville peut exploiter jusqu'à 18 cases, dans un rayon de 2 cases autour de son centre. Chaque citoyen travaille une case ; les citoyens sans case deviennent des spécialistes et apportent chacun +1 Or et +1 Science.",
+        "Sélectionnez un Colon et fondez une ville sur une terre libre. Une nouvelle ville doit être à au moins 3 cases de toute autre ville et ne peut pas être fondée sur le territoire d'une autre civilisation. Recruter un Colon coûte 1 point de population ; la ville doit avoir au moins 2 habitants.",
+        "Chaque ville peut exploiter jusqu'à 36 cases, dans un rayon de 3 cases autour de son centre. Chaque citoyen travaille une case ; les citoyens sans case deviennent des spécialistes et apportent chacun +1 Or et +1 Science. Si les zones de plusieurs villes se chevauchent, chaque case appartient à une seule ville : la première qui l'a acquise la conserve, sauf conquête de cette ville.",
         "La nourriture excédentaire fait grandir la ville. Il faut 12 + 7 × population points de nourriture pour gagner un habitant. Les Ouvriers construisent fermes, mines, routes et autres aménagements.",
         DARK_AGE_RULE,
         "L'Hygiène de base est de 5. Sans bâtiment d'Hygiène, une ville de 5 habitants ou moins grandit normalement. Avec 6 habitants, la croissance est réduite de 25 % ; avec 7, de 50 % ; avec 8, de 75 %. À partir de 9 habitants, la croissance est totalement bloquée (-100 %) jusqu'à ce que l'Hygiène augmente. Chaque point d'Hygiène supplémentaire décale ces seuils d'un habitant.",
@@ -2572,6 +3142,7 @@ export function ruleParagraphs(tab: RuleTab): string[] {
       ];
     case "wonders":
       return [
+        ...naturalWonderRules(false),
         "Il existe 24 Merveilles mondiales, uniques dans le monde. Si une autre ville achève la même avant vous, votre chantier est annulé et partiellement remboursé. Conquérir une ville vous donne ses Merveilles.",
         "Chaque civilisation jouable dispose de Merveilles nationales, constructibles uniquement pendant leur ère. Certaines invoquent un Personnage illustre.",
         "Les Merveilles (mondiales, nationales et de victoire) coûtent deux fois plus de Production qu'auparavant. Leur achat en Or reste égal à 3 fois leur coût en Production, et elles ne coûtent aucun entretien.",
@@ -2733,7 +3304,7 @@ export function buildingLevelInfo(city: City, b: BldgDef): string {
 }
 
 export function cityLoyaltyLoss(c: City): number {
-  const reduction = c.buildings.reduce((a, id) => a + (BUILDINGS[id]?.loyaltyLoss ?? 0), 0);
+  const reduction = c.buildings.reduce((a, id) => a + (BUILDINGS[id]?.loyaltyLoss ?? 0), 0) + (c.naturalLoyalty ?? 0);
   return Math.max(2, 10 - reduction);
 }
 export function cityLoyaltyGain(c: City): number {
@@ -2815,8 +3386,10 @@ export function productionName(p: { kind: "unit" | "bldg" | "project"; id: strin
 }
 
 export function cityProduction(city: City, prod: number): number {
-  if (city.prod?.kind === "bldg" && city.buildings.includes("marble_workshop")) return Math.round(prod * 1.25 * 100) / 100;
-  return prod;
+  let out = prod;
+  if (city.prod?.kind === "bldg" && city.buildings.includes("marble_workshop")) out = Math.round(out * 1.25 * 100) / 100;
+  if (city.prod?.kind === "bldg" && BUILDINGS[city.prod.id]?.wonder && city.naturalWonderProd) out = Math.round(out * 1.15 * 100) / 100;
+  return out;
 }
 
 export function hasFortifiedGarrison(g: GameState, c: City): boolean {
@@ -4318,6 +4891,7 @@ export function decodeSave(text: string): SaveData {
   if (!isRecord(raw.firstDiscovererByTech) || !isRecord(raw.worldWondersBuilt) || !isRecord(raw.eraRace) || !Array.isArray(raw.claimedGreatPeople)) return fail();
   const game = { ...raw, tiles, fog } as unknown as GameState;
   migrateV10(game);
+  migrateV1210(game);
   migrateHistory(game);
   migrateSpeed(game);
   for (const c of game.cities) {
@@ -4793,6 +5367,8 @@ export function runEndTurn(prev: GameState): GameState {
     : initialDarkAge();
   const darkTurn = isDarkAge(g);
   if (prev.invasions) g.invasions = { ...prev.invasions, notice: null };
+  migrateCityTerritories(g);
+  migrateNaturalWonders(g);
   syncCapitals(g);
   syncEconomy(g);
 
@@ -4805,6 +5381,7 @@ export function runEndTurn(prev: GameState): GameState {
     civ.gold += tradeInfo.totalGold;
     const myCities = g.cities.filter((c) => c.owner === cid);
     for (const c of myCities) {
+      if (!isHumanCiv(g, cid) && g.naturalWonders?.length) assignAINaturalWonders(g, c);
       if (c.mayor?.goals?.length && isHumanCiv(g, cid)) {
         assignMayorCitizens(g, c);
         chooseMayorProduction(g, c);
@@ -4816,14 +5393,18 @@ export function runEndTurn(prev: GameState): GameState {
       // Growth slowed by insufficient hygiene
       c.food = Math.round((c.food + worldCityGrowth(g, c, y.food, civ)) * 100) / 100;
       const need = growthNeed(g, c.pop);
-      if (c.ownedTiles.length < 18) expandCityTerritory(g, c);
+      if (c.ownedTiles.length < CITY_TILE_LIMIT) expandCityTerritory(g, c);
       if (c.food >= need && hygienePenalty(c) < 1) {
         c.food -= need;
         c.pop += 1;
         // Auto-assign new citizen if free tile available
-        if (c.workedTiles.length < Math.min(18, c.pop)) {
+        if (c.workedTiles.length < Math.min(CITY_TILE_LIMIT, c.pop)) {
           const free = c.ownedTiles.filter((ti) => !c.workedTiles.includes(ti));
-          if (free.length > 0) c.workedTiles.push(free[0]);
+          if (free.length > 0) {
+            const natural = free.find((ti) => !!g.tiles[ti]?.naturalWonder);
+            if (natural !== undefined) c.workedTiles.push(natural);
+            else c.workedTiles.push(free[0]);
+          }
         }
       }
       // Production queue
@@ -4953,6 +5534,8 @@ export function runEndTurn(prev: GameState): GameState {
   }
 
   // 2. Refresh all unit moves (les unités fortifiées restent en garde jusqu'à réactivation)
+  syncNaturalWonders(g);
+  healNaturalWonderUnits(g);
   for (const u of g.units) {
     applyLogistics(g, u);
     u.acted = false;
@@ -4970,7 +5553,15 @@ export function runEndTurn(prev: GameState): GameState {
     for (const u of g.units.filter((x) => x.owner === cid && x.type === "settler")) {
       const tooClose = g.cities.some((c) => hexDist(c.q, c.r, u.q, u.r) <= 3);
       const here = g.tiles[idx(u.q, u.r)];
-      if (!tooClose && !TERRAINS[here.terrain].water) foundCity(g, cid, u.q, u.r, u.id);
+      const hereNatural = !tooClose && !TERRAINS[here.terrain].water && !here.naturalWonder ? aiNaturalSettlerScore(g, cid, u.q, u.r) : 0;
+      const seekNatural = !tooClose && hereNatural > 0 && hereNatural < 2.5 && (!here.owner || here.owner === cid)
+        && neighbors(u.q, u.r).some(([nq, nr]) => {
+          const t = g.tiles[idx(nq, nr)];
+          return canEnterTile(u, t, g) && !TERRAINS[t.terrain].water && !t.naturalWonder && (!t.owner || t.owner === cid)
+            && !g.units.some((o) => o.q === nq && o.r === nr) && !g.cities.some((c) => hexDist(c.q, c.r, nq, nr) <= 3)
+            && aiNaturalSettlerScore(g, cid, nq, nr) > hereNatural;
+        });
+      if (!tooClose && !seekNatural && !TERRAINS[here.terrain].water && (!here.owner || here.owner === cid) && !here.naturalWonder) foundCity(g, cid, u.q, u.r, u.id);
       else {
         const steps = neighbors(u.q, u.r).filter(([nq, nr]) => {
           const t = g.tiles[idx(nq, nr)];
@@ -4978,10 +5569,18 @@ export function runEndTurn(prev: GameState): GameState {
             && !g.units.some((o) => o.q === nq && o.r === nr) && !g.cities.some((c) => c.q === nq && c.r === nr)
             && (!t.owner || t.owner === cid);
         });
-        const score = ([nq, nr]: [number, number]) => Math.min(4, ...g.cities.map((c) => hexDist(c.q, c.r, nq, nr))) + (TERRAINS[g.tiles[idx(nq, nr)].terrain].water ? -1 : 0) + Math.random() * 0.4;
+        const score = ([nq, nr]: [number, number]) => Math.min(4, ...g.cities.map((c) => hexDist(c.q, c.r, nq, nr))) + (TERRAINS[g.tiles[idx(nq, nr)].terrain].water ? -1 : 0) + Math.random() * 0.4 + aiNaturalSettlerScore(g, cid, nq, nr) - (g.tiles[idx(nq, nr)].naturalWonder ? 3 : 0);
         steps.sort((a, b) => score(b) - score(a));
-        if (steps.length) {
-          [u.q, u.r] = steps[0];
+        let improving = steps;
+        if (seekNatural) {
+          improving = steps.filter(([nq, nr]) => {
+            const t = g.tiles[idx(nq, nr)];
+            return !TERRAINS[t.terrain].water && !t.naturalWonder && !g.cities.some((c) => hexDist(c.q, c.r, nq, nr) <= 3)
+              && aiNaturalSettlerScore(g, cid, nq, nr) > hereNatural;
+          });
+        }
+        if (improving.length) {
+          [u.q, u.r] = improving[0];
           const t = g.tiles[idx(u.q, u.r)];
           if (t.poi === "ruin" || t.poi === "atlantis") triggerPoi(g, u, t);
         }
@@ -5335,6 +5934,7 @@ export function runEndTurn(prev: GameState): GameState {
   }
 
   syncGreatPeople(g);
+  syncNaturalWonders(g);
   updateCityLoyalty(g);
   syncEconomy(g);
   g.fog = recomputeFog(g);
@@ -5365,6 +5965,9 @@ export function runEndTurn(prev: GameState): GameState {
   }
 
   g.fog = recomputeFog(g);
+  if (!g.humanCivs?.length) discoverNaturalWonders(g);
+  else discoverMultiplayerNaturalWonders(g);
+  syncNaturalWonders(g);
   if (!g.victory) checkVictory(g);
   checkMeetings(g);
   updateDarkAge(g, darkTurn);
@@ -5841,7 +6444,7 @@ export function assignMayorCitizens(g: GameState, city: City): void {
   const candidates = city.ownedTiles.filter((ti) => ti !== center);
   const scoreTile = (ti: number) => {
     const [f, p, gold, s] = tileYields(g.tiles[ti], civ);
-    return f * goalWeight(goals, "growth")
+    return (g.tiles[ti].naturalWonder ? 20 : 0) + f * goalWeight(goals, "growth")
       + p * goalWeight(goals, "production")
       + gold * goalWeight(goals, "gold")
       + s * goalWeight(goals, "science")
@@ -5849,7 +6452,7 @@ export function assignMayorCitizens(g: GameState, city: City): void {
       + (goals.includes("hygiene") ? f * 0.6 : 0);
   };
   const ranked = [...candidates].sort((a, b) => scoreTile(b) - scoreTile(a) || a - b);
-  const slots = Math.min(18, city.pop);
+  const slots = Math.min(CITY_TILE_LIMIT, city.pop);
   const specialistScore = goalWeight(goals, "science") + goalWeight(goals, "gold");
   const chosen: number[] = [];
   for (const ti of ranked) {
@@ -5997,7 +6600,7 @@ export function canWorkerBuildImp(g: GameState, u: Unit, impId: ImpId): boolean 
   if (isCityTile(g, u.q, u.r)) return false;
   const tile = g.tiles[idx(u.q, u.r)];
   const im = IMPROVEMENTS[impId];
-  if (!tile || !im) return false;
+  if (!tile || !im || tile.naturalWonder) return false;
   if (!im.terrains.includes(tile.terrain)) return false;
   const civ = g.civs[u.owner];
   if (!civ) return false;
@@ -6140,6 +6743,9 @@ export function projectStateForCiv(
   prevFog: FogState[] | undefined,
   isMyTurn: boolean
 ): { view: GameState; visibleUnitIds: string[]; visibleCityIds: string[]; fog: FogState[] } {
+  migrateCityTerritories(master);
+  migrateNaturalWonders(master);
+  syncNaturalWonders(master);
   const fog = recomputeFogForCiv(master, cid, prevFog);
   const myUnits = master.units.filter((u) => u.owner === cid);
   const nearMyUnits = (q: number, r: number) =>
@@ -6213,7 +6819,7 @@ export function projectStateForCiv(
     fog,
     tiles: master.tiles.map((t, i) =>
       fog[i] === 0 && !isMyTurn
-        ? { ...t, poi: undefined, imp: undefined, owner: undefined }
+        ? { ...t, poi: undefined, imp: undefined, owner: undefined, naturalWonder: undefined }
         : { ...t }
     ),
     units,
@@ -6224,6 +6830,12 @@ export function projectStateForCiv(
     attackAlerts: master.attackAlerts.filter((a) => a.attackerCiv !== cid),
   };
 
+  if (master.naturalWonders) {
+    // Hors tour, masquer les merveilles inexplorées. En tour actif, le joueur peut explorer de nouvelles cases.
+    view.naturalWonders = master.naturalWonders
+      .filter((n) => isMyTurn || fog[n.r * master.w + n.q] > 0 || master.tiles[n.r * master.w + n.q]?.owner === cid)
+      .map((n) => ({ ...n }));
+  }
   return { view, visibleUnitIds, visibleCityIds, fog };
 }
 
@@ -6235,6 +6847,7 @@ export function mergePlayerTurn(
   visibleCityIds: Set<string>,
   fogByCiv: Partial<Record<CivId, FogState[]>>
 ): GameState {
+  master = migratedTerritoryCopy(master);
   const g: GameState = {
     ...master,
     tiles: master.tiles.map((t) => ({ ...t })),
@@ -6356,12 +6969,22 @@ export function mergePlayerTurn(
     if (st.owner === cid || mt.owner === cid) {
       mt.owner = st.owner;
     }
-    if (!cityTileSet.has(i) && !mt.cityId && st.imp !== undefined && st.imp !== mt.imp) {
+    if (!cityTileSet.has(i) && !mt.cityId && !mt.naturalWonder && st.imp !== undefined && st.imp !== mt.imp) {
       mt.imp = st.imp;
     }
-    if (st.road && !mt.road) mt.road = true;
+    if (st.road && !mt.road && !mt.naturalWonder) mt.road = true;
     if (mt.poi && !st.poi && (submitted.fog?.[i] ?? 0) > 0) mt.poi = undefined;
   }
+  if (master.naturalWonders) {
+    g.naturalWonders = master.naturalWonders.map((nw) => {
+      const sub = submitted.naturalWonders?.find((n) => n.id === nw.id && n.q === nw.q && n.r === nw.r);
+      if (!nw.discoveredBy && sub?.discoveredBy === cid && (submitted.fog?.[nw.r * g.w + nw.q] ?? 0) > 0) {
+        return { ...nw, discoveredBy: cid };
+      }
+      return { ...nw };
+    });
+  }
+
   // Ensure every city tile has cityId set and never carries a worker improvement
   for (const c of g.cities) {
     const ct = g.tiles[idx(c.q, c.r)];
@@ -6371,6 +6994,8 @@ export function mergePlayerTurn(
       delete ct.imp;
     }
   }
+
+  reconcileMergedTerritories(g, master);
 
   // 5. Merge catastrophes (keep other civs' pending, replace cid's pending with submitted)
   if (master.catastrophes || submitted.catastrophes) {
@@ -6407,7 +7032,23 @@ export function mergePlayerTurn(
     fogByCiv[hcid] = recomputeFogForCiv(g, hcid, fogByCiv[hcid]);
     checkMeetingsForCiv(g, hcid, fogByCiv[hcid]!);
   }
+  // If the player discovered a wonder without the local notification having run, award it now.
+  if (g.naturalWonders?.some((n) => !n.discoveredBy)) {
+    for (let k = 0; k < g.naturalWonders.length; k++) {
+      const nw = g.naturalWonders[k];
+      if (nw.discoveredBy) continue;
+      for (const hcid of g.humanCivs ?? [cid]) {
+        if ((fogByCiv[hcid]?.[nw.r * g.w + nw.q] ?? 0) === 2) {
+          const originalPlayer = g.playerCiv;
+          awardNaturalDiscovery(g, k, hcid);
+          if (hcid !== originalPlayer) g.discovery = master.discovery;
+          break;
+        }
+      }
+    }
+  }
   g.fog = fogByCiv[g.playerCiv] ?? g.fog;
+  syncNaturalWonders(g);
   return g;
 }
 
