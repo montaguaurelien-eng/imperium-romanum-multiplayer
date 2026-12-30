@@ -1809,16 +1809,6 @@ export default function ImperiumRomanum() {
           ctx.textBaseline = "middle";
           ctx.fillStyle = "#FFFFFF";
           ctx.fillText(nw.icon, sx, sy + 1);
-          if (hr >= 22) {
-            const label = lang === "en" ? nw.nameEn : nw.nameFr;
-            const fs = Math.max(9, Math.min(13, Math.round(11 * z)));
-            ctx.font = "bold " + fs + "px sans-serif";
-            ctx.lineWidth = 3;
-            ctx.strokeStyle = "rgba(25,18,10,0.95)";
-            ctx.strokeText(label, sx, sy + radius + fs * 0.65);
-            ctx.fillStyle = "#FFF4C2";
-            ctx.fillText(label, sx, sy + radius + fs * 0.65);
-          }
           ctx.restore();
         }
 
@@ -1849,6 +1839,31 @@ export default function ImperiumRomanum() {
       }
     }
 
+
+    // Noms des merveilles naturelles dessinés après le terrain pour rester lisibles
+    if (hr >= 22) {
+      for (const site of game.naturalWonders ?? []) {
+        const ti = idx(site.q, site.r);
+        if (game.fog[ti] === 0 || !game.tiles[ti]?.naturalWonder) continue;
+        const nw = NATURAL_WONDERS[site.id];
+        const [wx, wy] = hexToPixel(site.q, site.r);
+        const sx = wx * z + ox, sy = wy * z + oy;
+        if (sx < -100 || sy < -100 || sx > vw + 100 || sy > vh + 100) continue;
+        const label = lang === "en" ? nw.nameEn : nw.nameFr;
+        const radius = Math.max(9, Math.min(hr * 0.72, 19 * z));
+        const fs = Math.max(9, Math.min(13, Math.round(11 * z)));
+        ctx.save();
+        ctx.font = "bold " + fs + "px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "rgba(25,18,10,0.95)";
+        ctx.strokeText(label, sx, sy + radius + fs * 0.65);
+        ctx.fillStyle = "#FFF4C2";
+        ctx.fillText(label, sx, sy + radius + fs * 0.65);
+        ctx.restore();
+      }
+    }
 
     // Highlight reachable / attackable tiles for selected unit
     if (selUnit && selUnit.owner === game.playerCiv && selUnit.moves > 0 && !citizenMode) {
