@@ -137,7 +137,7 @@ test("natural wonders appear on every map and size, away from cities, starts and
   assert.equal(new Set(defs.map((d) => d.icon)).size, defs.length);
   for (const d of defs) {
     const total = d.yields.reduce((a, b) => a + b, 0);
-    assert.ok(total >= 4 && total <= 6, d.id);
+    assert.ok(total >= 9 && total <= 12, d.id);
   }
   const maps = [...E.HANDCRAFTED_MAPS.map((m) => m.id), "mediterranean"];
   assert.equal(maps.length, 11);
@@ -224,7 +224,7 @@ test("natural wonder yields and all unique bonuses apply only while controlled",
     g.naturalWonders = [{ id, q: t.q, r: t.r }];
     E.syncNaturalWonders(g);
     const def = E.NATURAL_WONDERS[id];
-    assert.deepEqual(E.tileYields(t, g.civs.rome), beforeTile.map((v, i) => v + def.yields[i]), id);
+    assert.deepEqual(E.tileYields(t, g.civs.rome), def.yields, id);
     const after = E.cityYields(c, g.tiles, g.civs.rome);
     const pct = (v) => v + Math.max(1, Math.round(v * .1));
     if (id === "etna") assert.equal(E.cityProduction(c, 100), 115);

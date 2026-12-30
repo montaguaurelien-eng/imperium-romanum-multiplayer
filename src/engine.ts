@@ -1008,7 +1008,7 @@ export function cityScienceBreakdown(city: City, tiles: Tile[], civ: CivState): 
   const base = 2;
   let tileSci = tileYields(tiles[idx(city.q, city.r)], civ)[3];
   if (city.ownedTiles.some((ti) => tiles[ti]?.naturalWonder === "plitvice")) tileSci += 1;
-  const worked = city.workedTiles.slice(0, Math.min(CITY_TILE_LIMIT, city.pop));
+  const worked = effectiveWorkedTiles(city, tiles);
   for (const ti of worked) tileSci += tileYields(tiles[ti], civ)[3];
   const specialists = Math.max(0, city.pop - worked.length);
   let bldgSci = 0;
@@ -1029,7 +1029,101 @@ export function formatYear(turn: number): string {
   return y < 0 ? `${-y} av. J.-C.` : `${y + 1} ap. J.-C.`;
 }
 
+export const NATURAL_WONDER_MAX_CITIZENS = 2;
+
+export function tileCitizenCapacity(tile: Tile | undefined): number {
+  return tile?.naturalWonder && NATURAL_WONDERS[tile.naturalWonder] ? NATURAL_WONDER_MAX_CITIZENS : 1;
+}
+
+export function citizensOnTile(city: Pick<City, "workedTiles">, ti: number): number {
+  let n = 0;
+  for (const x of city.workedTiles) if (x === ti) n++;
+  return n;
+}
+
+/** 36 cases, plus un citoyen supplémentaire pour chaque merveille naturelle possédée. */
+export function cityWorkLimit(city: Pick<City, "pop" | "ownedTiles">, tiles: Tile[]): number {
+  if (city.pop <= CITY_TILE_LIMIT) return Math.min(CITY_TILE_LIMIT, city.pop);
+  let extra = 0;
+  for (const ti of city.ownedTiles) if (tileCitizenCapacity(tiles[ti]) === 2) extra++;
+  return Math.min(CITY_TILE_LIMIT + extra, city.pop);
+}
+
+export function cityCanWorkNaturalWonder(city: Pick<City, "ownedTiles" | "owner">, tiles: Tile[], ti: number): boolean {
+  const t = tiles[ti];
+  return !!t && city.ownedTiles.includes(ti) && (!t.owner || t.owner === city.owner);
+}
+
+export function effectiveWorkedTiles(city: City, tiles: Tile[]): number[] {
+  const limit = cityWorkLimit(city, tiles);
+  if (!city.workedTiles.some((ti) => !!tiles[ti]?.naturalWonder)) return city.workedTiles.slice(0, limit);
+  const out: number[] = [];
+  const counts = new Map<number, number>();
+  for (const ti of city.workedTiles) {
+    if (out.length >= limit) break;
+    if (tiles[ti]?.naturalWonder) {
+      if (!cityCanWorkNaturalWonder(city, tiles, ti)) continue;
+      const n = counts.get(ti) ?? 0;
+      if (n >= tileCitizenCapacity(tiles[ti])) continue;
+      counts.set(ti, n + 1);
+    }
+    out.push(ti);
+  }
+  return out;
+}
+
+/** Conserve les affectations existantes des anciennes sauvegardes et retire seulement les affectations invalides. */
+export function normalizeNaturalWonderCitizens(g: GameState): void {
+  const claims = new Map<number, City>();
+  for (const c of g.cities) for (const ti of c.ownedTiles) {
+    if (!g.tiles[ti]?.naturalWonder) continue;
+    const prev = claims.get(ti);
+    if (!prev || (prev.owner !== g.tiles[ti].owner && c.owner === g.tiles[ti].owner)) claims.set(ti, c);
+  }
+  for (const c of g.cities) {
+    const counts = new Map<number, number>();
+    const next: number[] = [];
+    for (const ti of c.workedTiles) {
+      const t = g.tiles[ti];
+      const n = counts.get(ti) ?? 0;
+      if (t?.naturalWonder) {
+        if (n >= NATURAL_WONDER_MAX_CITIZENS || !cityCanWorkNaturalWonder(c, g.tiles, ti) || claims.get(ti)?.id !== c.id) continue;
+      } else if (n >= 1) continue;
+      counts.set(ti, n + 1);
+      next.push(ti);
+    }
+    const limited = c.workedTiles.some((ti) => !!g.tiles[ti]?.naturalWonder) ? next.slice(0, Math.max(0, cityWorkLimit(c, g.tiles))) : next;
+    if (limited.length !== c.workedTiles.length) c.workedTiles = limited;
+  }
+}
+
+export function toggleCityCitizen(g: Pick<GameState, "cities" | "tiles">, c: City, ti: number): City {
+  const t = g.tiles[ti];
+  const limit = cityWorkLimit(c, g.tiles);
+  const count = citizensOnTile(c, ti);
+  if (tileCitizenCapacity(t) === 2) {
+    if (!c.ownedTiles.includes(ti) || (t.owner && t.owner !== c.owner)) return c;
+    if (g.cities.some((o) => o.id !== c.id && (o.ownedTiles.includes(ti) || o.workedTiles.includes(ti)))) return c;
+    if (count >= NATURAL_WONDER_MAX_CITIZENS) return { ...c, workedTiles: c.workedTiles.filter((x) => x !== ti) };
+    if (c.workedTiles.length < limit) return { ...c, workedTiles: [...c.workedTiles, ti] };
+    if (limit <= 0) return c;
+    let k = c.workedTiles.findIndex((x) => x !== ti && !g.tiles[x]?.naturalWonder);
+    if (k < 0) k = c.workedTiles.findIndex((x) => x !== ti);
+    if (k < 0) return c;
+    const next = [...c.workedTiles];
+    next.splice(k, 1);
+    next.push(ti);
+    return { ...c, workedTiles: next };
+  }
+  const next = count > 0 ? c.workedTiles.filter((x) => x !== ti)
+    : c.workedTiles.length < limit ? [...c.workedTiles, ti]
+    : limit > 0 ? [...c.workedTiles.slice(1), ti] : c.workedTiles;
+  return { ...c, workedTiles: next };
+}
+
 export function tileYields(tile: Tile, civState?: CivState): [number, number, number, number] {
+  // Rendement brut fixe de la merveille : le terrain, les aménagements et les ressources ne s'y ajoutent pas.
+  if (tile.naturalWonder && NATURAL_WONDERS[tile.naturalWonder]) return [...NATURAL_WONDERS[tile.naturalWonder].yields];
   const td = TERRAINS[tile.terrain];
   let f = td.food, p = td.prod, g = td.gold, s = 0;
   if (civState?.leaderId === "ramses" && tile.terrain === "river_valley") f += 1;
@@ -1059,7 +1153,7 @@ export function cityYields(city: City, tiles: Tile[], civ: CivState): { food: nu
   const cY = tileYields(tiles[idx(city.q, city.r)], civ);
   food += cY[0]; prod += cY[1]; gold += cY[2]; sci += cY[3];
   // Worked tiles (max 12)
-  const worked = city.workedTiles.slice(0, Math.min(CITY_TILE_LIMIT, city.pop));
+  const worked = effectiveWorkedTiles(city, tiles);
   for (const ti of worked) {
     const y = tileYields(tiles[ti], civ);
     food += y[0]; prod += y[1]; gold += y[2]; sci += y[3];
@@ -1433,10 +1527,13 @@ export function migrateCityTerritories(g: GameState): void {
     }
     // Seuls les spécialistes forcés par l'ancienne limite de territoire reçoivent une nouvelle case.
     const before = previous.get(c) ?? 0;
-    const forced = Math.max(0, Math.min(CITY_TILE_LIMIT, c.pop) - Math.max(before, c.workedTiles.length));
+    const forced = Math.max(0, cityWorkLimit(c, g.tiles) - Math.max(before, c.workedTiles.length));
     if (forced <= 0) continue;
     const civ = g.civs[c.owner];
     const free = c.ownedTiles.filter((ti) => !c.workedTiles.includes(ti) && ti !== c.r * g.w + c.q);
+    for (const ti of c.ownedTiles) {
+      if (ti !== c.r * g.w + c.q && tileCitizenCapacity(g.tiles[ti]) === 2 && citizensOnTile(c, ti) < 2) free.push(ti);
+    }
     const score = (ti: number) => {
       const [f, p, gold, sci] = tileYields(g.tiles[ti], civ);
       return f * 2 + p + gold + sci;
@@ -1513,20 +1610,26 @@ function reconcileMergedTerritories(g: GameState, master: GameState): void {
     const removed = new Set(c.ownedTiles.filter((ti) => !allowed.has(ti)));
     c.ownedTiles = next;
     if (removed.size) {
+      const beforeCount = c.workedTiles.length;
       c.workedTiles = c.workedTiles.filter((ti) => !removed.has(ti));
+      const lostCitizens = beforeCount - c.workedTiles.length;
       const civ = g.civs[c.owner];
-      const free = next.filter((ti) => !c.workedTiles.includes(ti));
+      const free = next.flatMap((ti) => {
+        const open = Math.max(0, tileCitizenCapacity(g.tiles[ti]) - citizensOnTile(c, ti));
+        return Array.from({ length: open }, () => ti);
+      });
       free.sort((a, b) => {
         const ya = tileYields(g.tiles[a], civ), yb = tileYields(g.tiles[b], civ);
         return (yb[0] * 2 + yb[1] + yb[2] + (g.tiles[b].naturalWonder ? 20 + yb[3] : 0))
       - (ya[0] * 2 + ya[1] + ya[2] + (g.tiles[a].naturalWonder ? 20 + ya[3] : 0));
       });
-      const missing = Math.max(0, Math.min(removed.size, Math.min(CITY_TILE_LIMIT, c.pop) - c.workedTiles.length));
+      const missing = Math.max(0, Math.min(lostCitizens, cityWorkLimit(c, g.tiles) - c.workedTiles.length));
       c.workedTiles = [...c.workedTiles, ...free.slice(0, missing)];
     }
     for (const ti of next) g.tiles[ti].owner = c.owner;
   }
   for (const [ti, c] of centers) if (g.tiles[ti]) g.tiles[ti].owner = c.owner;
+  normalizeNaturalWonderCitizens(g);
   g.territoryVersion = 3;
 }
 
@@ -1843,18 +1946,18 @@ export interface NaturalWonderDef {
 export interface NaturalWonderSite { id: NaturalWonderId; q: number; r: number; discoveredBy?: CivId; }
 
 export const NATURAL_WONDERS: Record<NaturalWonderId, NaturalWonderDef> = {
-  etna:        { id: "etna", nameFr: "L'Etna", nameEn: "Mount Etna", icon: "🌋", yields: [1, 3, 1, 0], bonusFr: "+15 % de production pour les Merveilles", bonusEn: "+15% production towards Wonders", reward: "gold", med: [48, 28] },
-  vesuvius:    { id: "vesuvius", nameFr: "Le Vésuve", nameEn: "Mount Vesuvius", icon: "🌺", yields: [3, 1, 1, 0], bonusFr: "+2 Hygiène dans la ville qui exploite cette case", bonusEn: "+2 Hygiene in the city controlling this tile", reward: "science", med: [43, 25] },
-  olympus:     { id: "olympus", nameFr: "Le Mont Olympe", nameEn: "Mount Olympus", icon: "⚡", yields: [0, 1, 1, 4], bonusFr: "+10 % de Science dans toutes vos villes", bonusEn: "+10% Science in all your cities", reward: "science", med: [57, 21] },
-  nile:        { id: "nile", nameFr: "Les Cataractes du Nil", nameEn: "Cataracts of the Nile", icon: "💦", yields: [4, 0, 1, 1], bonusFr: "+10 % de Nourriture dans toutes vos villes", bonusEn: "+10% Food in all your cities", reward: "gold", med: [70, 49], south: true },
-  gibraltar:   { id: "gibraltar", nameFr: "Le Rocher de Gibraltar", nameEn: "Rock of Gibraltar", icon: "🪨", yields: [0, 2, 3, 0], bonusFr: "+1 mouvement à tous vos navires", bonusEn: "+1 movement for all your ships", reward: "gold", med: [16, 27] },
-  blue_grotto: { id: "blue_grotto", nameFr: "La Grotte bleue", nameEn: "Blue Grotto", icon: "💎", yields: [1, 0, 3, 1], bonusFr: "+10 % d'Or dans toutes vos villes", bonusEn: "+10% Gold in all your cities", reward: "gold", med: [38, 24] },
-  sinai:       { id: "sinai", nameFr: "Le Mont Sinaï", nameEn: "Mount Sinai", icon: "☀️", yields: [0, 1, 1, 3], bonusFr: "−2 perte de loyauté par tour dans toutes vos villes", bonusEn: "−2 loyalty loss per turn in all your cities", reward: "science", med: [76, 43], south: true },
-  meteora:     { id: "meteora", nameFr: "Les Météores", nameEn: "Meteora", icon: "⛰️", yields: [0, 2, 1, 2], bonusFr: "+4 Défense dans toutes vos villes", bonusEn: "+4 Defense in all your cities", reward: "science", med: [52, 21] },
-  cedars:      { id: "cedars", nameFr: "Les Cèdres du Liban", nameEn: "Cedars of Lebanon", icon: "🌲", yields: [1, 3, 1, 0], bonusFr: "+1 PV par tour à vos unités à 2 cases ou moins de cette merveille", bonusEn: "+1 HP per turn to your units within 2 tiles of this wonder", reward: "gold", med: [76, 29] },
-  pamukkale:   { id: "pamukkale", nameFr: "Les Terrasses de Pamukkale", nameEn: "Pamukkale Terraces", icon: "💧", yields: [2, 0, 2, 1], bonusFr: "+1 Hygiène dans toutes vos villes", bonusEn: "+1 Hygiene in all your cities", reward: "science", med: [66, 22] },
-  atlas:       { id: "atlas", nameFr: "Les Monts Atlas", nameEn: "Atlas Mountains", icon: "🦁", yields: [2, 2, 1, 0], bonusFr: "+10 % de Production dans toutes vos villes", bonusEn: "+10% Production in all your cities", reward: "gold", med: [18, 42], south: true },
-  plitvice:    { id: "plitvice", nameFr: "Les Lacs de Plitvice", nameEn: "Plitvice Lakes", icon: "🏞️", yields: [2, 0, 1, 2], bonusFr: "+2 Or et +1 Science par tour dans la ville qui exploite cette case", bonusEn: "+2 Gold and +1 Science per turn in the city controlling this tile", reward: "science", med: [46, 12] },
+  etna:        { id: "etna", nameFr: "L'Etna", nameEn: "Mount Etna", icon: "🌋", yields: [1, 5, 2, 1], bonusFr: "+15 % de production pour les Merveilles", bonusEn: "+15% production towards Wonders", reward: "gold", med: [48, 28] },
+  vesuvius:    { id: "vesuvius", nameFr: "Le Vésuve", nameEn: "Mount Vesuvius", icon: "🌺", yields: [4, 2, 3, 1], bonusFr: "+2 Hygiène dans la ville qui exploite cette case", bonusEn: "+2 Hygiene in the city controlling this tile", reward: "science", med: [43, 25] },
+  olympus:     { id: "olympus", nameFr: "Le Mont Olympe", nameEn: "Mount Olympus", icon: "⚡", yields: [1, 2, 2, 5], bonusFr: "+10 % de Science dans toutes vos villes", bonusEn: "+10% Science in all your cities", reward: "science", med: [57, 21] },
+  nile:        { id: "nile", nameFr: "Les Cataractes du Nil", nameEn: "Cataracts of the Nile", icon: "💦", yields: [5, 1, 2, 1], bonusFr: "+10 % de Nourriture dans toutes vos villes", bonusEn: "+10% Food in all your cities", reward: "gold", med: [70, 49], south: true },
+  gibraltar:   { id: "gibraltar", nameFr: "Le Rocher de Gibraltar", nameEn: "Rock of Gibraltar", icon: "🪨", yields: [1, 3, 5, 1], bonusFr: "+1 mouvement à tous vos navires", bonusEn: "+1 movement for all your ships", reward: "gold", med: [16, 27] },
+  blue_grotto: { id: "blue_grotto", nameFr: "La Grotte bleue", nameEn: "Blue Grotto", icon: "💎", yields: [2, 1, 5, 2], bonusFr: "+10 % d'Or dans toutes vos villes", bonusEn: "+10% Gold in all your cities", reward: "gold", med: [38, 24] },
+  sinai:       { id: "sinai", nameFr: "Le Mont Sinaï", nameEn: "Mount Sinai", icon: "☀️", yields: [2, 1, 2, 4], bonusFr: "−2 perte de loyauté par tour dans toutes vos villes", bonusEn: "−2 loyalty loss per turn in all your cities", reward: "science", med: [76, 43], south: true },
+  meteora:     { id: "meteora", nameFr: "Les Météores", nameEn: "Meteora", icon: "⛰️", yields: [1, 3, 2, 4], bonusFr: "+4 Défense dans toutes vos villes", bonusEn: "+4 Defense in all your cities", reward: "science", med: [52, 21] },
+  cedars:      { id: "cedars", nameFr: "Les Cèdres du Liban", nameEn: "Cedars of Lebanon", icon: "🌲", yields: [2, 4, 2, 2], bonusFr: "+1 PV par tour à vos unités à 2 cases ou moins de cette merveille", bonusEn: "+1 HP per turn to your units within 2 tiles of this wonder", reward: "gold", med: [76, 29] },
+  pamukkale:   { id: "pamukkale", nameFr: "Les Terrasses de Pamukkale", nameEn: "Pamukkale Terraces", icon: "💧", yields: [3, 1, 4, 2], bonusFr: "+1 Hygiène dans toutes vos villes", bonusEn: "+1 Hygiene in all your cities", reward: "science", med: [66, 22] },
+  atlas:       { id: "atlas", nameFr: "Les Monts Atlas", nameEn: "Atlas Mountains", icon: "🦁", yields: [4, 4, 3, 0], bonusFr: "+10 % de Production dans toutes vos villes", bonusEn: "+10% Production in all your cities", reward: "gold", med: [18, 42], south: true },
+  plitvice:    { id: "plitvice", nameFr: "Les Lacs de Plitvice", nameEn: "Plitvice Lakes", icon: "🏞️", yields: [3, 1, 3, 3], bonusFr: "+2 Or et +1 Science par tour dans la ville qui exploite cette case", bonusEn: "+2 Gold and +1 Science per turn in the city controlling this tile", reward: "science", med: [46, 12] },
 };
 
 export function isMediterraneanAfrica(g: Pick<GameState, "w" | "h">, col: number, row: number): boolean {
@@ -2125,7 +2228,13 @@ function discoverMultiplayerNaturalWonders(g: GameState): void {
 /** L'IA affecte en priorité ses citoyens aux merveilles naturelles de son territoire. */
 export function assignAINaturalWonders(g: GameState, c: City): void {
   const center = c.r * g.w + c.q;
-  const wonders = c.ownedTiles.filter((ti) => ti !== center && !!g.tiles[ti]?.naturalWonder && !c.workedTiles.includes(ti));
+  const available = c.ownedTiles.filter((ti) => ti !== center && !!g.tiles[ti]?.naturalWonder && cityCanWorkNaturalWonder(c, g.tiles, ti)
+    && !g.cities.some((o) => o.id !== c.id && (o.ownedTiles.includes(ti) || o.workedTiles.includes(ti))));
+  const wonders: number[] = [];
+  // Un premier citoyen sur chaque merveille, puis le second.
+  for (let slot = 1; slot <= NATURAL_WONDER_MAX_CITIZENS; slot++) {
+    for (const ti of available) if (citizensOnTile(c, ti) < slot) wonders.push(ti);
+  }
   if (!wonders.length) return;
   const civ = g.civs[c.owner];
   const score = (ti: number): number => {
@@ -2133,7 +2242,8 @@ export function assignAINaturalWonders(g: GameState, c: City): void {
     return f * 2 + p + gold + sci;
   };
   for (const ti of wonders) {
-    if (c.workedTiles.length < Math.min(CITY_TILE_LIMIT, c.pop)) {
+    if (citizensOnTile(c, ti) >= tileCitizenCapacity(g.tiles[ti])) continue;
+    if (c.workedTiles.length < cityWorkLimit(c, g.tiles)) {
       c.workedTiles = [...c.workedTiles, ti];
     } else {
       let worst = -1;
@@ -2169,15 +2279,15 @@ function aiNaturalSettlerScore(g: GameState, cid: CivId, q: number, r: number): 
 
 export function naturalWonderYieldText(id: NaturalWonderId, en = false): string {
   const labels = en ? ["Food", "Production", "Gold", "Science"] : ["Nourriture", "Production", "Or", "Science"];
-  return NATURAL_WONDERS[id].yields.map((v, i) => v ? "+" + v + " " + labels[i] : "").filter(Boolean).join(", ");
+  return NATURAL_WONDERS[id].yields.map((v, i) => v ? v + " " + labels[i] : "").filter(Boolean).join(", ");
 }
 
 export function naturalWonderRules(en = false): string[] {
   const intro = en
-    ? "Natural wonders: each map contains at most 10 (8–10 on Normal, 6 on Small, 4 on Tiny), spread across both continents, far from starting positions. They add high yields when a citizen works the tile. A city must control the tile for its unique bonus to apply. The first civilization to see one receives 25 Gold or 25 Science. Workers cannot build on natural wonders, and no city can be founded on them."
-    : "Merveilles naturelles : chaque carte en contient au maximum 10 (8 à 10 en Normale, 6 en Petite, 4 en Très petite), réparties sur les deux continents et loin des départs. Elles ajoutent des rendements élevés lorsqu'un citoyen exploite leur case. Une ville doit posséder la case pour bénéficier de son bonus unique. La première civilisation qui découvre une merveille reçoit 25 Or ou 25 Science. Les Ouvriers ne peuvent rien y construire et aucune ville ne peut y être fondée.";
+    ? "Natural wonders: each map contains at most 10 (8–10 on Normal, 6 on Small, 4 on Tiny), spread across both continents, far from starting positions. They provide fixed, very high base yields. Maximum 2 citizens: up to two citizens of the controlling city can work the same natural wonder, and each receives the full tile yield. Only the city that owns the tile can work it. These tile yields are not increased by terrain, resources or improvements. The unique bonus is extra and applies once while a city controls the tile. The first civilization to see one receives 25 Gold or 25 Science. Workers cannot build on natural wonders, and no city can be founded on them."
+    : "Merveilles naturelles : chaque carte en contient au maximum 10 (8 à 10 en Normale, 6 en Petite, 4 en Très petite), réparties sur les deux continents et loin des départs. Elles offrent des rendements de base fixes et très élevés. 2 citoyens max : jusqu'à deux citoyens de la ville propriétaire peuvent exploiter la même merveille naturelle, et chacun reçoit la totalité du rendement de la case. Seule la ville qui possède la case peut l'exploiter. Ces rendements ne sont pas augmentés par le terrain, les ressources ou les aménagements. Le bonus unique s'ajoute une seule fois tant qu'une ville possède la case. La première civilisation qui découvre une merveille reçoit 25 Or ou 25 Science. Les Ouvriers ne peuvent rien y construire et aucune ville ne peut y être fondée.";
   return [intro, ...Object.values(NATURAL_WONDERS).map((n) =>
-    n.icon + " " + (en ? n.nameEn : n.nameFr) + " — " + naturalWonderYieldText(n.id, en) + ". " + (en ? n.bonusEn : n.bonusFr) + ".")];
+    n.icon + " " + (en ? n.nameEn : n.nameFr) + " — " + naturalWonderYieldText(n.id, en) + (en ? " (max 2 citizens). " : " (2 citoyens max). ") + (en ? n.bonusEn : n.bonusFr) + ".")];
 }
 
 export function migrateNaturalWonders(g: GameState): void {
@@ -4922,6 +5032,7 @@ export function decodeSave(text: string): SaveData {
   migrateV1210(game);
   migrateHistory(game);
   migrateSpeed(game);
+  normalizeNaturalWonderCitizens(game);
   for (const c of game.cities) {
     if (c.prod?.kind === "project" && !CITY_PROJECTS[c.prod.id]) c.prod = null;
     if (c.projectsDone !== undefined && !isRecord(c.projectsDone)) delete c.projectsDone;
@@ -5365,6 +5476,16 @@ export function transferCity(g: GameState, city: City, owner: CivId): void {
   city.founderHygiene = fb(g.civs[owner], "hygiene");
   for (const ti of city.ownedTiles) g.tiles[ti].owner = owner;
   g.tiles[idx(city.q, city.r)].owner = owner;
+  // La ville conquise reste la seule à pouvoir exploiter ses merveilles naturelles.
+  for (const other of g.cities) {
+    if (other.id === city.id) continue;
+    if (other.workedTiles.some((ti) => !!g.tiles[ti]?.naturalWonder && city.ownedTiles.includes(ti))) {
+      other.workedTiles = other.workedTiles.filter((ti) => !(g.tiles[ti]?.naturalWonder && city.ownedTiles.includes(ti)));
+    }
+  }
+  const valid = city.workedTiles.filter((ti, k) => !g.tiles[ti]?.naturalWonder
+    || (cityCanWorkNaturalWonder(city, g.tiles, ti) && city.workedTiles.slice(0, k).filter((x) => x === ti).length < NATURAL_WONDER_MAX_CITIZENS));
+  if (valid.length !== city.workedTiles.length) city.workedTiles = valid;
 }
 
 export function runEndTurn(prev: GameState): GameState {
@@ -5426,8 +5547,17 @@ export function runEndTurn(prev: GameState): GameState {
         c.food -= need;
         c.pop += 1;
         // Auto-assign new citizen if free tile available
-        if (c.workedTiles.length < Math.min(CITY_TILE_LIMIT, c.pop)) {
-          const free = c.ownedTiles.filter((ti) => !c.workedTiles.includes(ti));
+        if (c.workedTiles.length < cityWorkLimit(c, g.tiles)) {
+          const allowedNatural = (ti: number): boolean => {
+            const t = g.tiles[ti];
+            return !!t?.naturalWonder && cityCanWorkNaturalWonder(c, g.tiles, ti)
+              && !g.cities.some((o) => o.id !== c.id && (o.ownedTiles.includes(ti) || o.workedTiles.includes(ti)));
+          };
+          const free = c.ownedTiles.filter((ti) => !c.workedTiles.includes(ti) && (!g.tiles[ti]?.naturalWonder || allowedNatural(ti)));
+          const second = c.ownedTiles.find((ti) => allowedNatural(ti) && citizensOnTile(c, ti) > 0 && citizensOnTile(c, ti) < NATURAL_WONDER_MAX_CITIZENS);
+          if (second !== undefined && !free.some((ti) => !!g.tiles[ti]?.naturalWonder)) {
+            free.unshift(second);
+          }
           if (free.length > 0) {
             const natural = free.find((ti) => !!g.tiles[ti]?.naturalWonder);
             if (natural !== undefined) c.workedTiles.push(natural);
@@ -6472,7 +6602,12 @@ export function assignMayorCitizens(g: GameState, city: City): void {
   if (!goals.length) return;
   const civ = g.civs[city.owner];
   const center = idx(city.q, city.r);
-  const candidates = city.ownedTiles.filter((ti) => ti !== center);
+  const candidates = city.ownedTiles.filter((ti) => {
+    if (ti === center) return false;
+    if (!g.tiles[ti]?.naturalWonder) return true;
+    return cityCanWorkNaturalWonder(city, g.tiles, ti)
+      && !g.cities.some((o) => o.id !== city.id && (o.ownedTiles.includes(ti) || o.workedTiles.includes(ti)));
+  }).flatMap((ti) => tileCitizenCapacity(g.tiles[ti]) === 2 ? [ti, ti] : [ti]);
   const scoreTile = (ti: number) => {
     const [f, p, gold, s] = tileYields(g.tiles[ti], civ);
     return (g.tiles[ti].naturalWonder ? 20 : 0) + f * goalWeight(goals, "growth")
@@ -6483,7 +6618,7 @@ export function assignMayorCitizens(g: GameState, city: City): void {
       + (goals.includes("hygiene") ? f * 0.6 : 0);
   };
   const ranked = [...candidates].sort((a, b) => scoreTile(b) - scoreTile(a) || a - b);
-  const slots = Math.min(CITY_TILE_LIMIT, city.pop);
+  const slots = cityWorkLimit(city, g.tiles);
   const specialistScore = goalWeight(goals, "science") + goalWeight(goals, "gold");
   const chosen: number[] = [];
   for (const ti of ranked) {
