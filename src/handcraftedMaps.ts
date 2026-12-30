@@ -1,4 +1,5 @@
 import {
+  scaledCount,
   CIV_IDS,
   CIVS,
   MAP_H,
@@ -761,9 +762,36 @@ export function generateHandcraftedMap(presetId?: string, inputSeed?: number): H
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 
-  const preset = (presetId && HANDCRAFTED_MAP_BY_ID[presetId])
+  let preset = (presetId && HANDCRAFTED_MAP_BY_ID[presetId])
     ? HANDCRAFTED_MAP_BY_ID[presetId]
     : HANDCRAFTED_MAPS[seed % HANDCRAFTED_MAPS.length];
+
+  const sx = (MAP_W - 1) / 79;
+  const sy = (MAP_H - 1) / 51;
+  const sp = (p: [number, number]): [number, number] => [Math.round(p[0] * sx), Math.round(p[1] * sy)];
+  const se = (e: EllipseSpec): EllipseSpec => ({ ...e, cx: e.cx * sx, cy: e.cy * sy, rx: Math.max(1.2, e.rx * sx), ry: Math.max(1.2, e.ry * sy) });
+  if (MAP_W !== 80 || MAP_H !== 52) {
+    const atl = sp(preset.atlantisOrigin);
+    const aq0 = Math.max(1, Math.min(MAP_W - 3, atl[0]));
+    const ar0 = Math.max(1, Math.min(MAP_H - 3, atl[1]));
+    preset = {
+      ...preset,
+      continent1: preset.continent1.map(se),
+      continent2: preset.continent2.map(se),
+      bays: preset.bays?.map(se),
+      atlantisOrigin: [aq0, ar0],
+      straits: preset.straits.map(([a, b]) => [sp(a), sp(b)]),
+      rivers: preset.rivers.map((poly) => poly.map(sp)),
+      oases: preset.oases.map(sp),
+      mountainChains: preset.mountainChains.map((poly) => poly.map(sp)),
+      forestZones: preset.forestZones.map(se),
+      desertZones: preset.desertZones.map(se),
+      hillsZones: preset.hillsZones.map(se),
+      marshZones: preset.marshZones.map(se),
+      starts1: preset.starts1.map(sp) as HandcraftedMapPreset["starts1"],
+      starts2: preset.starts2.map(sp) as HandcraftedMapPreset["starts2"],
+    };
+  }
 
   const [aq, ar] = preset.atlantisOrigin;
   const atlantisTiles: [number, number][] = [
@@ -986,7 +1014,7 @@ export function generateHandcraftedMap(presetId?: string, inputSeed?: number): H
   };
   place(
     tiles.filter((t) => TERRAINS[t.terrain].water && (t.terrain === "coast" || (t.q + t.r) % 3 === 0) && farFromSpawns(t.q, t.r, 4) && distToAtl(t.q, t.r) >= 3),
-    22,
+    scaledCount(22, 4),
     "wreck"
   );
 
@@ -1024,7 +1052,7 @@ export function generateHandcraftedMap(presetId?: string, inputSeed?: number): H
 
   // 82 mainland ruins + 3 Atlantis ruins = 85 total
   const ruinCands = tiles.filter((t) => land(t) && !t.poi && farFromSpawns(t.q, t.r, 3));
-  place(ruinCands, 82, "ruin");
+  place(ruinCands, scaledCount(82, 12), "ruin");
 
   return { presetId: preset.id, nameFr: preset.nameFr, nameEn: preset.nameEn, tiles, atlantisTiles, starts, seed };
 }

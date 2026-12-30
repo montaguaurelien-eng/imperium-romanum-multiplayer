@@ -15,6 +15,7 @@ import {
   type FounderProfile,
   type GameState,
   type MapType,
+  type MapSize,
   type GameSpeed,
 } from "./engine";
 import type {
@@ -75,6 +76,7 @@ export interface SerializedHostRoom {
   proposals: DiploProposal[];
   chat: ChatMessage[];
   mapType?: MapType;
+  mapSize?: MapSize;
   speed?: GameSpeed;
   turnLimitSec?: number;
   turnDeadline?: number | null;
@@ -165,6 +167,7 @@ export function buildRoomPayload(room: HostRoom, forPlayer: HostPlayer): RoomSta
     proposals: room.proposals,
     chat: room.chat.slice(-60),
     mapType: room.mapType ?? "continents",
+    mapSize: room.mapSize ?? "normal",
     speed: room.speed ?? "normal",
     turnLimitSec: room.turnLimitSec ?? 0,
     turnDeadline: room.turnDeadline ?? null,
@@ -196,7 +199,7 @@ export function projectForPlayer(room: HostRoom, player: HostPlayer): GameState 
 }
 
 // ─── HOTSEAT & TURN SHARE HELPERS ───────────────────────────────────────────
-export function createHotseatRoom(players: { name: string; civ: CivId; founder?: FounderProfile }[], mapType: MapType = "continents", speed: GameSpeed = "normal"): HostRoom {
+export function createHotseatRoom(players: { name: string; civ: CivId; founder?: FounderProfile }[], mapType: MapType = "continents", speed: GameSpeed = "normal", mapSize: MapSize = "normal"): HostRoom {
   const code = generateRoomCode();
   const hostPlayers: HostPlayer[] = players.map((p, idx) => ({
     id: randomId(),
@@ -209,7 +212,7 @@ export function createHotseatRoom(players: { name: string; civ: CivId; founder?:
   }));
   const { game, fogByCiv } = initMultiplayerGame(
     hostPlayers.map((p) => ({ civ: p.civ, name: p.name, founder: p.founder })),
-    { mapType, speed }
+    { mapType, speed, mapSize }
   );
   const room: HostRoom = {
     code,
@@ -760,6 +763,15 @@ export class BrowserMqttHost {
       return;
     }
 
+    if (msg.type === "set_map_size") {
+      if (player.id !== this.room.hostId || this.room.status !== "lobby") return;
+      this.room.mapSize = msg.mapSize === "small" || msg.mapSize === "tiny" ? msg.mapSize : "normal";
+      this.room.updatedAt = Date.now();
+      saveHostRoomToStorage(this.room);
+      this.publishAllPlayerStates({ includeGame: false });
+      return;
+    }
+
     if (msg.type === "set_map_type") {
       if (player.id !== this.room.hostId || this.room.status !== "lobby") return;
       this.room.mapType = msg.mapType;
@@ -783,7 +795,7 @@ export class BrowserMqttHost {
       this.room.mapType = chosenMapType;
       const { game, fogByCiv } = initMultiplayerGame(
         this.room.players.map((p) => ({ civ: p.civ, name: p.name, founder: p.founder })),
-        { mapType: chosenMapType, speed: msg.speed ?? this.room.speed ?? "normal" }
+        { mapType: chosenMapType, speed: msg.speed ?? this.room.speed ?? "normal", mapSize: msg.mapSize ?? this.room.mapSize ?? "normal" }
       );
       this.room.masterState = game;
       this.room.fogByCiv = fogByCiv;

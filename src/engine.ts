@@ -49,6 +49,7 @@ export interface Unit {
   fortified?: boolean; skipped?: boolean;
   xp?: number; kills?: number; ruinsFound?: number; logistics?: boolean;
   plannedPath?: [number, number][]; pathKnownThreats?: string[]; pathTurn?: number; aiGarrisonTurn?: number;
+  exploring?: boolean;
   loyalty?: number; greatPersonId?: string; mergedGreatPeople?: string[]; defBonus?: number; armyMov?: number;   rebelFrom?: CivId; rebelTurn?: number;
 }
 export interface City {
@@ -61,7 +62,7 @@ export interface City {
   founderHygiene?: number; foundedBy?: CivId;
   loyalty?: number; loyaltyOwner?: CivId; eventHygiene?: number;
   /** Maire : 1 ou 2 objectifs. Absent = contrôle manuel. */
-  mayor?: { goals: MayorGoal[] } | null;
+  mayor?: { goals: MayorGoal[]; manageBuildings?: boolean } | null;
 }
 export interface DiploRel {
   met: boolean; status: DiploStatus; tension: number; grievances: string[]; warnedClose?: boolean; roadAccess?: boolean;
@@ -117,7 +118,7 @@ export interface GameState {
   log: string[]; discovery: { title: string; body: string; titleEn?: string; bodyEn?: string } | null;
   warAlert: WarAlert | null; victory: "win" | "loss" | null; victoryMsg?: string;
   victoryType?: VictoryId; atlantisDiscovered?: boolean;
-  mapType?: MapType; mapSeed?: number; mapPresetId?: string; atlantisTiles?: [number, number][];
+  mapType?: MapType; mapSeed?: number; mapPresetId?: string; atlantisTiles?: [number, number][]; mapSize?: MapSize;
   humanCivs?: CivId[];
   history?: GameHistory;
   /** Vitesse de partie. Absent = Normal (anciennes sauvegardes). */
@@ -125,8 +126,30 @@ export interface GameState {
 }
 
 // ─── COMPACT DATA TABLES ────────────────────────────────────────────────────
-export const MAP_W = 80;
-export const MAP_H = 52;
+export let MAP_W = 80;
+export let MAP_H = 52;
+export type MapSize = "normal" | "small" | "tiny";
+export const MAP_SIZE_DIMS: Record<MapSize, [number, number]> = {
+  normal: [80, 52],
+  small: [57, 37],
+  tiny: [40, 26],
+};
+export function setMapDimensions(w: number, h: number): void {
+  MAP_W = w;
+  MAP_H = h;
+}
+export function applyMapSize(size: MapSize | undefined): MapSize {
+  const s: MapSize = size === "small" || size === "tiny" ? size : "normal";
+  const [w, h] = MAP_SIZE_DIMS[s];
+  setMapDimensions(w, h);
+  return s;
+}
+export function mapAreaScale(): number {
+  return (MAP_W * MAP_H) / (80 * 52);
+}
+export function scaledCount(n: number, min = 1): number {
+  return Math.max(min, Math.round(n * mapAreaScale()));
+}
 export const ATLANTIS: [number, number][] = [[2,31],[3,31],[2,32],[3,32]];
 export const getAtlantisTiles = (g?: { atlantisTiles?: [number, number][] } | null): [number, number][] => (g?.atlantisTiles && g.atlantisTiles.length > 0 ? g.atlantisTiles : ATLANTIS);
 export const isAtlantis = (q: number, r: number, g?: { atlantisTiles?: [number, number][] } | null): boolean => getAtlantisTiles(g).some(([a, b]) => a === q && b === r);
@@ -506,6 +529,21 @@ export function seededRand(seed: number): () => number {
 
 export function generateMap(seed = 753): Tile[] {
   const rng = seededRand(seed);
+  const nx = (q: number) => q * 79 / Math.max(1, MAP_W - 1);
+  const ny = (r: number) => r * 51 / Math.max(1, MAP_H - 1);
+  const sx = (MAP_W - 1) / 79;
+  const sy = (MAP_H - 1) / 51;
+  const atl: [number, number][] = (() => {
+    const q = Math.max(1, Math.min(MAP_W - 3, Math.round(2 * sx)));
+    const r = Math.max(1, Math.min(MAP_H - 3, Math.round(31 * sy)));
+    return [[q, r], [q + 1, r], [q, r + 1], [q + 1, r + 1]];
+  })();
+  const atlHere = (q: number, r: number) => atl.some(([a, b]) => a === q && b === r);
+  const medStart = (cid: CivId): [number, number] => {
+    const [q, r] = CIVS[cid].start;
+    if (cid === "vandals") return [q, r];
+    return [Math.max(1, Math.min(MAP_W - 2, Math.round(q * sx))), Math.max(1, Math.min(MAP_H - 2, Math.round(r * sy)))];
+  };
   const inEllipse = (q: number, r: number, cx: number, cy: number, rx: number, ry: number, ang = 0): boolean => {
     const dx = q - cx, dy = r - cy, c = Math.cos(ang), s = Math.sin(ang);
     const x = dx * c + dy * s, y = -dx * s + dy * c;
@@ -521,11 +559,11 @@ export function generateMap(seed = 753): Tile[] {
       || inEllipse(q,r,64,13,4,2) || (q >= 73 && r >= 19 && r <= 43);
   };
   const africa = (q: number, r: number): boolean => q >= 8 && ((r >= 38 && q <= 39) || inEllipse(q,r,35,36,5.5,4) || r >= 42 || inEllipse(q,r,70,43,7,5));
-  const africaMask = Array.from({ length: MAP_W * MAP_H }, (_: unknown, i: number) => africa(i % MAP_W, Math.floor(i / MAP_W)));
+  const africaMask = Array.from({ length: MAP_W * MAP_H }, (_: unknown, i: number) => africa(nx(i % MAP_W), ny(Math.floor(i / MAP_W))));
   const landMask = Array.from({ length: MAP_W * MAP_H }, (_: unknown, i: number) => {
     const q = i % MAP_W, r = Math.floor(i / MAP_W);
-    if (isAtlantis(q, r) || africaMask[i]) return true;
-    if (!europe(q, r)) return false;
+    if (atlHere(q, r) || africaMask[i]) return true;
+    if (!europe(nx(q), ny(r))) return false;
     if (q >= 73) return true; // seul passage terrestre : Anatolie, Levant, Sinaï
     for (let dr = -2; dr <= 2; dr++) for (let dq = -2; dq <= 2; dq++) {
       if (inBounds(q + dq, r + dr) && hexDist(q, r, q + dq, r + dr) <= 2 && africaMask[idx(q + dq, r + dr)]) return false;
@@ -538,7 +576,7 @@ export function generateMap(seed = 753): Tile[] {
   const toY = (y: number): number => Math.round(y * 51 / 35);
   const addRiver = (pts: [number, number][]) => {
     for (let k = 0; k < pts.length - 1; k++) {
-      const [ax, ay] = [toX(pts[k][0]), toY(pts[k][1])], [bx, by] = [toX(pts[k + 1][0]), toY(pts[k + 1][1])];
+      const [ax, ay] = [Math.round(toX(pts[k][0]) * sx), Math.round(toY(pts[k][1]) * sy)], [bx, by] = [Math.round(toX(pts[k + 1][0]) * sx), Math.round(toY(pts[k + 1][1]) * sy)];
       let x = ax, y = ay;
       riverSet.add(idx(x, y));
       for (let guard = 0; (x !== bx || y !== by) && guard < 100; guard++) {
@@ -558,12 +596,12 @@ export function generateMap(seed = 753): Tile[] {
   for (let R = 0; R < MAP_H; R++) {
     for (let Q = 0; Q < MAP_W; Q++) {
       const i = idx(Q, R);
-      const q = (Q - 9) * 55 / 70, r = R * 35 / 51;
+      const q = (nx(Q) - 9) * 55 / 70, r = ny(R) * 35 / 51;
       let terrain: TerrainId = "ocean";
       if (!landMask[i]) {
         const adjLand = neighbors(Q, R).some(([nq, nr]) => landMask[idx(nq, nr)]);
         terrain = adjLand ? "coast" : "ocean";
-      } else if (isAtlantis(Q, R)) {
+      } else if (atlHere(Q, R)) {
         terrain = "plains";
       } else {
         const n = rng();
@@ -586,7 +624,7 @@ export function generateMap(seed = 753): Tile[] {
   }
 
   for (const cid of CIV_IDS) {
-    const [sq, sr] = CIVS[cid].start;
+    const [sq, sr] = medStart(cid);
     tiles[idx(sq, sr)].terrain = cid === "egypt" || cid === "rome" ? "river_valley" : "plains";
     const nb = neighbors(sq, sr)[0];
     if (nb) {
@@ -609,9 +647,9 @@ export function generateMap(seed = 753): Tile[] {
     } else if (t.terrain === "forest" && v < 0.09) t.res = "timber";
   }
 
-  ATLANTIS.forEach(([q, r]: [number, number], k: number) => { tiles[idx(q, r)].poi = k === 3 ? "atlantis" : "ruin"; });
+  atl.forEach(([q, r]: [number, number], k: number) => { tiles[idx(q, r)].poi = k === 3 ? "atlantis" : "ruin"; });
   const farFromSpawns = (q: number, r: number, minD = 4): boolean =>
-    CIV_IDS.every((cid) => hexDist(q, r, CIVS[cid].start[0], CIVS[cid].start[1]) >= minD);
+    CIV_IDS.every((cid) => { const s = medStart(cid); return hexDist(q, r, s[0], s[1]) >= minD; });
   const place = (cands: Tile[], count: number, kind: "ruin" | "wreck" | "barb_camp") => {
     for (let k = 0; k < count && cands.length > 0; k++) {
       const j = Math.floor(rng() * cands.length);
@@ -621,7 +659,7 @@ export function generateMap(seed = 753): Tile[] {
       if (!pick.poi) pick.poi = kind;
     }
   };
-  place(tiles.filter((t) => TERRAINS[t.terrain].water && (t.terrain === "coast" || (t.q + t.r) % 3 === 0) && farFromSpawns(t.q, t.r, 4)), 22, "wreck");
+  place(tiles.filter((t) => TERRAINS[t.terrain].water && (t.terrain === "coast" || (t.q + t.r) % 3 === 0) && farFromSpawns(t.q, t.r, 4)), scaledCount(22, 4), "wreck");
 
   const land = (t: Tile): boolean => !isAtlantis(t.q, t.r) && !TERRAINS[t.terrain].water && !TERRAINS[t.terrain].impassable;
   const camps: Tile[] = [];
@@ -631,7 +669,7 @@ export function generateMap(seed = 753): Tile[] {
 
   // Trois campements accessibles par voie terrestre autour de chaque civilisation.
   for (const cid of CIV_IDS) {
-    const [sq, sr] = CIVS[cid].start;
+    const [sq, sr] = medStart(cid);
     const seen = new Set<number>([idx(sq, sr)]);
     const queue: [number, number][] = [[sq, sr]];
     const reachable: Tile[] = [];
@@ -691,10 +729,10 @@ export function generateMap(seed = 753): Tile[] {
       if (!any) break;
     }
   };
-  spread(39 - camps.length, "barb_camp", (t) => campFree(t, 3));
-  if (camps.length < 39) spread(39 - camps.length, "barb_camp", (t) => campFree(t, 1));
+  spread(scaledCount(39, 6) - camps.length, "barb_camp", (t) => campFree(t, 3));
+  if (camps.length < scaledCount(39, 6)) spread(scaledCount(39, 6) - camps.length, "barb_camp", (t) => campFree(t, 1));
   // 82 ruines + les 3 ruines d'Atlantide = 85 (divisé par 2 en v12.1).
-  spread(82, "ruin", (t) => land(t) && !t.poi && farFromSpawns(t.q, t.r, 3));
+  spread(scaledCount(82, 12), "ruin", (t) => land(t) && !t.poi && farFromSpawns(t.q, t.r, 3));
   return tiles;
 }
 
@@ -1127,10 +1165,19 @@ BUILDINGS.forge.requiresBldg = "workshop";
 BUILDINGS.monument.gold = 2;
 BUILDINGS.monument.desc = BUILDINGS.monument.desc.replace("+1 Or/tour", "+2 Or/tour");
 
-export function effectiveProdCost(kind: "unit" | "bldg" | "project", id: string, civ: CivState): number {
+export function buildingPaceScale(civ: CivState, city?: City): number {
+  const era = getCivEra(civ);
+  if (era <= 1) return 1;
+  const built = city ? city.buildings.length : Math.max(0, (civ.econCities ?? 1) * 8);
+  const eraBoost = era === 2 ? 1.15 : era === 3 ? 1.28 : 1.35;
+  return eraBoost * (1 + 0.02 * Math.max(0, built - 6));
+}
+
+export function effectiveProdCost(kind: "unit" | "bldg" | "project", id: string, civ: CivState, city?: City): number {
   if (kind === "project") return projectCost(id, civ);
   const doubledWonder = kind === "bldg" && !!BUILDINGS[id].wonder;
   let cost = kind === "unit" ? UNITS[id].cost : Math.round((doubledWonder ? BUILDINGS[id].cost / 2 : BUILDINGS[id].cost) * buildingCostFactor(civ));
+  if (kind === "bldg") cost = Math.round(cost * buildingPaceScale(civ, city) * (BUILDINGS[id].wonder ? 1.3 : 1));
   if (kind === "bldg" && (civ.leaderId === "augustus" || civ.leaderId === "darius")) cost = Math.max(8, Math.round(cost * 0.8));
   if (kind === "bldg" && civ.leaderId === "ramses") cost = Math.max(8, Math.round(cost * 0.75));
   if (kind === "unit" && civ.leaderId === "brennus") cost = Math.max(8, Math.round(cost * 0.85));
@@ -1596,8 +1643,9 @@ export function generateRandomContinentsMap(inputSeed?: number, presetId?: strin
   const chosenPreset = presetId ?? (inputSeed !== undefined ? HANDCRAFTED_MAPS[Math.abs(inputSeed) % HANDCRAFTED_MAPS.length].id : pickRandomHandcraftedMapId());
   return generateHandcraftedMap(chosenPreset, inputSeed);
 }
-export function initGame(playerCiv: CivId, playerLeader: string, founder?: FounderProfile, options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string; speed?: GameSpeed }): GameState {
+export function initGame(playerCiv: CivId, playerLeader: string, founder?: FounderProfile, options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string; speed?: GameSpeed; mapSize?: MapSize }): GameState {
   uidCounter = 1;
+  const mapSize = applyMapSize(options?.mapSize);
   const mapType: MapType = options?.mapType ?? "continents";
   let tiles: Tile[];
   let atlantisTiles: [number, number][] = ATLANTIS.map(([q, r]) => [q, r] as [number, number]);
@@ -1615,6 +1663,18 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
     mapLabelFr = gen.nameFr;
   } else {
     tiles = generateMap(options?.mapSeed ?? (753 + Math.floor(Math.random() * 500)));
+    {
+      const sx = (MAP_W - 1) / 79, sy = (MAP_H - 1) / 51;
+      const q = Math.max(1, Math.min(MAP_W - 3, Math.round(2 * sx)));
+      const r = Math.max(1, Math.min(MAP_H - 3, Math.round(31 * sy)));
+      atlantisTiles = [[q, r], [q + 1, r], [q, r + 1], [q + 1, r + 1]];
+    }
+    starts = Object.fromEntries(ALL_CIVS.map((c) => {
+      if (c === "vandals") return [c, CIVS[c].start];
+      const [q, r] = CIVS[c].start;
+      const sx = (MAP_W - 1) / 79, sy = (MAP_H - 1) / 51;
+      return [c, [Math.max(1, Math.min(MAP_W - 2, Math.round(q * sx))), Math.max(1, Math.min(MAP_H - 2, Math.round(r * sy)))]];
+    })) as Record<CivId, [number, number]>;
   }
   const civs = {} as Record<CivId, CivState>;
   for (const cid of ALL_CIVS) {
@@ -1652,7 +1712,7 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
     darkAge: initialDarkAge(),
     log: [`🏛 753 av. J.-C. — Vous guidez ${CIVS[playerCiv].name}. Fondez votre capitale avec votre Colon !`, "🗺 Explorez le brouillard : ruines antiques sur terre et épaves en mer."],
     discovery: null, warAlert: null, victory: null,
-    mapType, mapSeed, mapPresetId, atlantisTiles,
+    mapType, mapSeed, mapPresetId, atlantisTiles, mapSize,
   };
   g.log.unshift("🗺 Carte : " + mapLabelFr + ".");
   if (founder) g.log.unshift("👑 " + founder.name + ", " + founder.title + ", prend la tête de " + CIVS[playerCiv].name + ".");
@@ -2333,7 +2393,7 @@ export function makeFounder(s: SetupFlow): FounderProfile | null {
   const title = f.titles[s.answers[0]] + " — " + chosen[0].trait + ", " + chosen[1].trait + " et " + chosen[2].trait;
   return { name: s.name.trim().slice(0, 32), title, answers: [...s.answers], effects };
 }
-export function startFounderGame(s: SetupFlow, options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string; speed?: GameSpeed }): GameState | null {
+export function startFounderGame(s: SetupFlow, options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string; speed?: GameSpeed; mapSize?: MapSize }): GameState | null {
   const founder = makeFounder(s);
   return founder ? initGame(s.civ, "founder", founder, options) : null;
 }
@@ -2470,7 +2530,7 @@ export function ruleParagraphs(tab: RuleTab): string[] {
         }),
         "Bâtiments uniques d'Hygiène, en supplément : " + Object.values(BUILDINGS).filter((b) => (b.hygiene ?? 0) > 0 && b.civ).map((b) => b.name + " (+" + b.hygiene + ", " + CIVS[b.civ as CivId].name + ")").join(", ") + ".",
         "Personnages illustres d'Hygiène, à fusionner avec une ville : " + Object.values(GREAT_PEOPLE).filter((p) => (p.hygiene ?? 0) > 0).map((p) => p.name + " (+" + p.hygiene + ")").join(", ") + ".",
-        "Entretien des bâtiments : tous les bâtiments, y compris le Marché, le Port et le Monument, coûtent au moins 1 Or par tour : généralement 1 Or aux Ères 1 et 2, 2 Or à l'Ère 3 et 2 à 3 Or à l'Ère 4. Les Merveilles ne coûtent aucun entretien. Les bâtiments qui produisent de l'Or rapportent plus que leur entretien. Le Palais de la capitale apporte +" + PALACE_GOLD + " Or par tour. Le revenu net est égal aux revenus moins l'entretien des bâtiments et celui des unités.",
+        "Entretien des bâtiments : tous les bâtiments, y compris le Marché, le Port et le Monument, coûtent au moins 1 Or par tour : généralement 1 Or aux Ères 1 et 2, 2 Or à l'Ère 3 et 2 à 3 Or à l'Ère 4. Les Merveilles ne coûtent aucun entretien. Les bâtiments qui produisent de l'Or rapportent plus que leur entretien. Le Palais de la capitale apporte +" + PALACE_GOLD + " Or par tour. Le revenu net est égal aux revenus moins l'entretien des bâtiments et celui des unités. L'entretien des bâtiments augmente ensuite avec l'ère et avec le nombre de bâtiments de la civilisation, afin que l'or ne s'accumule pas sans limite en milieu et fin de partie. Les coûts de production des bâtiments augmentent aussi à partir de l'Ère 2, selon l'ère et le nombre de bâtiments déjà présents dans la ville. Les merveilles mondiales et nationales ne peuvent pas être achetées avec de l'or et coûtent environ 30 % de production en plus.",
         "Chaînes de bâtiments : certains bâtiments exigent le précédent dans la même ville. Nourriture : Grenier → Moulin à vent → Entrepôts impériaux → Réserves annonaires. Production : Atelier → Forge → Fonderie → Arsenal impérial. Science : École ou Bibliothèque → Scriptorium → Observatoire → Université antique. Défense : Remparts → Tours de guet → Citadelle. Loyauté : Tribunal → Prétoire → Palais du gouverneur. Commerce : Comptoir → Bourse / Banque antique → Chambre de commerce.",
         "Bâtiments géographiques : le Phare et le Chantier naval exigent une ville côtière ; le Moulin à eau, une rivière sur la ville ou dans son territoire. Les Écuries royales, le Pressoir impérial, la Fonderie de fer et l'Atelier de marbre exigent respectivement des Chevaux, du Vin, du Fer et du Marbre dans le territoire de la ville.",
         "Niveaux : Grenier, Caserne, Marché et Bibliothèque s'améliorent du niveau I au niveau II, puis au niveau III. Chaque amélioration ajoute ses bonus aux précédents et augmente l'entretien.",
@@ -2575,11 +2635,23 @@ for (const b of Object.values(BUILDINGS)) {
     b.desc = b.desc.replace("+" + oldGold + " Or", "+" + b.gold + " Or");
   }
 }
-export function cityBuildingUpkeep(c: City): number {
-  return c.buildings.reduce((sum, id) => sum + buildingUpkeep(BUILDINGS[id]), 0);
+export function civUpkeepScale(g: GameState, cid: CivId): number {
+  const civ = g.civs[cid];
+  const era = civ ? getCivEra(civ) : 1;
+  const count = g.cities.reduce((n, c) => n + (c.owner === cid ? c.buildings.filter((id) => !BUILDINGS[id]?.wonder).length : 0), 0);
+  const byCount = 1 + 0.006 * Math.max(0, count - 18);
+  const byEra = 1 + 0.04 * Math.max(0, era - 2);
+  if (era < 3) return 1;
+  return byCount * byEra;
+}
+export function cityBuildingUpkeep(c: City, g?: GameState): number {
+  const base = c.buildings.reduce((sum, id) => sum + buildingUpkeep(BUILDINGS[id]), 0);
+  if (!g) return base;
+  return Math.round(base * civUpkeepScale(g, c.owner) * 10) / 10;
 }
 export function civBuildingUpkeep(g: GameState, cid: CivId): number {
-  return g.cities.reduce((sum, c) => sum + (c.owner === cid ? cityBuildingUpkeep(c) : 0), 0);
+  const base = g.cities.reduce((sum, c) => sum + (c.owner === cid ? c.buildings.reduce((s, id) => s + buildingUpkeep(BUILDINGS[id]), 0) : 0), 0);
+  return Math.round(base * civUpkeepScale(g, cid) * 10) / 10;
 }
 export function upkeepLabel(b: BldgDef): string {
   const up = buildingUpkeep(b);
@@ -3143,6 +3215,140 @@ export function advancePlannedPath(g: GameState, u: Unit): void {
     if (checkPathThreats(g, u)) return;
   }
   u.plannedPath = remaining;
+}
+
+function exploreFog(g: GameState, u: Unit): number[] {
+  return g.fog;
+}
+
+function hostileVisible(g: GameState, u: Unit, o: Unit): boolean {
+  if (!isHostileTo(g, u, o)) return false;
+  const fog = exploreFog(g, u);
+  return fog[idx(o.q, o.r)] === 2;
+}
+
+export function exploreStopReason(g: GameState, u: Unit): string | null {
+  for (const o of g.units) {
+    if (o.id === u.id || !hostileVisible(g, u, o)) continue;
+    if (hexDist(u.q, u.r, o.q, o.r) <= 1) return "ennemi à proximité";
+  }
+  for (const c of g.cities) {
+    if (c.owner === u.owner) continue;
+    const fog = exploreFog(g, u);
+    if (fog[idx(c.q, c.r)] === 0) continue;
+    const hostileCity = u.owner !== "barbarian" && (g.civs[u.owner]?.diplo[c.owner]?.status === "war" || g.civs[c.owner]?.diplo[u.owner]?.status === "war");
+    if (hostileCity && hexDist(u.q, u.r, c.q, c.r) <= 1) return "cité ennemie à proximité";
+  }
+  for (const t of g.tiles) {
+    if (t.poi !== "ruin" && t.poi !== "wreck") continue;
+    const fog = exploreFog(g, u);
+    if (fog[idx(t.q, t.r)] === 0) continue;
+    if (hexDist(u.q, u.r, t.q, t.r) <= 1) return "relique à proximité";
+  }
+  return null;
+}
+
+function foreignPeaceTerritory(g: GameState, u: Unit, t: Tile): boolean {
+  if (!t.owner || t.owner === u.owner || u.owner === "barbarian") return false;
+  const rel = g.civs[u.owner]?.diplo[t.owner];
+  return rel?.status !== "war";
+}
+
+function exploreBlocked(g: GameState, u: Unit, q: number, r: number): boolean {
+  const t = g.tiles[idx(q, r)];
+  if (!canEnterTile(u, t, g)) return true;
+  if (g.cities.some((c) => c.q === q && c.r === r && c.owner !== u.owner)) return true;
+  if (foreignPeaceTerritory(g, u, t)) return true;
+  if (t.poi === "barb_camp") return true;
+  if (g.units.some((o) => o.q === q && o.r === r && o.id !== u.id && isHostileTo(g, u, o))) return true;
+  for (const o of g.units) {
+    if (o.id === u.id || !hostileVisible(g, u, o)) continue;
+    if (hexDist(q, r, o.q, o.r) <= 1) return true;
+  }
+  return false;
+}
+
+function findExplorePath(g: GameState, u: Unit): [number, number][] | null {
+  const fog = exploreFog(g, u);
+  const start = idx(u.q, u.r);
+  const prev = new Int32Array(g.tiles.length).fill(-1);
+  const seen = new Uint8Array(g.tiles.length);
+  const queue = [start];
+  seen[start] = 1;
+  let goal = -1;
+  const unexploredNear = (q: number, r: number) => {
+    if (fog[idx(q, r)] === 0) return true;
+    return neighbors(q, r).some(([nq, nr]) => inBounds(nq, nr) && fog[idx(nq, nr)] === 0 && canEnterTile(u, g.tiles[idx(nq, nr)], g));
+  };
+  while (queue.length) {
+    const k = queue.shift()!;
+    const t = g.tiles[k];
+    if (k !== start && unexploredNear(t.q, t.r) && fog[k] !== 0) { goal = k; break; }
+    if (k !== start && fog[k] === 0) { goal = k; break; }
+    for (const [nq, nr] of neighbors(t.q, t.r)) {
+      if (!inBounds(nq, nr)) continue;
+      const nk = idx(nq, nr);
+      if (seen[nk] || exploreBlocked(g, u, nq, nr)) continue;
+      seen[nk] = 1;
+      prev[nk] = k;
+      queue.push(nk);
+    }
+  }
+  if (goal < 0) return null;
+  const path: [number, number][] = [];
+  for (let k = goal; k !== start; k = prev[k]) {
+    if (k < 0) return null;
+    path.push([g.tiles[k].q, g.tiles[k].r]);
+  }
+  return path.reverse();
+}
+
+export function stopExploration(g: GameState, u: Unit, reason: string): void {
+  if (!u.exploring) return;
+  u.exploring = false;
+  if (u.owner === g.playerCiv) g.log.unshift("🧭 " + UNITS[u.type].name + " arrête l'exploration : " + reason + ".");
+}
+
+export function advanceExploration(g: GameState, u: Unit): void {
+  if (!u.exploring) return;
+  if (u.owner !== g.playerCiv) { u.exploring = false; return; }
+  g.fog = recomputeFog(g);
+  const stop = exploreStopReason(g, u);
+  if (stop) { stopExploration(g, u, stop); return; }
+  let guard = 0;
+  while (u.exploring && u.moves > 0 && guard++ < 12) {
+    const path = findExplorePath(g, u);
+    if (!path || path.length === 0) { stopExploration(g, u, "plus rien à explorer"); return; }
+    const [q, r] = path[0];
+    if (hexDist(u.q, u.r, q, r) !== 1 || exploreBlocked(g, u, q, r)) { stopExploration(g, u, "chemin bloqué"); return; }
+    const discovered = stepUnit(g, u, q, r);
+    g.fog = recomputeFog(g);
+    const why = exploreStopReason(g, u);
+    if (why) { stopExploration(g, u, why); return; }
+    if (discovered) { stopExploration(g, u, "découverte"); return; }
+  }
+}
+
+export function startExploration(prev: GameState, unitId: string): GameState {
+  const g: GameState = { ...prev, units: prev.units.map((u) => ({ ...u })), log: [...prev.log], fog: [...prev.fog] };
+  const u = g.units.find((o) => o.id === unitId);
+  if (!u || u.owner !== g.playerCiv) return prev;
+  clearPlannedPath(u);
+  u.fortified = false;
+  u.skipped = false;
+  u.exploring = true;
+  g.log.unshift("🧭 " + UNITS[u.type].name + " part explorer.");
+  advanceExploration(g, u);
+  g.fog = recomputeFog(g);
+  return g;
+}
+
+export function cancelExploration(prev: GameState, unitId: string): GameState {
+  const g: GameState = { ...prev, units: prev.units.map((u) => ({ ...u })), log: [...prev.log] };
+  const u = g.units.find((o) => o.id === unitId);
+  if (!u?.exploring) return prev;
+  stopExploration(g, u, "ordre annulé");
+  return g;
 }
 
 export function plannedTurns(g: GameState, u: Unit): number {
@@ -3725,7 +3931,7 @@ export function worldCityGrowth(g: GameState, city: City, food: number, civ?: Ci
 
 export function spawnDarkAgeHorde(g: GameState): void {
   let count = g.units.filter((u) => u.owner === "barbarian").length;
-  if (count >= DARK_AGE_BARB_CAP) return;
+  if (count >= scaledCount(DARK_AGE_BARB_CAP, 4)) return;
   const occupied = new Set<number>(g.units.map((u) => idx(u.q, u.r)));
   const safe = (q: number, r: number): boolean => {
     if (!inBounds(q, r)) return false;
@@ -3737,8 +3943,8 @@ export function spawnDarkAgeHorde(g: GameState): void {
   };
   const camps = g.tiles.filter((t) => t.poi === "barb_camp");
   let spawned = 0;
-  const wave = 3;
-  while (spawned < wave && count < DARK_AGE_BARB_CAP) {
+  const wave = scaledCount(3, 1);
+  while (spawned < wave && count < scaledCount(DARK_AGE_BARB_CAP, 4)) {
     let spot: [number, number] | null = null;
     if (camps.length > 0) {
       const start = Math.floor(Math.random() * camps.length);
@@ -3886,7 +4092,7 @@ export function spawnInvasionElites(g: GameState, amount: number, initial: boole
   const makeType = (): string => spawned % 3 === 0 ? "barb_warlord" : "barb_raider";
 
   // Si la carte est déjà chargée, une partie des guerriers ordinaires rejoint les hordes d'élite.
-  let toConvert = initial ? Math.max(0, amount - Math.max(0, INVASION_BARB_CAP - count)) : 0;
+  let toConvert = initial ? Math.max(0, amount - Math.max(0, scaledCount(INVASION_BARB_CAP, 16) - count)) : 0;
   if (toConvert > 0) {
     const candidates = g.units.filter((u) => u.owner === "barbarian" && u.type === "barb_warrior" && !u.rebelFrom
       && !g.cities.some((c) => hexDist(c.q, c.r, u.q, u.r) < 2));
@@ -3906,7 +4112,7 @@ export function spawnInvasionElites(g: GameState, amount: number, initial: boole
     toConvert = 0;
   }
 
-  while (spawned < amount && count < INVASION_BARB_CAP) {
+  while (spawned < amount && count < scaledCount(INVASION_BARB_CAP, 16)) {
     const active = regions.filter((r) => r.length > 0);
     if (!active.length) break;
     for (let i = active.length - 1; i > 0; i--) {
@@ -3946,7 +4152,7 @@ export function updateInvasions(g: GameState, darkEndedNow: boolean): void {
       g.log.unshift("☀ Fin des Invasions Barbares : les hordes d'élite commencent à se disperser.");
       disperseInvasions(g);
     } else if (inv.elapsed % 2 === 0) {
-      const added = spawnInvasionElites(g, 9, false);
+      const added = spawnInvasionElites(g, scaledCount(9, 2), false);
       if (added > 0) g.log.unshift("🔥 Invasions Barbares : " + added + " renforts d'élite arrivent sur la carte.");
     }
     return;
@@ -3970,7 +4176,7 @@ export function updateInvasions(g: GameState, darkEndedNow: boolean): void {
   inv.status = "active";
   inv.remaining = invasionDuration(g);
   inv.elapsed = 0;
-  const added = spawnInvasionElites(g, 60, true);
+  const added = spawnInvasionElites(g, scaledCount(60, 12), true);
   inv.notice = { kind: "start", count: added };
   g.log.unshift("🔥 Les Invasions Barbares ! " + added + " unités barbares d'élite envahissent le monde pendant 20 tours.");
 }
@@ -4063,7 +4269,11 @@ export function decodeSave(text: string): SaveData {
   const fail = (): never => { throw new Error("Cette sauvegarde est incompatible ou endommagée."); };
   if (!isRecord(parsed) || parsed.format !== "imperium-romanum" || parsed.version !== 1 || !isRecord(parsed.game)) return fail();
   const raw = parsed.game;
-  if (raw.w !== MAP_W || raw.h !== MAP_H || !Number.isInteger(raw.turn) || (raw.turn as number) < 1) return fail();
+  const savedW = typeof raw.w === "number" ? raw.w : 80;
+  const savedH = typeof raw.h === "number" ? raw.h : 52;
+  const knownSize = Object.values(MAP_SIZE_DIMS).some(([w, h]) => w === savedW && h === savedH);
+  if (!knownSize || !Number.isInteger(raw.turn) || (raw.turn as number) < 1) return fail();
+  setMapDimensions(savedW, savedH);
   if (!CIV_IDS.includes(raw.playerCiv as CivId)) return fail();
   if (!isRecord(raw.tiles) || !Array.isArray(raw.tiles.dictionary) || !Array.isArray(raw.tiles.runs)) return fail();
   const dictionary = raw.tiles.dictionary as unknown[];
@@ -4696,6 +4906,9 @@ export function runEndTurn(prev: GameState): GameState {
         }
       }
     }
+    for (const c of myCities) {
+      if (c.mayor?.goals?.length && isHumanCiv(g, cid) && !c.prod) chooseMayorProduction(g, c);
+    }
     const buildingsCost = civBuildingUpkeep(g, cid);
     if (buildingsCost > 0) {
       if (civ.gold + 0.000001 < buildingsCost && cid === g.playerCiv) {
@@ -4804,7 +5017,7 @@ export function runEndTurn(prev: GameState): GameState {
             if (b && buildingUpkeep(b) > 0 && (b.gold ?? 0) <= buildingUpkeep(b) && !((b.hygiene ?? 0) > 0 && c.pop >= cityHygiene(c))) {
               const fiscal = Object.values(BUILDINGS).find((x) => !x.wonder && (!x.civ || x.civ === cid) && (!x.tech || ai.techs.includes(x.tech))
                 && (!x.coastal || isCityCoastal(c, g.tiles)) && !buildingRequirementIssue(c, x, g.tiles, ai) && !c.buildings.includes(x.id) && (x.gold ?? 0) > buildingUpkeep(x));
-              if (fiscal) c.prod = { kind: "bldg", id: fiscal.id, progress: Math.min(c.prod.progress, effectiveProdCost("bldg", fiscal.id, ai) - 1), cost: effectiveProdCost("bldg", fiscal.id, ai) };
+              if (fiscal) c.prod = { kind: "bldg", id: fiscal.id, progress: Math.min(c.prod.progress, effectiveProdCost("bldg", fiscal.id, ai, c) - 1), cost: effectiveProdCost("bldg", fiscal.id, ai, c) };
               else {
                 c.prod = null;
                 ai.gold += Math.max(5, Math.ceil(-net));
@@ -4835,19 +5048,19 @@ export function runEndTurn(prev: GameState): GameState {
       if (needsGarrison && cityLoyalty(c) <= 70) {
         c.prod = { kind: "unit", id: "warrior", progress: 0, cost: effectiveProdCost("unit", "warrior", ai) };
       } else if (strained && !(hygieneBuilding && c.pop > cityHygiene(c))) {
-        if (fiscalBuilding) c.prod = { kind: "bldg", id: fiscalBuilding.id, progress: 0, cost: effectiveProdCost("bldg", fiscalBuilding.id, ai) };
+        if (fiscalBuilding) c.prod = { kind: "bldg", id: fiscalBuilding.id, progress: 0, cost: effectiveProdCost("bldg", fiscalBuilding.id, ai, c) };
         else if (needsGarrison) c.prod = { kind: "unit", id: "warrior", progress: 0, cost: effectiveProdCost("unit", "warrior", ai) };
         else c.prod = { kind: "project", id: "project_fair", progress: 0, cost: projectCost("project_fair", ai) };
       } else if (hygieneBuilding) {
-        c.prod = { kind: "bldg", id: hygieneBuilding.id, progress: 0, cost: effectiveProdCost("bldg", hygieneBuilding.id, ai) };
+        c.prod = { kind: "bldg", id: hygieneBuilding.id, progress: 0, cost: effectiveProdCost("bldg", hygieneBuilding.id, ai, c) };
       } else if (wonder && (g.turn % 3 === 0)) {
-        c.prod = { kind: "bldg", id: wonder.id, progress: 0, cost: effectiveProdCost("bldg", wonder.id, ai) };
+        c.prod = { kind: "bldg", id: wonder.id, progress: 0, cost: effectiveProdCost("bldg", wonder.id, ai, c) };
       } else if (canRecruit) {
         const advanced = cid === "vandals" ? "vandal_raider" : ai.techs.includes("iron") ? aiDef.uniqueUnit : ai.techs.includes("bronze") ? "spearman" : "warrior";
         const uid = ai.gold >= 60 && up.total + 1 < income * 0.5 ? advanced : "warrior";
         c.prod = { kind: "unit", id: uid, progress: 0, cost: effectiveProdCost("unit", uid, ai) };
       } else if (!c.buildings.includes("granary") && ai.techs.includes("agriculture")) {
-        c.prod = { kind: "bldg", id: "granary", progress: 0, cost: effectiveProdCost("bldg", "granary", ai) };
+        c.prod = { kind: "bldg", id: "granary", progress: 0, cost: effectiveProdCost("bldg", "granary", ai, c) };
       } else if (c.pop >= 3 && g.cities.filter((x) => x.owner === cid).length < 4 && !g.units.some((x) => x.owner === cid && x.type === "settler") && !g.cities.some((x) => x.owner === cid && x.prod?.kind === "unit" && x.prod.id === "settler")) {
         c.prod = { kind: "unit", id: "settler", progress: 0, cost: Math.max(1, Math.round(30 * (ai.pace ?? NORMAL_PACE))) };
       } else {
@@ -4857,7 +5070,7 @@ export function runEndTurn(prev: GameState): GameState {
         const b = newOptions.length > 0 && (oldOptions.length === 0 || (g.turn + c.buildings.length) % 2 === 0)
           ? newOptions[(g.turn + c.q + c.r) % newOptions.length]
           : oldOptions[0];
-        if (b) c.prod = { kind: "bldg", id: b.id, progress: 0, cost: effectiveProdCost("bldg", b.id, ai) };
+        if (b) c.prod = { kind: "bldg", id: b.id, progress: 0, cost: effectiveProdCost("bldg", b.id, ai, c) };
         else {
           const projectId = !c.isCapital && cityLoyalty(c) < 70 ? "project_games" : aiNet <= 2 || ai.gold < 100 ? "project_fair" : ai.currentTech ? "project_science" : "project_drills";
           c.prod = { kind: "project", id: projectId, progress: 0, cost: projectCost(projectId, ai) };
@@ -4962,7 +5175,7 @@ export function runEndTurn(prev: GameState): GameState {
 
   // 3b. Barbarian camps spawn & patrol/attack
   const barbUnits = g.units.filter((u) => u.owner === "barbarian");
-  const barbCap = isInvasion(g) ? INVASION_BARB_CAP : darkTurn ? DARK_AGE_BARB_CAP : NORMAL_BARB_CAP;
+  const barbCap = scaledCount(isInvasion(g) ? INVASION_BARB_CAP : darkTurn ? DARK_AGE_BARB_CAP : NORMAL_BARB_CAP, 4);
   if (g.turn >= 3 && g.turn % 15 === 3 && barbUnits.length < barbCap) {
     const camps = g.tiles.filter((t) => t.poi === "barb_camp");
     for (let i = camps.length - 1; i > 0; i--) {
@@ -5133,6 +5346,9 @@ export function runEndTurn(prev: GameState): GameState {
       continue;
     }
     advancePlannedPath(g, u);
+  }
+  for (const u of g.units) {
+    if (u.exploring) advanceExploration(g, u);
   }
 
   // 4. Update alive flags & victory/defeat
@@ -5672,9 +5888,13 @@ function mayorCanBuild(g: GameState, city: City, b: BldgDef, civ: CivState): boo
   return true;
 }
 
+export function mayorManagesBuildings(city: City): boolean {
+  return !!city.mayor?.goals?.length && city.mayor.manageBuildings !== false;
+}
+
 export function chooseMayorProduction(g: GameState, city: City): void {
   const goals = city.mayor?.goals ?? [];
-  if (!goals.length || city.prod) return;
+  if (!goals.length || city.prod || city.mayor?.manageBuildings === false) return;
   const civ = g.civs[city.owner];
   const buildings = Object.values(BUILDINGS).filter((b) => mayorCanBuild(g, city, b, civ));
   buildings.sort((a, b) => mayorBuildingScore(b, goals, city) - mayorBuildingScore(a, goals, city));
@@ -5699,20 +5919,20 @@ export function chooseMayorProduction(g: GameState, city: City): void {
   }
   if (goals.includes("hygiene")) {
     const hy = buildings.find((b) => (b.hygiene ?? 0) > 0 && !b.wonder);
-    if (hy) { setProd("bldg", hy.id, effectiveProdCost("bldg", hy.id, civ)); return; }
+    if (hy) { setProd("bldg", hy.id, effectiveProdCost("bldg", hy.id, civ, city)); return; }
   }
   if (strained) {
     const fiscal = buildings.find((b) => !b.wonder && (b.gold ?? 0) > buildingUpkeep(b));
-    if (fiscal) { setProd("bldg", fiscal.id, effectiveProdCost("bldg", fiscal.id, civ)); return; }
+    if (fiscal) { setProd("bldg", fiscal.id, effectiveProdCost("bldg", fiscal.id, civ, city)); return; }
     setProd("project", "project_fair", projectCost("project_fair", civ));
     return;
   }
   if (goals.includes("growth") && !city.buildings.includes("granary") && civ.techs.includes("agriculture")) {
     const granary = BUILDINGS.granary;
-    if (granary && mayorCanBuild(g, city, granary, civ)) { setProd("bldg", "granary", effectiveProdCost("bldg", "granary", civ)); return; }
+    if (granary && mayorCanBuild(g, city, granary, civ)) { setProd("bldg", "granary", effectiveProdCost("bldg", "granary", civ, city)); return; }
   }
   const best = buildings[0];
-  if (best) { setProd("bldg", best.id, effectiveProdCost("bldg", best.id, civ)); return; }
+  if (best) { setProd("bldg", best.id, effectiveProdCost("bldg", best.id, civ, city)); return; }
   if (canRecruit && goals.includes("defense")) {
     setProd("unit", "warrior", effectiveProdCost("unit", "warrior", civ));
     return;
@@ -5730,13 +5950,31 @@ export function runMayors(g: GameState): void {
   }
 }
 
-export function appointMayor(prev: GameState, cityId: string, goals: MayorGoal[]): GameState {
+export function appointMayor(prev: GameState, cityId: string, goals: MayorGoal[], manageBuildings = true): GameState {
   const clean = goals.filter((x, i) => MAYOR_GOALS.includes(x) && goals.indexOf(x) === i).slice(0, 2);
   if (clean.length < 1) return prev;
-  return {
+  const g: GameState = {
     ...prev,
-    cities: prev.cities.map((c) => c.id === cityId && c.owner === prev.playerCiv ? { ...c, mayor: { goals: clean } } : c),
+    cities: prev.cities.map((c) => c.id === cityId && c.owner === prev.playerCiv ? { ...c, mayor: { goals: clean, manageBuildings } } : { ...c }),
+    log: [...prev.log],
   };
+  const city = g.cities.find((c) => c.id === cityId);
+  if (city && city.owner === g.playerCiv) {
+    assignMayorCitizens(g, city);
+    chooseMayorProduction(g, city);
+  }
+  return g;
+}
+
+export function setMayorBuildings(prev: GameState, cityId: string, manageBuildings: boolean): GameState {
+  const g: GameState = {
+    ...prev,
+    cities: prev.cities.map((c) => c.id === cityId && c.mayor ? { ...c, mayor: { ...c.mayor, manageBuildings } } : c),
+    log: [...prev.log],
+  };
+  const city = g.cities.find((c) => c.id === cityId);
+  if (city && manageBuildings) chooseMayorProduction(g, city);
+  return g;
 }
 
 export function dismissMayor(prev: GameState, cityId: string): GameState {
@@ -5852,7 +6090,7 @@ export function checkMeetingsForCiv(g: GameState, cid: CivId, fog: FogState[]): 
 
 export function initMultiplayerGame(
   players: { civ: CivId; name: string; founder?: FounderProfile }[],
-  options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string; speed?: GameSpeed }
+  options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string; speed?: GameSpeed; mapSize?: MapSize }
 ): { game: GameState; fogByCiv: Partial<Record<CivId, FogState[]>> } {
   const ordered = [...players].sort((a, b) => CIV_IDS.indexOf(a.civ) - CIV_IDS.indexOf(b.civ));
   const first = ordered[0];

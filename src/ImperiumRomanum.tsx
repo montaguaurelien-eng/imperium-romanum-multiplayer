@@ -12,6 +12,7 @@ import {
 } from "grok/canvas";
 import {
   MAP_W,
+  setMapDimensions,
   MAP_H,
   ATLANTIS,
   isAtlantis,
@@ -41,7 +42,7 @@ import {
   factionName,
   eraTechCount,
   getCivEra,
-  canResearch, techRequirements, effectiveTechCost, growthNeed, appointMayor, dismissMayor, gameSpeed,
+  canResearch, techRequirements, effectiveTechCost, growthNeed, appointMayor, dismissMayor, setMayorBuildings, startExploration, cancelExploration, gameSpeed,
   nextResearch,
   greatPersonText,
   grantGreatPerson,
@@ -692,12 +693,14 @@ export default function ImperiumRomanum() {
   const [lang, setLangState] = useState<Lang>(() => loadSavedLang());
   const setLang = useCallback((next: Lang) => { setLangState(next); saveLang(next); }, []);
   const [mapType, setMapType] = useState<MapType>("continents");
+  const [mapSizeChoice, setMapSizeChoice] = useState<"normal" | "small" | "tiny">("normal");
   const [gameSpeedChoice, setGameSpeedChoice] = useState<"normal" | "fast">("normal");
   const [mayorDraft, setMayorDraft] = useState<string[]>([]);
   const setupCiv = setup.civ;
   const [introStep, setIntroStep] = useState<number>(0);
   const [ruleTab, setRuleTab] = useState<"victory" | "cities" | "army" | "tech" | "trade" | "wonders" | "barbarians" | "atlantis" | "scores">("victory");
   const [game, setGame] = useState<GameState | null>(null);
+  if (game?.w && game?.h && (game.w !== MAP_W || game.h !== MAP_H)) setMapDimensions(game.w, game.h);
   const [selUnitId, setSelUnitId] = useState<string | null>(null);
   const [selCityId, setSelCityId] = useState<string | null>(null);
   const [citizenMode, setCitizenMode] = useState<boolean>(false);
@@ -1075,7 +1078,7 @@ export default function ImperiumRomanum() {
       return;
     }
     setMpError(null);
-    const room = createHotseatRoom(hsPlayers, mapType, gameSpeedChoice);
+    const room = createHotseatRoom(hsPlayers, mapType, gameSpeedChoice, mapSizeChoice);
     const firstCiv = activeCivOf(room)!;
     const firstPlayer = room.players.find((p) => p.civ === firstCiv)!;
     const view = projectForPlayer(room, firstPlayer)!;
@@ -1192,7 +1195,7 @@ export default function ImperiumRomanum() {
   }, []);
 
   const startGame = useCallback(() => {
-    const g = startFounderGame(setup, { mapType, speed: gameSpeedChoice });
+    const g = startFounderGame(setup, { mapType, speed: gameSpeedChoice, mapSize: mapSizeChoice });
     if (!g) return;
     setGame(g);
     setIntroStep(1);
@@ -2388,7 +2391,7 @@ export default function ImperiumRomanum() {
 
   const getPendingActions = (g: GameState) => {
     const civ = g.civs[g.playerCiv];
-    const idleUnits = g.units.filter((u) => u.owner === g.playerCiv && !u.fortified && !u.skipped && u.moves > 0 && !(u.plannedPath?.length && (u.pathTurn === g.turn || u.moves < u.maxMoves)));
+    const idleUnits = g.units.filter((u) => u.owner === g.playerCiv && !u.fortified && !u.skipped && !u.exploring && u.moves > 0 && !(u.plannedPath?.length && (u.pathTurn === g.turn || u.moves < u.maxMoves)));
     const idleCities = g.cities.filter((c) => c.owner === g.playerCiv && !c.prod);
     const needTech = !civ.currentTech && !!nextResearch(civ);
     return { idleUnits, idleCities, needTech };
@@ -2461,6 +2464,7 @@ export default function ImperiumRomanum() {
     if (mpLocked || !game || !selCity) return;
     if (selCity.owner !== game.playerCiv) return;
     if (kind === "project" && (!CITY_PROJECTS[id] || buyGold)) return;
+    if (buyGold && kind === "bldg" && BUILDINGS[id]?.wonder) return;
     const civ = game.civs[game.playerCiv];
     if (kind === "unit" && (id === "great_person" || id === "barb_warrior" || id === "barb_warlord" || id === "barb_raider")) return;
     if (kind === "unit" && id === "settler" && selCity.pop < 2) return;
@@ -2471,7 +2475,7 @@ export default function ImperiumRomanum() {
       if (b.wonder === "world" && ((b.era ?? 1) > getCivEra(civ) || game.worldWondersBuilt[id])) return;
       if (b.wonder === "national" && (b.era !== getCivEra(civ) || b.civ !== game.playerCiv || game.cities.some((c) => c.owner === game.playerCiv && c.buildings.includes(id)))) return;
     }
-    const cost = effectiveProdCost(kind, id, civ);
+    const cost = effectiveProdCost(kind, id, civ, selCity);
     const goldCost = cost * 3;
     if (buyGold && civ.gold < goldCost) return;
 
@@ -2595,7 +2599,7 @@ export default function ImperiumRomanum() {
           <div style={{ marginBottom: 14, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div style={{ minWidth: 0 }}>
               <div data-testid="version-badge" style={{ fontSize: 12, color: theme.text.secondary, letterSpacing: 1.1, textTransform: "uppercase" }}>
-                {lang === "en" ? "753 BC · Ancient 4X · v12.8" : "753 av. J.-C. · 4X Antique · v12.8"}
+                {lang === "en" ? "753 BC · Ancient 4X · v12.9" : "753 av. J.-C. · 4X Antique · v12.9"}
               </div>
               <h1 style={{ margin: "4px 0 0", fontSize: 26, fontWeight: 700 }}>Imperium Romanum</h1>
             </div>
@@ -2725,6 +2729,21 @@ export default function ImperiumRomanum() {
                       </button>
                     )}
                     
+                    <div style={{ marginBottom: 10 }} data-testid="hotseat-map-size">
+                      <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>{lang === "en" ? "🗺 Map size" : "🗺 Taille de carte"}</div>
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
+                        {([["normal", "Normale", "Normal", "80×52"], ["small", "Petite", "Small", "57×37"], ["tiny", "Très petite", "Tiny", "40×26"]] as const).map(([id, fr, en, dim]) => {
+                          const sel = mapSizeChoice === id;
+                          return (
+                            <button key={id} type="button" data-testid={"hotseat-map-size-" + id} onClick={() => setMapSizeChoice(id)}
+                              style={{ textAlign: "left", padding: "8px 6px", borderRadius: 8, cursor: "pointer", background: sel ? theme.bg.elevated : theme.bg.base, border: "2px solid " + (sel ? "#1d5f8a" : theme.border.default), color: theme.text.primary, fontSize: 12 }}>
+                              <div style={{ fontWeight: 700 }}>{lang === "en" ? en : fr}</div>
+                              <div style={{ fontSize: 11, color: theme.text.secondary }}>{dim}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                     <div style={{ marginBottom: 10 }} data-testid="hotseat-speed">
                       <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>{lang === "en" ? "⏳ Game speed" : "⏳ Vitesse de partie"}</div>
                       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
@@ -3037,6 +3056,25 @@ export default function ImperiumRomanum() {
                   </div>
                 )}
               </div>
+              <div style={card} data-testid="lobby-map-size">
+                <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>{lang === "en" ? "🗺 Map size" : "🗺 Taille de carte"}</div>
+                {mpRoom.isHost ? (
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
+                    {([["normal", "Normale", "Normal", "80×52"], ["small", "Petite", "Small", "57×37"], ["tiny", "Très petite", "Tiny", "40×26"]] as const).map(([id, fr, en, dim]) => {
+                      const sel = (mpRoom.mapSize ?? "normal") === id;
+                      return (
+                        <button key={id} type="button" data-testid={"lobby-map-size-" + id} onClick={() => { setMapSizeChoice(id); mpClientRef.current?.send({ type: "set_map_size", mapSize: id }); }}
+                          style={{ textAlign: "left", padding: "8px 6px", borderRadius: 8, cursor: "pointer", background: sel ? theme.bg.elevated : theme.bg.base, border: "2px solid " + (sel ? "#1d5f8a" : theme.border.default), color: theme.text.primary, fontSize: 12 }}>
+                          <div style={{ fontWeight: 700 }}>{lang === "en" ? en : fr}</div>
+                          <div style={{ fontSize: 11, color: theme.text.secondary }}>{dim}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div data-testid="lobby-map-size-readonly" style={{ fontSize: 13 }}>{(mpRoom.mapSize ?? "normal") === "tiny" ? (lang === "en" ? "Tiny" : "Très petite") : (mpRoom.mapSize ?? "normal") === "small" ? (lang === "en" ? "Small" : "Petite") : (lang === "en" ? "Normal" : "Normale")}</div>
+                )}
+              </div>
 
               
               <div style={{ ...card }} data-testid="lobby-speed">
@@ -3090,7 +3128,7 @@ export default function ImperiumRomanum() {
                   type="button"
                   data-testid="mp-start-btn"
                   disabled={mpRoom.players.length < 2}
-                  onClick={() => mpClientRef.current?.send({ type: "start_game", mapType: mpRoom.mapType ?? mapType, speed: mpRoom.speed ?? gameSpeedChoice })}
+                  onClick={() => mpClientRef.current?.send({ type: "start_game", mapType: mpRoom.mapType ?? mapType, speed: mpRoom.speed ?? gameSpeedChoice, mapSize: mpRoom.mapSize ?? mapSizeChoice })}
                   style={{ ...primary, background: mpRoom.players.length >= 2 ? "#157347" : theme.border.strong, opacity: mpRoom.players.length >= 2 ? 1 : 0.6, cursor: mpRoom.players.length >= 2 ? "pointer" : "not-allowed" }}
                 >
                   {mpRoom.players.length >= 2
@@ -3189,6 +3227,21 @@ export default function ImperiumRomanum() {
                         style={{ textAlign: "left", padding: "9px 10px", borderRadius: theme.radius.md, cursor: "pointer", background: sel ? theme.bg.elevated : theme.bg.base, border: "2px solid " + (sel ? activeCiv.color : theme.border.default), color: theme.text.primary, fontSize: 12 }}>
                         <div style={{ fontWeight: 700 }}>{tMapTypeLabel(lang, mt)}</div>
                         <div style={{ fontSize: 11, color: theme.text.secondary, marginTop: 2 }}>{t(lang, mt === "continents" ? "map_continents_desc" : "map_mediterranean_desc")}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div style={card} data-testid="map-size-selector">
+                <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>{lang === "en" ? "🗺 Map size" : "🗺 Taille de carte"}</div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
+                  {([["normal", "Normale", "Normal", "80×52"], ["small", "Petite", "Small", "57×37"], ["tiny", "Très petite", "Tiny", "40×26"]] as const).map(([id, fr, en, dim]) => {
+                    const sel = mapSizeChoice === id;
+                    return (
+                      <button key={id} type="button" data-testid={"map-size-" + id} onClick={() => setMapSizeChoice(id)}
+                        style={{ textAlign: "left", padding: "8px 6px", borderRadius: 8, cursor: "pointer", background: sel ? theme.bg.elevated : theme.bg.base, border: "2px solid " + (sel ? "#1d5f8a" : theme.border.default), color: theme.text.primary, fontSize: 12 }}>
+                        <div style={{ fontWeight: 700 }}>{lang === "en" ? en : fr}</div>
+                        <div style={{ fontSize: 11, color: theme.text.secondary }}>{dim}</div>
                       </button>
                     );
                   })}
@@ -3717,6 +3770,12 @@ export default function ImperiumRomanum() {
                     <button type="button" onClick={doFortifyUnit} style={compactBtn}>{t(lang, "fortify")}</button>
                   )}
                   {selUnit.fortified && <button type="button" onClick={doReactivateUnit} style={compactBtn}>▶ Réactiver</button>}
+                  {!selUnit.exploring && (
+                    <button type="button" data-testid="explore-btn" onClick={() => setGame((prev) => prev && selUnit ? startExploration(prev, selUnit.id) : prev)} style={compactBtn}>{lang === "en" ? "🧭 Explore" : "🧭 Explorer"}</button>
+                  )}
+                  {selUnit.exploring && (
+                    <button type="button" data-testid="stop-explore-btn" onClick={() => setGame((prev) => prev && selUnit ? cancelExploration(prev, selUnit.id) : prev)} style={compactBtn}>{lang === "en" ? "Stop exploring" : "Arrêter l'exploration"}</button>
+                  )}
                   {!selUnit.fortified && selUnit.moves > 0 && !selUnit.skipped && (
                     <button type="button" onClick={doSkipUnit} style={compactBtn}>{lang === "en" ? "⏭ Skip" : "⏭ Passer"}</button>
                   )}
@@ -3897,6 +3956,15 @@ export default function ImperiumRomanum() {
                     ) : (
                       <div>
                         <div data-testid="mayor-active">🎩 {lang === "en" ? "Mayor" : "Maire"} : {selCity.mayor.goals.map((goal) => (lang === "en" ? { growth: "Growth", production: "Production", science: "Science", gold: "Gold", defense: "Defense", hygiene: "Hygiene & loyalty" } : { growth: "Croissance", production: "Production", science: "Science", gold: "Or", defense: "Défense", hygiene: "Hygiène & loyauté" })[goal]).join(", ")}</div>
+                        <label data-testid="mayor-manage-buildings" style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6, fontWeight: 600 }}>
+                          <input type="checkbox" checked={selCity.mayor.manageBuildings !== false} onChange={(e) => setGame((prev) => prev ? setMayorBuildings(prev, selCity.id, e.target.checked) : prev)} />
+                          {lang === "en" ? "🏗 The mayor manages construction" : "🏗 Le maire gère les constructions"}
+                        </label>
+                        <div data-testid="mayor-building" style={{ marginTop: 4 }}>
+                          {selCity.prod
+                            ? (lang === "en" ? "Building: " : "En construction : ") + (selCity.prod.kind === "bldg" ? (BUILDINGS[selCity.prod.id]?.name ?? selCity.prod.id) : selCity.prod.kind === "unit" ? (UNITS[selCity.prod.id]?.name ?? selCity.prod.id) : selCity.prod.id)
+                            : (lang === "en" ? "No construction" : "Aucune construction")}
+                        </div>
                         <button type="button" data-testid="dismiss-mayor-btn" onClick={() => { setMayorDraft([]); setGame((prev) => prev ? dismissMayor(prev, selCity.id) : prev); }} style={{ ...compactBtn, marginTop: 6, fontWeight: 700 }}>
                           {lang === "en" ? "Take back control" : "Reprendre la main"}
                         </button>
@@ -3908,7 +3976,7 @@ export default function ImperiumRomanum() {
                 <div data-testid="city-loyalty" style={{ fontSize: 12, marginBottom: 5, fontWeight: 600, color: !selCity.isCapital && !hasFortifiedGarrison(game, selCity) ? theme.text.warning : theme.text.success }}>
                   {selCity.catastrophe && <div data-testid="city-catastrophe" style={{ color: theme.text.danger }}>⚠ {CATASTROPHE_MAP[selCity.catastrophe.id]?.title ?? "Catastrophe"} : {[selCity.catastrophe.food ? "-" + selCity.catastrophe.food + " Nourr" : "", selCity.catastrophe.prod ? "-" + selCity.catastrophe.prod + " Prod" : "", selCity.catastrophe.gold ? "-" + selCity.catastrophe.gold + " Or" : ""].filter(Boolean).join(", ")} · encore {selCity.catastrophe.remaining} tour(s)</div>}
                   {cityLoyaltyText(game, selCity)}
-                  <span style={{ fontWeight: 400, color: theme.text.secondary }}> · Entretien des bâtiments : -{cityBuildingUpkeep(selCity)} Or/t</span>
+                  <span style={{ fontWeight: 400, color: theme.text.secondary }}> · Entretien des bâtiments : -{cityBuildingUpkeep(selCity, game)} Or/t</span>
                 </div>
                 <div style={{ fontSize: 12, marginBottom: 6, color: penalty > 0 ? theme.text.danger : theme.text.primary }}>
                   <strong>🧼 Hygiène : {hygiene} / Pop {selCity.pop}</strong>
@@ -3981,7 +4049,7 @@ export default function ImperiumRomanum() {
                       })
                       .sort((a, b) => Number(!!buildingRequirementIssue(selCity, a, game.tiles, pCiv)) - Number(!!buildingRequirementIssue(selCity, b, game.tiles, pCiv)))
                       .map((b) => {
-                        const cost = effectiveProdCost("bldg", b.id, pCiv);
+                        const cost = effectiveProdCost("bldg", b.id, pCiv, selCity);
                         const marble = selCity.buildings.includes("marble_workshop") ? 1.25 : 1;
                         const turns = Math.max(1, Math.ceil(cost / Math.max(1, y.prod * marble)));
                         const discounted = pCiv.firstTechDiscounts.includes(b.id);
@@ -4003,7 +4071,7 @@ export default function ImperiumRomanum() {
                             </div>
                             <div style={{ display: "flex", gap: 4 }}>
                               <button type="button" disabled={!!issue} onClick={() => setCityProd("bldg", b.id, false)} style={compactBtn}>⚙ {cost} Prod · {turns}t (+{Math.round((buildingCostFactor(pCiv) - 1) * 100)} %)</button>
-                              <button type="button" disabled={!!issue || pCiv.gold < cost * 3} onClick={() => setCityProd("bldg", b.id, true)} style={btnStyle()}>🪙 {cost * 3}</button>
+                              {b.wonder ? <button type="button" data-testid="wonder-buy-disabled" disabled title={lang === "en" ? "Wonders cannot be bought with gold" : "Les merveilles ne peuvent pas être achetées avec de l'or"} style={{ ...btnStyle(), opacity: 0.55 }}>🪙 —</button> : <button type="button" disabled={!!issue || pCiv.gold < cost * 3} onClick={() => setCityProd("bldg", b.id, true)} style={btnStyle()}>🪙 {cost * 3}</button>}
                             </div>
                           </div>
                         );
@@ -4532,7 +4600,7 @@ export default function ImperiumRomanum() {
                         ) : <strong style={{ color: theme.text.warning }}>Production : Aucune</strong>}
                       </div>
                       <div style={{ marginTop: 5 }}>🌾 +{y.food} · ⚒ +{y.prod} · 🪙 +{y.gold} · 🔬 +{y.sci}</div>
-                      <div style={{ marginTop: 3, color: theme.text.secondary }}>Entretien des bâtiments : -{cityBuildingUpkeep(c)} Or/t</div>
+                      <div style={{ marginTop: 3, color: theme.text.secondary }}>Entretien des bâtiments : -{cityBuildingUpkeep(c, game)} Or/t</div>
                     </div>
                   );
                 })}
