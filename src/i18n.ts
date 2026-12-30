@@ -915,7 +915,7 @@ export function tRuleParagraphs(lang: Lang, tab: string, frParagraphs: string[])
     case "victory":
       return [
         "All five victory conditions are checked at the end of every turn. The first one you complete grants victory. You lose if you have neither a city nor a Settler left.",
-        "🌑 Dark Age: once per era, a 10-turn global crisis erupts. Barbarian hordes surge (up to 100 Barbarians) and city growth is halved for all civilizations.",
+        "🌑 Dark Age: once per era, a 10-turn global crisis erupts. City growth is halved for all civilizations. From Era 2 onward, a Dark Age no longer brings Barbarians back.",
         "🔥 Barbarian Invasions: once during Era 4, elite barbarian hordes (Warlords & Steppe Raiders, up to 120 units) invade the map for 20 turns. Captured cities join the Vandal Kingdom.",
       ];
     case "cities":
@@ -955,7 +955,7 @@ export function tRuleParagraphs(lang: Lang, tab: string, frParagraphs: string[])
     case "barbarians":
       return [
         "The map starts with 39 barbarian camps and 85 Ancient Ruins (including 3 on Atlantis). Exploring a ruin grants: Regional Map (30%, reveals 6 tiles), small Gold cache (23.3%), Science points (23.3%), or +5 XP (23.3%, attack tiers at 10/30/100 XP). Destroying a camp grants 35 Gold and +5 XP.",
-        "Dark Age (10 turns, once per era): Barbarian hordes surge and city growth is halved.",
+        "Era 1: Barbarians are very present and harass every civilization, with the aggression of the old Dark Age hordes, after a short grace period. They capture unescorted Settlers and Workers (no military unit on their tile or next to it). When the first civilization enters Era 2, the barbarian tribes disperse: units and camps vanish. Dark Age (10 turns, once per era): city growth is halved; from Era 2 it no longer brings Barbarians back.",
         "Barbarian Invasions (20 turns, Era 4): Elite Warlords and Steppe Raiders invade the map. Cities captured by Barbarians form the Vandal Kingdom.",
       ];
     case "scores":
@@ -966,7 +966,7 @@ export function tRuleParagraphs(lang: Lang, tab: string, frParagraphs: string[])
       ];
     case "atlantis":
       return [
-        "Atlantis is a 4-tile island in the western ocean: 3 Ancient Ruins and 1 Sanctuary.",
+        "Atlantis is a 6-tile island in the deep ocean. Every tile holds a strong resource (Wheat, Gold, Marble, Iron, Vineyard, Horses) and +2 Food, +2 Production, +2 Gold and +1 Science. It keeps 3 Ancient Ruins and 1 Sanctuary.",
         "Coastal Sailing lets land units embark on coast tiles; Shipbuilding or Navigation unlocks deep ocean.",
         "The Sanctuary recruits Atlas of Atlantis (+4 Prod, +4 Gold, +4 Science, +4 Hygiene in a city, or merge into an army). An adjacent Galley can explore Atlantis from the sea.",
         "Grow your Atlantis city to 30 Population to achieve the Atlantis Victory!",

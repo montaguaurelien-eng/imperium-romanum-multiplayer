@@ -9,6 +9,7 @@ import {
   idx,
   inBounds,
   neighbors,
+  atlantisCluster,
   seededRand,
   type CivId,
   type TerrainId,
@@ -237,19 +238,21 @@ function nearbyLand(tiles: Tile[], q: number, r: number, radius: number, atl: Se
 function placeAtlantis(tiles: Tile[], rng: () => number, prefer: Pt[]): [number, number][] {
   const candidates: Pt[] = [];
   for (let r = 2; r < MAP_H - 3; r++) {
-    for (let q = 2; q < MAP_W - 3; q++) {
-      const block: Pt[] = [[q, r], [q + 1, r], [q, r + 1], [q + 1, r + 1]];
+    for (let q = 2; q < MAP_W - 4; q++) {
+      const block: Pt[] = atlantisCluster(q, r);
+      if (q + 2 >= MAP_W - 1 || r + 1 >= MAP_H - 1) continue;
       let ok = true;
       for (const [bq, br] of block) {
         if (tiles[idx(bq, br)].terrain !== "ocean") { ok = false; break; }
       }
       if (!ok) continue;
-      for (let rr = r - 2; rr <= r + 3 && ok; rr++) {
-        for (let qq = q - 2; qq <= q + 3 && ok; qq++) {
+      for (let rr = r - 3; rr <= r + 4 && ok; rr++) {
+        for (let qq = q - 3; qq <= q + 5 && ok; qq++) {
           if (!inBounds(qq, rr)) continue;
           const t = tiles[idx(qq, rr)];
-          if (!TERRAINS[t.terrain].water && hexDist(qq, rr, q, r) <= 3) ok = false;
-          if (t.terrain === "coast" && Math.min(hexDist(qq, rr, q, r), hexDist(qq, rr, q + 1, r), hexDist(qq, rr, q, r + 1), hexDist(qq, rr, q + 1, r + 1)) <= 2) ok = false;
+          const d = Math.min(...block.map(([bq, br]) => hexDist(qq, rr, bq, br)));
+          if (!TERRAINS[t.terrain].water && d <= 3) ok = false;
+          if (t.terrain === "coast" && d <= 2) ok = false;
         }
       }
       if (ok) candidates.push([q, r]);
@@ -272,11 +275,11 @@ function placeAtlantis(tiles: Tile[], rng: () => number, prefer: Pt[]): [number,
       }
     }
   }
-  const atlantis: [number, number][] = [[chosen[0], chosen[1]], [chosen[0] + 1, chosen[1]], [chosen[0], chosen[1] + 1], [chosen[0] + 1, chosen[1] + 1]];
+  const atlantis: [number, number][] = atlantisCluster(chosen[0], chosen[1]);
   atlantis.forEach(([q, r], k) => {
     const t = tiles[idx(q, r)];
     t.terrain = "plains";
-    t.poi = k === 3 ? "atlantis" : "ruin";
+    t.poi = k === atlantis.length - 1 ? "atlantis" : k < 3 ? "ruin" : undefined;
   });
   return atlantis;
 }

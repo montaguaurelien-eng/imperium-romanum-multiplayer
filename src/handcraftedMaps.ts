@@ -9,6 +9,7 @@ import {
   idx,
   inBounds,
   neighbors,
+  atlantisCluster,
   type CivId,
   type TerrainId,
   type Tile,
@@ -794,12 +795,7 @@ export function generateHandcraftedMap(presetId?: string, inputSeed?: number): H
   }
 
   const [aq, ar] = preset.atlantisOrigin;
-  const atlantisTiles: [number, number][] = [
-    [aq, ar],
-    [aq + 1, ar],
-    [aq, ar + 1],
-    [aq + 1, ar + 1],
-  ];
+  const atlantisTiles: [number, number][] = atlantisCluster(Math.min(aq, MAP_W - 4), ar);
   const isAtl = (q: number, r: number) => atlantisTiles.some(([a, b]) => a === q && b === r);
   const distToAtl = (q: number, r: number) => Math.min(...atlantisTiles.map(([a, b]) => hexDist(q, r, a, b)));
 
@@ -999,7 +995,7 @@ export function generateHandcraftedMap(presetId?: string, inputSeed?: number): H
   }
 
   // Atlantis POIs: 3 ruins + 1 Atlantis Great Person tile
-  atlantisTiles.forEach(([q, r], k) => { tiles[idx(q, r)].poi = k === 3 ? "atlantis" : "ruin"; });
+  atlantisTiles.forEach(([q, r], k) => { tiles[idx(q, r)].poi = k === atlantisTiles.length - 1 ? "atlantis" : k < 3 ? "ruin" : undefined; });
 
   const farFromSpawns = (q: number, r: number, minD = 4): boolean =>
     CIV_IDS.every((cid) => hexDist(q, r, starts[cid][0], starts[cid][1]) >= minD);

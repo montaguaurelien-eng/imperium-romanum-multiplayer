@@ -95,10 +95,10 @@ test("reduced maps keep topology, atlantis and six starts", () => {
       assert.equal(g.h, dims[size][1]);
       assert.equal(g.tiles.length, g.w * g.h);
       assert.equal(g.fog.length, g.tiles.length);
-      assert.equal((g.atlantisTiles ?? []).length, 4);
+      assert.equal((g.atlantisTiles ?? []).length, 6);
       const comps = landComps(g);
       assert.ok(comps[0].length > 40 && comps[1].length > 40, id + " " + size);
-      assert.equal(comps[2].length, 4, "atlantis island " + id + " " + size);
+      assert.equal(comps[2].length, 6, "atlantis island " + id + " " + size);
       assert.ok(coastConnects(g), "strait " + id + " " + size);
       const starts = g.units.filter((u) => u.type === "settler");
       assert.equal(starts.length, 6);
@@ -110,7 +110,7 @@ test("reduced maps keep topology, atlantis and six starts", () => {
     }
     const med = initGame("rome", "caesar", undefined, { mapType: "mediterranean", mapSeed: 4, mapSize: size });
     assert.equal(med.w, dims[size][0]);
-    assert.equal((med.atlantisTiles ?? []).length, 4);
+    assert.equal((med.atlantisTiles ?? []).length, 6);
     assert.equal(med.units.filter((u) => u.type === "settler").length, 6);
   }
 });

@@ -95,9 +95,9 @@ for (const kind of KINDS) {
         assert.ok(g.tiles.some((t) => t.terrain === "river_valley" || t.river), "rivers missing");
 
         const atl = E.getAtlantisTiles(g);
-        assert.equal(atl.length, 4);
+        assert.equal(atl.length, 6);
         const pois = atl.map(([q, r]) => g.tiles[r * g.w + q].poi).sort();
-        assert.deepEqual(pois, ["atlantis", "ruin", "ruin", "ruin"]);
+        assert.deepEqual(pois, ["atlantis", "ruin", "ruin", "ruin", undefined, undefined]);
         const atlSet = new Set(atl.map(([q, r]) => r * g.w + q));
         for (const [q, r] of atl) {
           assert.equal(isWater(g.tiles[r * g.w + q]), false);

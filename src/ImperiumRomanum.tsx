@@ -2732,7 +2732,7 @@ export default function ImperiumRomanum() {
           <div style={{ marginBottom: 14, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div style={{ minWidth: 0 }}>
               <div data-testid="version-badge" style={{ fontSize: 12, color: theme.text.secondary, letterSpacing: 1.1, textTransform: "uppercase" }}>
-                {lang === "en" ? "753 BC · Ancient 4X · v12.13" : "753 av. J.-C. · 4X Antique · v12.13"}
+                {lang === "en" ? "753 BC · Ancient 4X · v12.14" : "753 av. J.-C. · 4X Antique · v12.14"}
               </div>
               <h1 style={{ margin: "4px 0 0", fontSize: 26, fontWeight: 700 }}>Imperium Romanum</h1>
             </div>
@@ -3781,7 +3781,7 @@ export default function ImperiumRomanum() {
 
         {/* DARK AGE INDICATOR */}
         {isDarkAge(game) && (
-          <div data-testid="dark-age-indicator" title="Âge sombre : hordes de barbares plus fréquentes et croissance de toutes les villes divisée par 2" style={{ position: "absolute", top: 124, right: 10, zIndex: 13, pointerEvents: "none", padding: "4px 9px", borderRadius: 99, background: "#29243D", color: "#FFF", fontSize: 11, fontWeight: 700, whiteSpace: "nowrap", boxShadow: "0 1px 4px rgba(0,0,0,0.25)" }}>
+          <div data-testid="dark-age-indicator" title="Âge sombre : croissance de toutes les villes divisée par 2" style={{ position: "absolute", top: 124, right: 10, zIndex: 13, pointerEvents: "none", padding: "4px 9px", borderRadius: 99, background: "#29243D", color: "#FFF", fontSize: 11, fontWeight: 700, whiteSpace: "nowrap", boxShadow: "0 1px 4px rgba(0,0,0,0.25)" }}>
             🌑 {lang === "en" ? "Dark Age" : "Âge sombre"} ({game.darkAge!.remaining}t)
           </div>
         )}
@@ -5169,14 +5169,14 @@ export default function ImperiumRomanum() {
                 <h2 style={{ margin: "0 0 10px" }}>{lang === "en" ? "🌑 Dark Age Begins" : "🌑 Début de l'Âge sombre"}</h2>
                 <p style={{ margin: "0 0 10px" }}>Un Âge sombre s'abat sur le monde entier pendant <strong>10 tours</strong> ({tEra(lang, game.darkAge.notice.era)}).</p>
                 <ul style={{ margin: "0 0 16px", paddingLeft: 20, lineHeight: 1.5 }}>
-                  <li>⚔ <strong>Une cinquantaine de guerriers barbares</strong> viennent d'apparaître partout sur la carte, et d'autres hordes arriveront fréquemment. Fortifiez vos unités et défendez vos villes.</li>
+                  <li>⚔ <strong>Croissance ralentie.</strong> À partir de l'Ère 2, un Âge sombre ne fait plus revenir les Barbares.</li>
                   <li>🌾 La <strong>croissance de toutes les villes est divisée par 2</strong>.</li>
                 </ul>
               </>
             ) : (
               <>
                 <h2 style={{ margin: "0 0 10px" }}>☀ Fin de l'Âge sombre</h2>
-                <p style={{ margin: "0 0 16px", lineHeight: 1.5 }}>Les 10 tours d'Âge sombre sont terminés. Le monde revient à la normale : toutes les villes retrouvent leur <strong>croissance habituelle</strong> et les Barbares apparaissent de nouveau à leur rythme habituel. Les Barbares déjà présents restent sur la carte.</p>
+                <p style={{ margin: "0 0 16px", lineHeight: 1.5 }}>Les 10 tours d'Âge sombre sont terminés. Le monde revient à la normale : toutes les villes retrouvent leur <strong>croissance habituelle</strong> et les Barbares ne reviennent pas avant les Invasions de l'Ère 4, sauf pendant l'Ère 1.</p>
               </>
             )}
             <button type="button" onClick={() => setGame((p) => p && p.darkAge ? { ...p, darkAge: { ...p.darkAge, notice: null } } : p)} style={{ ...btnStyle(true), width: "100%", minHeight: 42 }}>{lang === "en" ? "Continue" : "Continuer"}</button>

@@ -41,7 +41,7 @@ export interface FusionRecord { id: string; owner: CivId; kind: "city" | "army";
 
 export interface Tile {
   q: number; r: number; terrain: TerrainId; river?: boolean;
-  res?: ResId; imp?: ImpId; road?: boolean; poi?: "ruin" | "wreck" | "barb_camp" | "atlantis";
+  res?: ResId; atlantis?: boolean; imp?: ImpId; road?: boolean; poi?: "ruin" | "wreck" | "barb_camp" | "atlantis";
   owner?: CivId; cityId?: string; naturalWonder?: NaturalWonderId;
 }
 export interface Unit {
@@ -134,6 +134,7 @@ export interface GameState {
   history?: GameHistory;
   /** Vitesse de partie. Absent = Normal (anciennes sauvegardes). */
   speed?: GameSpeed;
+  barbariansDispersed?: boolean;
   /** Notification d'extension culturelle des frontières du joueur. */
   borderNotice?: string | null;
   borderNoticeEn?: string | null;
@@ -164,7 +165,24 @@ export function mapAreaScale(): number {
 export function scaledCount(n: number, min = 1): number {
   return Math.max(min, Math.round(n * mapAreaScale()));
 }
-export const ATLANTIS: [number, number][] = [[2,31],[3,31],[2,32],[3,32]];
+export const ATLANTIS: [number, number][] = [[2,31],[3,31],[4,31],[2,32],[3,32],[4,32]];
+/** Île de l'Atlantide : 6 cases terrestres (3 × 2) à partir de son origine. */
+export function atlantisCluster(q: number, r: number): [number, number][] {
+  return [[q, r], [q + 1, r], [q + 2, r], [q, r + 1], [q + 1, r + 1], [q + 2, r + 1]];
+}
+export const ATLANTIS_RESOURCES: ResId[] = ["wheat", "gold_ore", "marble", "iron", "wine", "horses"];
+export const ATLANTIS_BONUS: [number, number, number, number] = [2, 2, 2, 1];
+/** Chaque case de l'Atlantide reçoit une ressource forte. Les ruines et le sanctuaire restent en place. */
+export function enrichAtlantis(g: { tiles: Tile[]; w: number; atlantisTiles?: [number, number][] }): void {
+  const tiles = getAtlantisTiles(g);
+  tiles.forEach(([q, r], k) => {
+    const t = g.tiles[r * g.w + q];
+    if (!t) return;
+    t.atlantis = true;
+    if (TERRAINS[t.terrain].water || TERRAINS[t.terrain].impassable) t.terrain = k % 3 === 1 ? "hills" : k % 3 === 2 ? "forest" : "plains";
+    t.res = ATLANTIS_RESOURCES[k % ATLANTIS_RESOURCES.length];
+  });
+}
 export const getAtlantisTiles = (g?: { atlantisTiles?: [number, number][] } | null): [number, number][] => (g?.atlantisTiles && g.atlantisTiles.length > 0 ? g.atlantisTiles : ATLANTIS);
 export const isAtlantis = (q: number, r: number, g?: { atlantisTiles?: [number, number][] } | null): boolean => getAtlantisTiles(g).some(([a, b]) => a === q && b === r);
 export const HEX_R = 26;
@@ -661,7 +679,7 @@ export function generateMap(seed = 753): Tile[] {
     } else if (t.terrain === "forest" && v < 0.09) t.res = "timber";
   }
 
-  atl.forEach(([q, r]: [number, number], k: number) => { tiles[idx(q, r)].poi = k === 3 ? "atlantis" : "ruin"; });
+  atl.forEach(([q, r]: [number, number], k: number) => { tiles[idx(q, r)].poi = k === atl.length - 1 ? "atlantis" : k < 3 ? "ruin" : undefined; });
   const farFromSpawns = (q: number, r: number, minD = 4): boolean =>
     CIV_IDS.every((cid) => { const s = medStart(cid); return hexDist(q, r, s[0], s[1]) >= minD; });
   const place = (cands: Tile[], count: number, kind: "ruin" | "wreck" | "barb_camp") => {
@@ -1147,6 +1165,7 @@ export function tileYields(tile: Tile, civState?: CivState): [number, number, nu
     const bonus = tile.imp === r.imp ? r.full : r.raw;
     f += bonus[0]; p += bonus[1]; g += bonus[2]; s += bonus[3];
   }
+  if (tile.atlantis) { f += ATLANTIS_BONUS[0]; p += ATLANTIS_BONUS[1]; g += ATLANTIS_BONUS[2]; s += ATLANTIS_BONUS[3]; }
   return [f, p, g, s];
 }
 
@@ -2563,7 +2582,14 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
       const sx = (MAP_W - 1) / 79, sy = (MAP_H - 1) / 51;
       const q = Math.max(1, Math.min(MAP_W - 3, Math.round(2 * sx)));
       const r = Math.max(1, Math.min(MAP_H - 3, Math.round(31 * sy)));
-      atlantisTiles = [[q, r], [q + 1, r], [q, r + 1], [q + 1, r + 1]];
+      atlantisTiles = atlantisCluster(Math.min(q, MAP_W - 4), r);
+      for (const [aq, ar] of atlantisTiles) {
+        const t = tiles[ar * MAP_W + aq];
+        if (t) { t.terrain = "plains"; delete t.res; }
+      }
+      for (const t of tiles) {
+        if (t.terrain === "coast" && atlantisTiles.some(([aq, ar]) => hexDist(aq, ar, t.q, t.r) <= 1)) t.terrain = "ocean";
+      }
     }
     starts = Object.fromEntries(ALL_CIVS.map((c) => {
       if (c === "vandals") return [c, CIVS[c].start];
@@ -2616,6 +2642,7 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
   g.fog = recomputeFog(g);
   discoverNaturalWonders(g);
   applyGameSpeed(g, options?.speed === "fast" ? "fast" : "normal");
+  enrichAtlantis(g);
   return g;
 }
 
@@ -3407,7 +3434,7 @@ export function checkVictory(g: GameState): void {
 }
 
 
-export const DARK_AGE_RULE = "🌑 Âge sombre : une fois par ère (4 ères), à un moment aléatoire selon l'ère la plus avancée du monde, un Âge sombre touche toutes les civilisations pendant 10 tours. Il ne commence jamais avant le tour 12. Dès son déclenchement, une cinquantaine de guerriers barbares (50 si assez de cases sont libres) apparaissent partout sur la carte. Pendant cette période, 3 guerriers supplémentaires apparaissent tous les 2 tours, dans la limite de 100 Barbares et la croissance de toutes les villes est divisée par 2. L'indicateur 🌑 affiche les tours restants. À la fin, tout revient à la normale.";
+export const DARK_AGE_RULE = "🌑 Âge sombre : une fois par ère (4 ères), à un moment aléatoire selon l'ère la plus avancée du monde, un Âge sombre touche toutes les civilisations pendant 10 tours. Il ne commence jamais avant le tour 12. Pendant cette période, la croissance de toutes les villes est divisée par 2. Pendant l'Ère 1, les hordes de l'Âge sombre s'ajoutent aux Barbares déjà nombreux ; à partir de l'Ère 2, un Âge sombre ne fait plus revenir les Barbares. L'indicateur 🌑 affiche les tours restants. À la fin, tout revient à la normale.";
 
 export type RuleTab = "victory" | "cities" | "army" | "tech" | "trade" | "wonders" | "barbarians" | "atlantis" | "scores";
 export const RULE_TABS: [RuleTab, string][] = [
@@ -3430,6 +3457,7 @@ export function ruleParagraphs(tab: RuleTab): string[] {
         "Sélectionnez un Colon et fondez une ville sur une terre libre. Une nouvelle ville doit être à au moins 3 cases de toute autre ville et ne peut pas être fondée sur le territoire d'une autre civilisation. Recruter un Colon coûte 1 point de population ; la ville doit avoir au moins 2 habitants.",
         "Une ville nouvellement fondée ne contrôle que son centre et le premier anneau (7 cases). La culture étend ensuite les frontières : 1 Culture/tour, +1 pour la capitale, plus les bâtiments culturels (Monument +2, Temple +2, Amphithéâtre +3, Bibliothèque +1…), +3 par merveille mondiale, +1 par merveille nationale et +1 par merveille naturelle exploitée. La case suivante coûte 8 + 3 × n^1,15 Culture (n = cases déjà acquises), moitié moins en vitesse Rapide. Vous pouvez aussi acheter une case libre adjacente avec de l'Or dans l'onglet Citoyens ou sur la carte : 15 + 5 × cases acquises + 10 × (anneau − 1) Or, moitié moins en Rapide. Les cases d'une autre ville ne sont jamais prises. Chaque ville peut exploiter jusqu'à 36 cases, dans un rayon de 3 cases autour de son centre. Chaque citoyen travaille une case ; les citoyens sans case deviennent des spécialistes et apportent chacun +1 Or et +1 Science. Si les zones de plusieurs villes se chevauchent, chaque case appartient à une seule ville : la première qui l'a acquise la conserve, sauf conquête de cette ville.",
         "La nourriture excédentaire fait grandir la ville. Il faut 12 + 7 × population points de nourriture pour gagner un habitant. Les Ouvriers construisent fermes, mines, routes et autres aménagements.",
+        "Ère 1 : les Barbares sont très présents et harcèlent toutes les civilisations, avec l'agressivité des anciennes hordes d'Âge sombre, après un court répit au début. Ils capturent les Colons et les Ouvriers non escortés (aucun soldat sur leur case ni à côté). Dès que la première civilisation entre dans l'Ère 2, les tribus barbares se dispersent : unités et campements disparaissent. Ils ne reviennent que lors des Invasions Barbares de l'Ère 4.",
         DARK_AGE_RULE,
         "L'Hygiène de base est de 5. Sans bâtiment d'Hygiène, une ville de 5 habitants ou moins grandit normalement. Avec 6 habitants, la croissance est réduite de 25 % ; avec 7, de 50 % ; avec 8, de 75 %. À partir de 9 habitants, la croissance est totalement bloquée (-100 %) jusqu'à ce que l'Hygiène augmente. Chaque point d'Hygiène supplémentaire décale ces seuils d'un habitant.",
         "Bâtiments d'Hygiène communs à toutes les civilisations : au moins +4 d'Hygiène par ère, hors Merveilles et Personnages illustres.",
@@ -3501,10 +3529,10 @@ export function ruleParagraphs(tab: RuleTab): string[] {
       ];
     case "atlantis":
       return [
-        "L'Atlantide est une île de 4 cases à l'ouest de la carte. Trois cases abritent des ruines et la quatrième un sanctuaire.",
+        "L'Atlantide est une île de 6 cases terrestres en océan profond. Chaque case porte une ressource forte (Blé, Or, Marbre, Fer, Vignoble, Chevaux) et +2 Nourriture, +2 Production, +2 Or et +1 Science. L'île conserve 3 ruines et 1 sanctuaire.",
         "La Navigation côtière permet aux unités terrestres de s'embarquer en mer côtière. La Construction navale ou la Haute mer permet de traverser la haute mer.",
         "Les ruines donnent des récompenses. Le sanctuaire recrute Atlas d'Atlantide, un Personnage illustre qui apporte +4 Production, +4 Or, +4 Science et +4 Hygiène à une ville, ou peut rejoindre une armée. Une Galère adjacente peut explorer ces lieux depuis la mer.",
-        "Un Colon embarqué peut débarquer sur n'importe laquelle des 4 cases et y fonder une ville, même si la ruine ou le sanctuaire a déjà été ramassé. L'île est trop petite pour accueillir une deuxième ville.",
+        "Un Colon embarqué peut débarquer sur n'importe laquelle des 6 cases et y fonder une ville, même si la ruine ou le sanctuaire a déjà été ramassé. L'île est trop petite pour accueillir une deuxième ville.",
         "Faites atteindre 30 habitants à votre ville d'Atlantide pour remporter la victoire de l'Atlantide. Construisez suffisamment de bâtiments d'Hygiène pour soutenir sa croissance."
       ];
     case "scores":
@@ -4928,6 +4956,95 @@ export function spawnDarkAgeInvasion(g: GameState): number {
   return spawned;
 }
 
+
+/** Anciennes sauvegardes : l'Atlantide passe à 6 cases si les cases voisines sont libres, et reçoit ses ressources. */
+export function migrateAtlantis(g: GameState): void {
+  let tiles = getAtlantisTiles(g);
+  if (tiles.length < 6) {
+    const origin = tiles.reduce((best, t) => (t[1] < best[1] || (t[1] === best[1] && t[0] < best[0]) ? t : best), tiles[0]);
+    if (origin) {
+      const want = atlantisCluster(origin[0], origin[1]);
+      const next = [...tiles];
+      for (const [q, r] of want) {
+        if (next.length >= 6) break;
+        if (next.some(([a, b]) => a === q && b === r)) continue;
+        if (q < 0 || r < 0 || q >= g.w || r >= g.h) continue;
+        const t = g.tiles[r * g.w + q];
+        if (!t || t.cityId || t.owner || g.cities.some((c) => c.q === q && c.r === r)) continue;
+        if (!TERRAINS[t.terrain].water) continue;
+        t.terrain = "plains";
+        next.push([q, r]);
+      }
+      g.atlantisTiles = next;
+      tiles = next;
+    }
+  }
+  enrichAtlantis(g);
+}
+
+export function worldEra(g: GameState): number {
+  let era = 1;
+  for (const cid of ALL_CIVS) if (g.civs[cid]?.alive) era = Math.max(era, getCivEra(g.civs[cid]));
+  return era;
+}
+
+/** Les Barbares sont actifs pendant l'ère 1, puis seulement pendant les Invasions de fin de partie. */
+export function barbariansActive(g: GameState): boolean {
+  return worldEra(g) < 2 || isInvasion(g);
+}
+
+function barbarianGrace(g: GameState): number {
+  return turnSpan(g, 6);
+}
+
+function disperseBarbarians(g: GameState): void {
+  const before = g.units.filter((u) => u.owner === "barbarian" && !u.rebelFrom).length;
+  g.units = g.units.filter((u) => u.owner !== "barbarian" || !!u.rebelFrom);
+  let camps = 0;
+  for (const t of g.tiles) if (t.poi === "barb_camp") { t.poi = undefined; camps++; }
+  if ((before > 0 || camps > 0) && !g.barbariansDispersed) {
+    g.barbariansDispersed = true;
+    g.borderNotice = "🏴 Les tribus barbares se dispersent.";
+    g.borderNoticeEn = "🏴 The barbarian tribes disperse.";
+    g.log.unshift("🏴 Les tribus barbares se dispersent.");
+  }
+}
+
+export function updateBarbarianEra(g: GameState): void {
+  if (barbariansActive(g)) {
+    if (isInvasion(g)) g.barbariansDispersed = false;
+    return;
+  }
+  disperseBarbarians(g);
+}
+
+function civilianUnescorted(g: GameState, target: Unit): boolean {
+  if (target.type !== "settler" && target.type !== "worker") return false;
+  return !g.units.some((o) => o.id !== target.id && o.owner === target.owner && isMilitary(o)
+    && hexDist(o.q, o.r, target.q, target.r) <= 1);
+}
+
+function captureCivilian(g: GameState, bu: Unit): boolean {
+  if (g.turn <= barbarianGrace(g)) return false;
+  const prey = g.units.find((t) => t.owner !== "barbarian" && t.owner !== "vandals" && hexDist(bu.q, bu.r, t.q, t.r) <= 1 && civilianUnescorted(g, t)
+    && !g.units.some((o) => o.id !== t.id && o.q === t.q && o.r === t.r));
+  if (!prey) return false;
+  const pq = prey.q, pr = prey.r;
+  const name = UNITS[prey.type].name;
+  const owner = prey.owner;
+  g.units = g.units.filter((x) => x.id !== prey.id);
+  if (!g.units.some((o) => o.id !== bu.id && o.q === pq && o.r === pr)) { bu.q = pq; bu.r = pr; }
+  const civName = owner !== "barbarian" ? CIVS[owner as CivId].name : "";
+  const fr = "💀 Les Barbares capturent un " + name + " non escorté de " + civName + " !";
+  const en = "💀 Barbarians capture an unescorted " + (prey.type === "settler" ? "Settler" : "Worker") + " of " + civName + "!";
+  g.log.unshift(fr);
+  if (owner === g.playerCiv) {
+    g.borderNotice = fr;
+    g.borderNoticeEn = en;
+  }
+  return true;
+}
+
 export function updateDarkAge(g: GameState, wasActive: boolean): void {
   const da: DarkAgeState = g.darkAge ? { ...g.darkAge, triggered: [...g.darkAge.triggered], notice: null } : initialDarkAge();
   g.darkAge = da;
@@ -4968,9 +5085,9 @@ export function updateDarkAge(g: GameState, wasActive: boolean): void {
   da.activeEra = pending;
   da.remaining = darkAgeDuration(g);
   da.notice = { kind: "start", era: pending };
-  const invaded = spawnDarkAgeInvasion(g);
+  const invaded = worldEra(g) < 2 ? spawnDarkAgeInvasion(g) : 0;
   g.fog = recomputeFog(g);
-  g.log.unshift(`🌑 Début de l'Âge sombre (${ERA_NAMES[pending]}) : ${invaded} guerriers barbares apparaissent partout dans le monde. Pendant 10 tours, les hordes barbares se multiplient et la croissance de toutes les villes est divisée par 2.`);
+  g.log.unshift(`🌑 Début de l'Âge sombre (${ERA_NAMES[pending]}) : ${invaded} guerriers barbares apparaissent partout dans le monde. Pendant 10 tours, la croissance de toutes les villes est divisée par 2.`);
 }
 
 
@@ -5235,6 +5352,7 @@ export function decodeSave(text: string): SaveData {
   migrateHistory(game);
   migrateSpeed(game);
   migrateCulture(game);
+  migrateAtlantis(game);
   normalizeNaturalWonderCitizens(game);
   for (const c of game.cities) {
     if (c.prod?.kind === "project" && !CITY_PROJECTS[c.prod.id]) c.prod = null;
@@ -6063,6 +6181,37 @@ export function runEndTurn(prev: GameState): GameState {
       }
     }
     manageAIGarrisons(g, cid);
+    // Ère 1 : un soldat libre escorte un Colon ou un Ouvrier isolé. En fin de partie, les soldats proches des Barbares vont les combattre.
+    if (barbariansActive(g)) {
+      const civilians = g.units.filter((x) => x.owner === cid && (x.type === "settler" || x.type === "worker") && civilianUnescorted(g, x));
+      const threatened = isInvasion(g) || worldEra(g) < 2;
+      if (threatened) {
+        for (const u of g.units.filter((x) => x.owner === cid && isMilitary(x) && !UNITS[x.type].naval && !x.fortified && x.aiGarrisonTurn !== g.turn)) {
+          let target: Unit | undefined;
+          let best = worldEra(g) < 2 ? 5 : 7;
+          const pool = worldEra(g) < 2 ? civilians : g.units.filter((x) => x.owner === "barbarian");
+          for (const c of pool) {
+            const d = hexDist(u.q, u.r, c.q, c.r);
+            if (d > 1 && d < best) { best = d; target = c; }
+          }
+          if (!target && worldEra(g) < 2) continue;
+          if (!target) {
+            const city = g.cities.filter((c) => c.owner === cid).sort((a, b) => hexDist(u.q, u.r, a.q, a.r) - hexDist(u.q, u.r, b.q, b.r))[0];
+            if (!city || hexDist(u.q, u.r, city.q, city.r) <= 1) continue;
+            target = { q: city.q, r: city.r } as Unit;
+          }
+          const tg = target;
+          const step = neighbors(u.q, u.r).filter(([nq, nr]) => {
+            const t = g.tiles[idx(nq, nr)];
+            return canEnterTile(u, t, g) && !TERRAINS[t.terrain].water && canPassUnits(g, u, nq, nr) && !g.cities.some((c) => c.q === nq && c.r === nr && c.owner !== cid);
+          }).sort((a, b) => hexDist(a[0], a[1], tg.q, tg.r) - hexDist(b[0], b[1], tg.q, tg.r))[0];
+          if (step && hexDist(step[0], step[1], tg.q, tg.r) < hexDist(u.q, u.r, tg.q, tg.r)) {
+            u.q = step[0]; u.r = step[1];
+            u.aiGarrisonTurn = g.turn;
+          }
+        }
+      }
+    }
     // AI military movement / combat
     const atWarWithPlayer = g.civs[g.playerCiv].diplo[cid].status === "war";
     for (const u of g.units.filter((x) => x.owner === cid && !UNITS[x.type].civil && !UNITS[x.type].naval)) {
@@ -6139,7 +6288,7 @@ export function runEndTurn(prev: GameState): GameState {
   // 3b. Barbarian camps spawn & patrol/attack
   const barbUnits = g.units.filter((u) => u.owner === "barbarian");
   const barbCap = scaledCount(isInvasion(g) ? INVASION_BARB_CAP : darkTurn ? DARK_AGE_BARB_CAP : NORMAL_BARB_CAP, 4);
-  if (g.turn >= 3 && g.turn % 15 === 3 && barbUnits.length < barbCap) {
+  if (worldEra(g) < 2 && g.turn >= barbarianGrace(g) && g.turn % 15 === 3 && barbUnits.length < barbCap) {
     const camps = g.tiles.filter((t) => t.poi === "barb_camp");
     for (let i = camps.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -6156,7 +6305,7 @@ export function runEndTurn(prev: GameState): GameState {
       }
     }
   }
-  if (darkTurn && g.darkAge && g.darkAge.remaining % 2 === 0) spawnDarkAgeHorde(g);
+  if (worldEra(g) < 2 && g.turn >= barbarianGrace(g) && g.turn % 2 === 0) spawnDarkAgeHorde(g);
   const barbSiegeDamage = new Map<string, number>();
   let eliteOccupied: Set<number> | null = null;
   for (const bu of g.units.filter((u) => u.owner === "barbarian")) {
@@ -6209,6 +6358,7 @@ export function runEndTurn(prev: GameState): GameState {
       }
       continue;
     }
+    if (captureCivilian(g, bu)) continue;
     const adj = g.turn <= 2 ? undefined : g.units.find((t) => t.owner !== "barbarian" && hexDist(bu.q, bu.r, t.q, t.r) <= 1 && !(g.turn <= 4 && t.type === "settler"));
     if (adj) {
       const dmg = Math.max(2, Math.round(unitStats(bu, g).atk * 1.5 - unitStats(adj, g).def * 0.6));
@@ -6274,9 +6424,10 @@ export function runEndTurn(prev: GameState): GameState {
     if (nbs.length > 0) {
       let pick = nbs[Math.floor(Math.random() * nbs.length)];
       const raider = (Number(bu.id.split("_").pop()) || 0) % 3 === 0;
-      if (raider && g.turn >= 3 && (darkTurn ? g.turn % 2 === 0 : g.turn % 3 === 0)) {
+      const fierce = darkTurn || worldEra(g) < 2;
+      if (raider && g.turn >= 3 && (fierce ? g.turn % 2 === 0 : g.turn % 3 === 0)) {
         let target: { q: number; r: number } | undefined;
-        let best = darkTurn ? 7 : 8;
+        let best = fierce ? 7 : 8;
         for (const c of g.cities) {
           const d = hexDist(bu.q, bu.r, c.q, c.r);
           if (d < best) { best = d; target = c; }
@@ -6336,6 +6487,7 @@ export function runEndTurn(prev: GameState): GameState {
   checkMeetings(g);
   updateDarkAge(g, darkTurn);
   updateInvasions(g, darkTurn && !isDarkAge(g));
+  updateBarbarianEra(g);
   updateChoiceEvents(g);
   updateCatastrophes(g);
   recordHistory(g);
