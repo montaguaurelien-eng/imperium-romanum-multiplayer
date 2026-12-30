@@ -115,6 +115,7 @@ export interface GameState {
   victoryType?: VictoryId; atlantisDiscovered?: boolean;
   mapType?: MapType; mapSeed?: number; mapPresetId?: string; atlantisTiles?: [number, number][];
   humanCivs?: CivId[];
+  history?: GameHistory;
 }
 
 // ─── COMPACT DATA TABLES ────────────────────────────────────────────────────
@@ -2428,7 +2429,7 @@ export function checkVictory(g: GameState): void {
 
 export const DARK_AGE_RULE = "🌑 Âge sombre : une fois par ère (4 ères), à un moment aléatoire selon l'ère la plus avancée du monde, un Âge sombre touche toutes les civilisations pendant 10 tours. Il ne commence jamais avant le tour 12. Dès son déclenchement, une cinquantaine de guerriers barbares (50 si assez de cases sont libres) apparaissent partout sur la carte. Pendant cette période, 3 guerriers supplémentaires apparaissent tous les 2 tours, dans la limite de 100 Barbares et la croissance de toutes les villes est divisée par 2. L'indicateur 🌑 affiche les tours restants. À la fin, tout revient à la normale.";
 
-export type RuleTab = "victory" | "cities" | "army" | "tech" | "trade" | "wonders" | "barbarians" | "atlantis";
+export type RuleTab = "victory" | "cities" | "army" | "tech" | "trade" | "wonders" | "barbarians" | "atlantis" | "scores";
 export const RULE_TABS: [RuleTab, string][] = [
   ["victory", "🏆 Conditions de victoire"],
   ["cities", "🏛 Villes, Citoyens & Hygiène"],
@@ -2438,6 +2439,7 @@ export const RULE_TABS: [RuleTab, string][] = [
   ["wonders", "🏺 Merveilles & Personnages illustres"],
   ["barbarians", "🏴 Barbares & Royaume Vandale"],
   ["atlantis", "🏝 L'Atlantide"],
+  ["scores", "🏆 Scores"],
 ];
 export function ruleParagraphs(tab: RuleTab): string[] {
   switch (tab) {
@@ -2523,6 +2525,12 @@ export function ruleParagraphs(tab: RuleTab): string[] {
         "Les ruines donnent des récompenses. Le sanctuaire recrute Atlas d'Atlantide, un Personnage illustre qui apporte +4 Production, +4 Or, +4 Science et +4 Hygiène à une ville, ou peut rejoindre une armée. Une Galère adjacente peut explorer ces lieux depuis la mer.",
         "Un Colon embarqué peut débarquer sur n'importe laquelle des 4 cases et y fonder une ville, même si la ruine ou le sanctuaire a déjà été ramassé. L'île est trop petite pour accueillir une deuxième ville.",
         "Faites atteindre 30 habitants à votre ville d'Atlantide pour remporter la victoire de l'Atlantide. Construisez suffisamment de bâtiments d'Hygiène pour soutenir sa croissance."
+      ];
+    case "scores":
+      return [
+        "Le score d'une civilisation = population × 2 + villes × 10 + technologies × 3 + unités militaires × 3 + Merveilles × 12 + Or ÷ 5 (arrondi) + revenu des routes commerciales × 2.",
+        "Le classement est recalculé à chaque tour et consultable dans ☰ → 🏆 Scores. Les civilisations que vous n'avez pas encore rencontrées apparaissent comme « Civilisation inconnue » : leur score reste visible, mais leur nom est masqué.",
+        "L'historique (score, population, science, armée, villes) est enregistré à chaque fin de tour. Les graphiques et la chronologie des grands moments sont disponibles depuis l'onglet Scores et à la fin de la partie.",
       ];
   }
 }
@@ -4090,6 +4098,7 @@ export function decodeSave(text: string): SaveData {
   if (!isRecord(raw.firstDiscovererByTech) || !isRecord(raw.worldWondersBuilt) || !isRecord(raw.eraRace) || !Array.isArray(raw.claimedGreatPeople)) return fail();
   const game = { ...raw, tiles, fog } as unknown as GameState;
   migrateV10(game);
+  migrateHistory(game);
   for (const c of game.cities) {
     if (c.prod?.kind === "project" && !CITY_PROJECTS[c.prod.id]) c.prod = null;
     if (c.projectsDone !== undefined && !isRecord(c.projectsDone)) delete c.projectsDone;
@@ -5131,6 +5140,7 @@ export function runEndTurn(prev: GameState): GameState {
   updateInvasions(g, darkTurn && !isDarkAge(g));
   updateChoiceEvents(g);
   updateCatastrophes(g);
+  recordHistory(g);
   if (g.attackAlerts.length > 1) {
     const grouped: AttackAlert[] = [];
     for (const a of g.attackAlerts) {
@@ -5141,6 +5151,393 @@ export function runEndTurn(prev: GameState): GameState {
     g.attackAlerts = grouped;
   }
   return g;
+}
+
+
+// ─── V12.7 : APERÇU DE COMBAT, SCORES, HISTORIQUE ───────────────────────────
+
+export interface CombatModifier { fr: string; en: string; terrain?: string; building?: string; greatPerson?: string; value?: number; }
+
+export interface CombatPreview {
+  kind: "unit" | "city";
+  attackerId: string;
+  attackerName: string;
+  targetName: string;
+  attackerType: string;
+  targetType?: string;
+  targetOwner: FactionId;
+  attackerHp: number;
+  attackerMaxHp: number;
+  targetHp: number;
+  targetMaxHp: number;
+  attack: number;
+  defense: number;
+  damageDealt: number;
+  damageTaken: number;
+  targetDestroyed: boolean;
+  attackerDies: boolean;
+  /** 100 si la cible est détruite par cette attaque et que l'attaquant survit, sinon 0 (combat déterministe). */
+  winChance: number;
+  /** Issue si l'attaquant répétait la même attaque jusqu'à la destruction d'un camp. */
+  duelWin: boolean;
+  attacksToDestroy: number;
+  declaresWar: boolean;
+  ranged: boolean;
+  modifiers: CombatModifier[];
+}
+
+function combatModifiers(g: GameState, attacker: Unit, defender: Unit | null, city: City | null): CombatModifier[] {
+  const out: CombatModifier[] = [];
+  const xpA = unitXpBonus(attacker);
+  if (xpA.atk > 0) out.push({ fr: `XP attaquant : +${xpA.atk} ATT (${xpA.xp} XP)`, en: `Attacker XP: +${xpA.atk} ATK (${xpA.xp} XP)` });
+  if (attacker.atkBonus) out.push({ fr: `Bonus d'attaque de l'unité : +${attacker.atkBonus} ATT`, en: `Unit attack bonus: +${attacker.atkBonus} ATK` });
+  if (g.civs[g.playerCiv]?.leaderId === "brennus") out.push({ fr: "Brennus : +1 ATT en attaque", en: "Brennus: +1 ATK when attacking" });
+  if (attacker.type === "catapult" && city) out.push({ fr: "Catapulte contre une ville : +3 ATT", en: "Catapult vs city: +3 ATK" });
+  if (defender) {
+    const tile = g.tiles[idx(defender.q, defender.r)];
+    const terr = TERRAINS[tile.terrain];
+    if (terr.def) out.push({
+      fr: `Terrain (${terr.name}) : +${terr.def} DÉF`,
+      en: `Terrain (${terr.name}) : +${terr.def} DÉF`,
+      terrain: tile.terrain,
+      value: terr.def,
+    });
+    if (tile.terrain === "hills") out.push({ fr: "Colline : bonus de défense du terrain", en: "Hill: terrain defense bonus" });
+    if (tile.river || tile.terrain === "river_valley") out.push({ fr: "Rivière / vallée fluviale : aucun bonus de défense propre", en: "River / river valley: no separate defense bonus" });
+    if (defender.fortified) out.push({ fr: "Défenseur fortifié : +2 DÉF", en: "Fortified defender: +2 DEF" });
+    const xpD = unitXpBonus(defender);
+    if (xpD.def > 0) out.push({ fr: `XP défenseur : +${xpD.def} DÉF (${xpD.xp} XP)`, en: `Defender XP: +${xpD.def} DEF (${xpD.xp} XP)` });
+    if (defender.defBonus) out.push({ fr: `Bonus de défense : +${defender.defBonus} DÉF`, en: `Defense bonus: +${defender.defBonus} DEF` });
+    if (UNITS[attacker.type].range > 1) out.push({ fr: "Attaque à distance : aucune riposte", en: "Ranged attack: no retaliation" });
+  }
+  if (city) {
+    const walls = city.buildings.filter((b) => (BUILDINGS[b]?.def ?? 0) > 0);
+    for (const b of walls) out.push({
+      fr: `${BUILDINGS[b].name} : +${BUILDINGS[b].def} défense de ville`,
+      en: `${BUILDINGS[b].name} : +${BUILDINGS[b].def} défense de ville`,
+      building: b,
+      value: BUILDINGS[b].def,
+    });
+    for (const id of city.greatPeople ?? []) {
+      const p = GREAT_PEOPLE[id];
+      if (p?.def) out.push({
+        fr: `${p.name} : +${p.def} défense`,
+        en: `${p.name} : +${p.def} défense`,
+        greatPerson: id,
+        value: p.def,
+      });
+    }
+    if (g.civs[city.owner]?.techs.includes("fortification")) out.push({ fr: "Fortification : +3 défense de ville", en: "Fortification: +3 city defense" });
+    out.push({ fr: `Population : +${Math.floor(city.pop / 2)} défense`, en: `Population: +${Math.floor(city.pop / 2)} defense` });
+    if (UNITS[attacker.type].range > 1) out.push({ fr: "Attaque à distance : aucune riposte", en: "Ranged attack: no retaliation" });
+  }
+  out.push({ fr: `PV actuels : attaquant ${attacker.hp}/${attacker.maxHp}, cible ${defender ? defender.hp + "/" + defender.maxHp : city ? city.hp + "/" + city.maxHp : "?"}`, en: `Current HP: attacker ${attacker.hp}/${attacker.maxHp}, target ${defender ? defender.hp + "/" + defender.maxHp : city ? city.hp + "/" + city.maxHp : "?"}` });
+  return out;
+}
+
+/** Aperçu pur (sans effet de bord) d'une attaque du joueur, avec exactement la formule de combat du jeu. */
+export function previewCombat(g: GameState, attackerId: string, targetQ: number, targetR: number): CombatPreview | null {
+  const attacker = g.units.find((u) => u.id === attackerId);
+  if (!attacker || !inBounds(targetQ, targetR)) return null;
+  const ud = UNITS[attacker.type];
+  if (!ud || ud.civil) return null;
+  const enemyUnit = g.units.find((u) => u.q === targetQ && u.r === targetR && u.owner !== attacker.owner);
+  const enemyCity = g.cities.find((c) => c.q === targetQ && c.r === targetR && c.owner !== attacker.owner);
+  if (!enemyUnit && !enemyCity) return null;
+  if (hexDist(attacker.q, attacker.r, targetQ, targetR) > unitRange(attacker, g)) return null;
+  const aStat = unitStats(attacker, g).atk + (g.civs[g.playerCiv].leaderId === "brennus" ? 1 : 0);
+  const ranged = ud.range !== 1;
+  const targetOwner = enemyUnit ? enemyUnit.owner : enemyCity!.owner;
+  const declaresWar = targetOwner !== "barbarian" && attacker.owner !== "barbarian"
+    && g.civs[attacker.owner]?.diplo?.[targetOwner as CivId]?.status !== "war";
+
+  if (enemyUnit) {
+    const defense = unitStats(enemyUnit, g).def;
+    const damageDealt = Math.max(2, Math.round(aStat * 1.7 - defense * 0.55));
+    const damageTaken = !ranged && enemyUnit.hp - damageDealt > 0
+      ? Math.max(1, Math.round(unitStats(enemyUnit, g).atk * 1.1 - unitStats(attacker, g).def * 0.5))
+      : 0;
+    const targetDestroyed = enemyUnit.hp - damageDealt <= 0;
+    const attackerDies = attacker.hp - damageTaken <= 0;
+    let hp = enemyUnit.hp, ahp = attacker.hp, n = 0;
+    const retaliation = !ranged ? Math.max(1, Math.round(unitStats(enemyUnit, g).atk * 1.1 - unitStats(attacker, g).def * 0.5)) : 0;
+    while (hp > 0 && ahp > 0 && n < 500) {
+      hp -= damageDealt;
+      n++;
+      if (hp > 0) ahp -= retaliation;
+    }
+    return {
+      kind: "unit", attackerId, attackerName: ud.name, targetName: UNITS[enemyUnit.type].name, attackerType: attacker.type, targetType: enemyUnit.type, targetOwner,
+      attackerHp: attacker.hp, attackerMaxHp: attacker.maxHp, targetHp: enemyUnit.hp, targetMaxHp: enemyUnit.maxHp,
+      attack: aStat, defense, damageDealt, damageTaken, targetDestroyed, attackerDies,
+      winChance: targetDestroyed && !attackerDies ? 100 : 0,
+      duelWin: hp <= 0 && ahp > 0, attacksToDestroy: n, declaresWar, ranged,
+      modifiers: combatModifiers(g, attacker, enemyUnit, null),
+    };
+  }
+  const city = enemyCity!;
+  const defense = cityYields(city, g.tiles, g.civs[city.owner]).def;
+  const siegeBonus = attacker.type === "catapult" ? 3 : 0;
+  const damageDealt = Math.max(2, Math.round((aStat + siegeBonus) * 1.6 - defense * 0.45));
+  const damageTaken = !ranged ? Math.max(1, Math.round(defense * 0.55)) : 0;
+  const targetDestroyed = city.hp - damageDealt <= 0;
+  const attackerDies = attacker.hp - damageTaken <= 0;
+  let hp = city.hp, ahp = attacker.hp, n = 0;
+  while (hp > 0 && ahp > 0 && n < 500) {
+    hp -= damageDealt;
+    n++;
+    ahp -= damageTaken;
+  }
+  return {
+    kind: "city", attackerId, attackerName: ud.name, targetName: city.name, attackerType: attacker.type, targetOwner,
+    attackerHp: attacker.hp, attackerMaxHp: attacker.maxHp, targetHp: city.hp, targetMaxHp: city.maxHp,
+    attack: aStat + siegeBonus, defense, damageDealt, damageTaken, targetDestroyed, attackerDies,
+    winChance: targetDestroyed && !attackerDies ? 100 : 0,
+    duelWin: hp <= 0 && ahp > 0, attacksToDestroy: n, declaresWar, ranged,
+    modifiers: combatModifiers(g, attacker, null, city),
+  };
+}
+
+/** Résout l'attaque du joueur (même formule que l'aperçu). Retourne prev si l'attaque est impossible. */
+export function resolvePlayerAttack(prev: GameState, attackerId: string, q: number, r: number): GameState {
+  const sel = prev.units.find((u) => u.id === attackerId);
+  if (!sel || sel.owner !== prev.playerCiv || sel.moves <= 0) return prev;
+  const ud = UNITS[sel.type];
+  const dist = hexDist(sel.q, sel.r, q, r);
+  const enemyUnit = prev.units.find((u) => u.q === q && u.r === r && u.owner !== prev.playerCiv);
+  const enemyCity = prev.cities.find((c) => c.q === q && c.r === r && c.owner !== prev.playerCiv);
+  if (!((enemyUnit || enemyCity) && !ud.civil && dist <= unitRange(sel, prev))) return prev;
+  const g: GameState = {
+    ...prev,
+    units: prev.units.map((u) => ({ ...u })),
+    cities: prev.cities.map((c) => ({ ...c })),
+    tiles: prev.tiles.map((t) => ({ ...t })),
+    civs: { ...prev.civs },
+    log: [...prev.log],
+  };
+  const attacker = g.units.find((u) => u.id === attackerId)!;
+  clearPlannedPath(attacker);
+  const targetOwner = enemyUnit ? enemyUnit.owner : enemyCity!.owner;
+  if (targetOwner !== "barbarian" && g.civs[g.playerCiv].diplo[targetOwner].status !== "war") {
+    g.civs[g.playerCiv] = {
+      ...g.civs[g.playerCiv],
+      diplo: { ...g.civs[g.playerCiv].diplo, [targetOwner]: { ...g.civs[g.playerCiv].diplo[targetOwner], met: true, status: "war", tension: 100 } },
+    };
+    g.log.unshift(`⚔ Vous attaquez ${CIVS[targetOwner].name} — la guerre est déclarée !`);
+  }
+  const aStat = unitStats(attacker, g).atk + (g.civs[g.playerCiv].leaderId === "brennus" ? 1 : 0);
+  attacker.moves = 0;
+
+  if (enemyUnit) {
+    const defU = g.units.find((u) => u.id === enemyUnit.id)!;
+    const dStat = unitStats(defU, g).def;
+    const dmg = Math.max(2, Math.round(aStat * 1.7 - dStat * 0.55));
+    defU.hp -= dmg;
+    if (ud.range === 1 && defU.hp > 0) {
+      const ret = Math.max(1, Math.round(unitStats(defU, g).atk * 1.1 - unitStats(attacker, g).def * 0.5));
+      attacker.hp -= ret;
+    }
+    if (defU.hp <= 0) {
+      g.units = g.units.filter((u) => u.id !== defU.id);
+      awardKillXp(attacker, g);
+      g.log.unshift(`⚔ ${ud.name} élimine ${UNITS[defU.type].name} (${factionName(defU.owner)}) !`);
+      if (ud.range === 1 && !enemyCity) {
+        attacker.q = q; attacker.r = r;
+        if (g.tiles[idx(q, r)].poi === "barb_camp") triggerPoi(g, attacker, g.tiles[idx(q, r)]);
+      }
+    }
+    if (attacker.hp <= 0) g.units = g.units.filter((u) => u.id !== attacker.id);
+  } else if (enemyCity) {
+    const tgtC = g.cities.find((c) => c.id === enemyCity.id)!;
+    const cDef = cityYields(tgtC, g.tiles, g.civs[tgtC.owner]).def;
+    const siegeBonus = attacker.type === "catapult" ? 3 : 0;
+    const dmg = Math.max(2, Math.round((aStat + siegeBonus) * 1.6 - cDef * 0.45));
+    tgtC.hp -= dmg;
+    if (ud.range === 1) attacker.hp -= Math.max(1, Math.round(cDef * 0.55));
+    if (tgtC.hp <= 0) {
+      const prevOwner = tgtC.owner;
+      tgtC.owner = g.playerCiv; tgtC.hp = 10; tgtC.founderHygiene = fb(g.civs[g.playerCiv], "hygiene");
+      if (fb(g.civs[g.playerCiv], "captureGold")) {
+        const loot = fb(g.civs[g.playerCiv], "captureGold");
+        g.civs[g.playerCiv] = { ...g.civs[g.playerCiv], gold: g.civs[g.playerCiv].gold + loot };
+        g.log.unshift("🪙 Butin de " + tgtC.name + " : +" + loot + " Or.");
+      }
+      for (const oti of tgtC.ownedTiles) g.tiles[oti].owner = g.playerCiv;
+      g.tiles[idx(tgtC.q, tgtC.r)].owner = g.playerCiv;
+      if (g.civs[g.playerCiv].leaderId === "caesar") g.civs[g.playerCiv].gold += 25;
+      if (ud.range === 1) { attacker.q = q; attacker.r = r; }
+      g.log.unshift(`🏆 Vous capturez ${tgtC.name} !${g.civs[g.playerCiv].leaderId === "caesar" ? " (+25 Or Jules César)" : ""}`);
+      pushMoment(g, "capture", `🏰 ${CIVS[g.playerCiv].name} capture ${tgtC.name} (${CIVS[prevOwner].name}).`, `🏰 ${CIVS[g.playerCiv].name} captures ${tgtC.name} (${CIVS[prevOwner].name}).`, { civ: g.playerCiv, other: prevOwner, name: tgtC.name });
+    }
+    if (attacker.hp <= 0) g.units = g.units.filter((u) => u.id !== attacker.id);
+  }
+  syncCapitals(g);
+  g.fog = recomputeFog(g);
+  checkMeetings(g);
+  return g;
+}
+
+export interface CivScore {
+  civ: CivId;
+  alive: boolean;
+  known: boolean;
+  total: number;
+  population: number;
+  cities: number;
+  science: number;
+  army: number;
+  wonders: number;
+  economy: number;
+  pop: number;
+  techCount: number;
+  armyCount: number;
+  wonderCount: number;
+  gold: number;
+  trade: number;
+}
+
+/**
+ * Score d'une civilisation :
+ * population ×2 + villes ×10 + technologies ×3 + unités militaires ×3
+ * + Merveilles ×12 + Or/5 (arrondi) + revenu des routes commerciales ×2.
+ */
+export function computeScore(g: GameState, civ: CivId): CivScore {
+  const cs = g.civs[civ];
+  const cities = g.cities.filter((c) => c.owner === civ);
+  const pop = cities.reduce((s, c) => s + c.pop, 0);
+  const techCount = cs?.techs.length ?? 0;
+  const armyCount = g.units.filter((u) => u.owner === civ && isMilitary(u)).length;
+  const wonderCount = cities.reduce((s, c) => s + c.buildings.filter((b) => !!BUILDINGS[b]?.wonder).length, 0);
+  const gold = Math.max(0, Math.floor(cs?.gold ?? 0));
+  let trade = 0;
+  try { trade = Math.max(0, Math.round(computeTradeRoutes(g, civ).totalGold)); } catch { trade = 0; }
+  const population = pop * 2;
+  const cityPts = cities.length * 10;
+  const science = techCount * 3;
+  const army = armyCount * 3;
+  const wonders = wonderCount * 12;
+  const economy = Math.round(gold / 5) + trade * 2;
+  const viewer = g.playerCiv;
+  const known = civ === viewer || civ === "vandals" || !!cs?.diplo?.[viewer]?.met || !!g.civs[viewer]?.diplo?.[civ]?.met;
+  return {
+    civ, alive: !!cs?.alive || cities.length > 0, known,
+    total: population + cityPts + science + army + wonders + economy,
+    population, cities: cityPts, science, army, wonders, economy,
+    pop, techCount, armyCount, wonderCount, gold, trade,
+  };
+}
+
+export function scoreboard(g: GameState): CivScore[] {
+  return ALL_CIVS.map((c) => computeScore(g, c)).filter((s) => s.alive).sort((a, b) => b.total - a.total);
+}
+
+export interface HistoryCivSnap { score: number; pop: number; science: number; army: number; cities: number; }
+export interface HistoryMoment { turn: number; kind: string; fr: string; en: string; civ?: CivId; other?: CivId; ref?: string; name?: string; era?: number; }
+export interface GameHistory {
+  turns: number[];
+  civs: Partial<Record<CivId, HistoryCivSnap[]>>;
+  moments: HistoryMoment[];
+  track?: {
+    cities: Record<string, CivId>;
+    wonders: Record<string, CivId>;
+    wars: string[];
+    eras: Partial<Record<CivId, number>>;
+    dark: boolean;
+    invasion: boolean;
+    catastrophes: number;
+  };
+}
+
+export function emptyHistory(): GameHistory {
+  return { turns: [], civs: {}, moments: [] };
+}
+
+export function migrateHistory(g: GameState): void {
+  const h = g.history;
+  if (!h || typeof h !== "object" || !Array.isArray(h.turns) || !h.civs || typeof h.civs !== "object" || !Array.isArray(h.moments)) {
+    g.history = emptyHistory();
+  }
+}
+
+function pushMoment(g: GameState, kind: string, fr: string, en: string, extra?: Partial<HistoryMoment>): void {
+  if (!g.history || !Array.isArray(g.history.moments)) g.history = emptyHistory();
+  g.history.moments.push({ turn: g.turn, kind, fr, en, ...extra });
+  if (g.history.moments.length > 400) g.history.moments = g.history.moments.slice(-400);
+}
+
+/** Enregistre un instantané compact par civilisation et détecte les grands moments. */
+export function recordHistory(g: GameState): void {
+  migrateHistory(g);
+  const h = g.history!;
+  const track = h.track ?? { cities: {}, wonders: {}, wars: [], eras: {}, dark: false, invasion: false, catastrophes: 0 };
+  const first = !h.track;
+  const cityNow: Record<string, CivId> = {};
+  for (const c of g.cities) {
+    cityNow[c.id] = c.owner;
+    const before = track.cities[c.id];
+    if (before === undefined) {
+      if (!first) pushMoment(g, "found", `🏛 ${CIVS[c.owner].name} fonde ${c.name}.`, `🏛 ${CIVS[c.owner].name} founds ${c.name}.`, { civ: c.owner, name: c.name });
+    } else if (before !== c.owner) {
+      const last = h.moments[h.moments.length - 1];
+      if (!(last && last.kind === "capture" && last.turn === g.turn && last.fr.includes(c.name))) {
+        pushMoment(g, "capture", `🏰 ${CIVS[c.owner].name} prend ${c.name} à ${CIVS[before].name}.`, `🏰 ${CIVS[c.owner].name} takes ${c.name} from ${CIVS[before].name}.`, { civ: c.owner, other: before, name: c.name });
+      }
+    }
+  }
+  for (const [id, owner] of Object.entries(track.cities)) {
+    if (!(id in cityNow) && !first) pushMoment(g, "razed", `🔥 Une ville de ${CIVS[owner].name} disparaît.`, `🔥 A city of ${CIVS[owner].name} is lost.`, { civ: owner });
+  }
+  const wondersNow: Record<string, CivId> = {};
+  for (const c of g.cities) for (const b of c.buildings) if (BUILDINGS[b]?.wonder) wondersNow[b] = c.owner;
+  for (const [id, owner] of Object.entries(wondersNow)) {
+    if (track.wonders[id] !== owner) pushMoment(g, "wonder", `🏺 ${CIVS[owner].name} : ${BUILDINGS[id].name}.`, `🏺 ${CIVS[owner].name}: ${BUILDINGS[id].name}.`, { civ: owner, ref: id });
+  }
+  const warsNow: string[] = [];
+  for (let i = 0; i < ALL_CIVS.length; i++) for (let j = i + 1; j < ALL_CIVS.length; j++) {
+    const a = ALL_CIVS[i], b = ALL_CIVS[j];
+    if (g.civs[a]?.diplo?.[b]?.status === "war") warsNow.push(a + "|" + b);
+  }
+  if (!first) {
+    for (const w of warsNow) if (!track.wars.includes(w)) {
+      const [a, b] = w.split("|") as [CivId, CivId];
+      pushMoment(g, "war", `⚔ Guerre entre ${CIVS[a].name} et ${CIVS[b].name}.`, `⚔ War between ${CIVS[a].name} and ${CIVS[b].name}.`, { civ: a, other: b });
+    }
+    for (const w of track.wars) if (!warsNow.includes(w)) {
+      const [a, b] = w.split("|") as [CivId, CivId];
+      pushMoment(g, "peace", `🕊 Paix entre ${CIVS[a].name} et ${CIVS[b].name}.`, `🕊 Peace between ${CIVS[a].name} and ${CIVS[b].name}.`, { civ: a, other: b });
+    }
+  }
+  const eras: Partial<Record<CivId, number>> = {};
+  for (const cid of ALL_CIVS) {
+    const e = getCivEra(g.civs[cid]);
+    eras[cid] = e;
+    const prev = track.eras[cid];
+    if (!first && prev !== undefined && e > prev) pushMoment(g, "era", `📜 ${CIVS[cid].name} entre dans l'ère ${ERA_NAMES[e] ?? e}.`, `📜 ${CIVS[cid].name} enters the ${ERA_NAMES[e] ?? e} era.`, { civ: cid, era: e });
+  }
+  const dark = isDarkAge(g);
+  if (!first && dark && !track.dark) pushMoment(g, "dark", "🌑 Début d'un Âge sombre.", "🌑 A Dark Age begins.");
+  if (!first && !dark && track.dark) pushMoment(g, "dark", "☀ Fin de l'Âge sombre.", "☀ The Dark Age ends.");
+  const invasion = g.invasions?.status === "active";
+  if (!first && invasion && !track.invasion) pushMoment(g, "invasion", "🔥 Début des Invasions Barbares.", "🔥 Barbarian Invasions begin.");
+  const catCount = g.catastrophes?.history?.length ?? 0;
+  if (!first && catCount > track.catastrophes) {
+    for (const c of g.catastrophes!.history.slice(track.catastrophes)) {
+      const def = CATASTROPHE_MAP[c.id];
+      pushMoment(g, "catastrophe", `⚠ Catastrophe : ${def?.title ?? c.id} (${CIVS[c.civ]?.name ?? c.civ}).`, `⚠ Catastrophe: ${def?.title ?? c.id} (${CIVS[c.civ]?.name ?? c.civ}).`, { civ: c.civ, ref: c.id });
+    }
+  }
+  if (h.turns[h.turns.length - 1] !== g.turn) {
+    h.turns.push(g.turn);
+    for (const cid of ALL_CIVS) {
+      const s = computeScore(g, cid);
+      (h.civs[cid] ??= []).push({ score: s.total, pop: s.pop, science: s.techCount, army: s.armyCount, cities: s.cities / 10 });
+    }
+    if (h.turns.length > 600) {
+      h.turns = h.turns.filter((_, i) => i % 2 === 0 || i === h.turns.length - 1);
+      for (const cid of ALL_CIVS) if (h.civs[cid]) h.civs[cid] = h.civs[cid]!.filter((_, i) => i % 2 === 0 || i === h.civs[cid]!.length - 1);
+    }
+  }
+  h.track = { cities: cityNow, wonders: wondersNow, wars: warsNow, eras, dark, invasion, catastrophes: catCount };
 }
 
 // ─── MULTIPLAYER ENGINE HELPERS ─────────────────────────────────────────────

@@ -879,6 +879,7 @@ export function tRuleTabLabel(lang: Lang, id: string, frLabel: string): string {
     wonders: "🏺 Wonders & Great People",
     barbarians: "⛺ Barbarians & Ruins",
     atlantis: "🔱 Atlantis",
+    scores: "🏆 Scores",
   };
   return map[id] ?? frLabel;
 }
@@ -930,6 +931,12 @@ export function tRuleParagraphs(lang: Lang, tab: string, frParagraphs: string[])
         "The map starts with 39 barbarian camps and 85 Ancient Ruins (including 3 on Atlantis). Exploring a ruin grants: Regional Map (30%, reveals 6 tiles), small Gold cache (23.3%), Science points (23.3%), or +5 XP (23.3%, attack tiers at 10/30/100 XP). Destroying a camp grants 35 Gold and +5 XP.",
         "Dark Age (10 turns, once per era): Barbarian hordes surge and city growth is halved.",
         "Barbarian Invasions (20 turns, Era 4): Elite Warlords and Steppe Raiders invade the map. Cities captured by Barbarians form the Vandal Kingdom.",
+      ];
+    case "scores":
+      return [
+        "A civilization's score = population × 2 + cities × 10 + technologies × 3 + military units × 3 + wonders × 12 + gold ÷ 5 (rounded) + trade-route income × 2.",
+        "The ranking is recomputed every turn and available in ☰ → 🏆 Scores. Civilizations you have not met yet appear as “Unknown civilization”: their score stays visible, but their name is hidden.",
+        "History (score, population, science, army, cities) is recorded at the end of every turn. Charts and the timeline of major moments are available from the Scores tab and at the end of the game.",
       ];
     case "atlantis":
       return [

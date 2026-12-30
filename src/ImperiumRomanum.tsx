@@ -239,6 +239,12 @@ import {
   migrateV10,
   transferCity,
   runEndTurn,
+  previewCombat,
+  resolvePlayerAttack,
+  scoreboard,
+  computeScore,
+  migrateHistory,
+  type CombatPreview,
   isCityTile,
   canWorkerBuildImp,
   buildWorkerImp,
@@ -656,6 +662,30 @@ function drawUnitSymbol(ctx: CanvasRenderingContext2D, type: string, sx: number,
 }
 
 // ─── COMPONENT ──────────────────────────────────────────────────────────────
+function formatCombatModifier(lang: "fr" | "en", m: { fr: string; en: string; terrain?: string; building?: string; greatPerson?: string; value?: number }): string {
+  if (lang !== "en") return m.fr;
+  if (m.terrain) return `Terrain (${tTerrain(lang, m.terrain)}): +${m.value ?? 0} DEF`;
+  if (m.building) return `${tBldg(lang, m.building)}: +${m.value ?? 0} city defense`;
+  if (m.greatPerson) return `${tGreatPerson(lang, m.greatPerson)}: +${m.value ?? 0} defense`;
+  return m.en;
+}
+
+function formatHistoryMoment(lang: "fr" | "en", m: { kind: string; fr: string; en: string; civ?: string; other?: string; ref?: string; name?: string; era?: number }): string {
+  if (lang !== "en") return m.fr;
+  const civ = (id?: string) => id ? tCiv(lang, id as never) : "";
+  switch (m.kind) {
+    case "found": return `🏛 ${civ(m.civ)} founds ${m.name ?? ""}.`;
+    case "capture": return `🏰 ${civ(m.civ)} takes ${m.name ?? ""} from ${civ(m.other)}.`;
+    case "razed": return `🔥 A city of ${civ(m.civ)} is lost.`;
+    case "wonder": return `🏺 ${civ(m.civ)}: ${m.ref ? tBldg(lang, m.ref) : ""}.`;
+    case "war": return `⚔ War between ${civ(m.civ)} and ${civ(m.other)}.`;
+    case "peace": return `🕊 Peace between ${civ(m.civ)} and ${civ(m.other)}.`;
+    case "era": return `📜 ${civ(m.civ)} enters ${tEra(lang, m.era ?? 1)}.`;
+    case "catastrophe": return `⚠ Catastrophe: ${m.ref ? tCatastrophe(lang, m.ref).title : ""} (${civ(m.civ)}).`;
+    default: return m.en;
+  }
+}
+
 export default function ImperiumRomanum() {
   const theme = useGrokTheme();
   const [setup, setSetup] = useState<SetupFlow>(initialSetup);
@@ -664,12 +694,17 @@ export default function ImperiumRomanum() {
   const [mapType, setMapType] = useState<MapType>("continents");
   const setupCiv = setup.civ;
   const [introStep, setIntroStep] = useState<number>(0);
-  const [ruleTab, setRuleTab] = useState<"victory" | "cities" | "army" | "tech" | "trade" | "wonders" | "barbarians" | "atlantis">("victory");
+  const [ruleTab, setRuleTab] = useState<"victory" | "cities" | "army" | "tech" | "trade" | "wonders" | "barbarians" | "atlantis" | "scores">("victory");
   const [game, setGame] = useState<GameState | null>(null);
   const [selUnitId, setSelUnitId] = useState<string | null>(null);
   const [selCityId, setSelCityId] = useState<string | null>(null);
   const [citizenMode, setCitizenMode] = useState<boolean>(false);
-  const [modal, setModal] = useState<"none" | "menu" | "cities" | "wonders" | "illustres" | "army" | "tech" | "science" | "trade" | "diplo" | "map" | "log" | "rules" | "leader" | "save">("none");
+  const [modal, setModal] = useState<"none" | "menu" | "cities" | "wonders" | "illustres" | "army" | "tech" | "science" | "trade" | "diplo" | "map" | "log" | "rules" | "leader" | "save" | "scores" | "charts">("none");
+  const [combatPreview, setCombatPreview] = useState<{ attackerId: string; q: number; r: number } | null>(null);
+  const [chartMetric, setChartMetric] = useState<"score" | "pop" | "science" | "army" | "cities">("score");
+  const [notifyOptIn, setNotifyOptIn] = useState(false);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const [docHidden, setDocHidden] = useState(() => typeof document !== "undefined" && document.hidden);
   const [cityOpen, setCityOpen] = useState(false);
   const [cityTab, setCityTab] = useState<"production" | "built" | "citizens">("production");
   const [unitDetails, setUnitDetails] = useState(false);
@@ -943,6 +978,41 @@ export default function ImperiumRomanum() {
     window.addEventListener("pagehide", onHide);
     return () => window.removeEventListener("pagehide", onHide);
   }, [mpRoom]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    const onVis = () => setDocHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
+
+  useEffect(() => {
+    if (!isMpPlaying || !mpRoom) {
+      document.title = "Imperium Romanum";
+      return;
+    }
+    const mine = mpRoom.status === "playing" && mpRoom.activeCiv === mpRoom.myCiv;
+    const hidden = docHidden;
+    if (mine && hidden) {
+      document.title = lang === "en" ? "🔔 Your turn! — Imperium" : "🔔 À toi ! — Imperium";
+      try { navigator.vibrate?.(180); } catch { /* ignore */ }
+      if (notifyOptIn && typeof Notification !== "undefined" && Notification.permission === "granted") {
+        try { new Notification(lang === "en" ? "Your turn!" : "C'est ton tour !", { body: "Imperium Romanum" }); } catch { /* ignore */ }
+      }
+    } else {
+      document.title = "Imperium Romanum";
+    }
+  }, [isMpPlaying, mpRoom, lang, notifyOptIn, docHidden]);
+
+  useEffect(() => {
+    if (!isMpPlaying || !mpRoom?.turnDeadline || !(mpRoom.turnLimitSec ?? 0)) return;
+    if (nowTick < mpRoom.turnDeadline) return;
+    mpClientRef.current?.send({ type: "turn_timeout" });
+  }, [isMpPlaying, mpRoom, nowTick]);
 
   const quitSoloToMenu = () => {
     try {
@@ -2087,6 +2157,10 @@ export default function ImperiumRomanum() {
       const enemyCity = game.cities.find((c) => c.q === q && c.r === r && c.owner !== game.playerCiv);
 
       if ((enemyUnit || enemyCity) && !ud.civil && dist <= unitRange(selUnit, game)) {
+        setCombatPreview({ attackerId: selUnit.id, q, r });
+        return;
+      }
+      if (false && (enemyUnit || enemyCity) && !ud.civil && dist <= unitRange(selUnit, game)) {
         setGame((prev) => {
           if (!prev) return prev;
           const g: GameState = {
@@ -2514,7 +2588,7 @@ export default function ImperiumRomanum() {
           <div style={{ marginBottom: 14, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div style={{ minWidth: 0 }}>
               <div data-testid="version-badge" style={{ fontSize: 12, color: theme.text.secondary, letterSpacing: 1.1, textTransform: "uppercase" }}>
-                {lang === "en" ? "753 BC · Ancient 4X · v12.6" : "753 av. J.-C. · 4X Antique · v12.6"}
+                {lang === "en" ? "753 BC · Ancient 4X · v12.7" : "753 av. J.-C. · 4X Antique · v12.7"}
               </div>
               <h1 style={{ margin: "4px 0 0", fontSize: 26, fontWeight: 700 }}>Imperium Romanum</h1>
             </div>
@@ -2942,6 +3016,34 @@ export default function ImperiumRomanum() {
                 )}
               </div>
 
+              <div style={{ ...card }}>
+                <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>{lang === "en" ? "⏱ Turn timer" : "⏱ Minuteur de tour"}</div>
+                {mpRoom.isHost ? (
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 6 }}>
+                    {([0, 60, 120, 300] as const).map((sec) => {
+                      const sel = (mpRoom.turnLimitSec ?? 0) === sec;
+                      const label = sec === 0 ? (lang === "en" ? "None" : "Aucun") : (sec / 60) + " min";
+                      return (
+                        <button key={sec} type="button" data-testid={"turn-timer-" + sec} onClick={() => mpClientRef.current?.send({ type: "set_turn_timer", seconds: sec })}
+                          style={{ minHeight: 40, borderRadius: 8, cursor: "pointer", fontWeight: sel ? 700 : 500, border: sel ? "2px solid #1d5f8a" : "1px solid " + theme.border.default, background: sel ? theme.bg.elevated : theme.bg.base, color: theme.text.primary }}>
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 12, color: theme.text.secondary }}>
+                    {(mpRoom.turnLimitSec ?? 0) === 0 ? (lang === "en" ? "No turn timer" : "Aucun minuteur") : ((mpRoom.turnLimitSec ?? 0) / 60) + " min"}
+                  </div>
+                )}
+                <button type="button" data-testid="notify-opt-in" onClick={() => {
+                  setNotifyOptIn(true);
+                  if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission();
+                }} style={{ marginTop: 8, minHeight: 40, borderRadius: 8, padding: "6px 10px", cursor: "pointer", border: "1px solid " + theme.border.default, background: theme.bg.base, color: theme.text.primary }}>
+                  {notifyOptIn ? (lang === "en" ? "🔔 Turn alerts enabled" : "🔔 Alertes de tour activées") : (lang === "en" ? "🔔 Enable turn alerts" : "🔔 Activer les alertes de tour")}
+                </button>
+              </div>
+
               {mpRoom.isHost ? (
                 <button
                   type="button"
@@ -3210,6 +3312,12 @@ export default function ImperiumRomanum() {
             {isMyTurn
               ? (lang === "en" ? `🟢 Your turn! (${tCiv(lang, mpRoom.myCiv)})` : `🟢 À toi de jouer ! (${tCiv(lang, mpRoom.myCiv)})`)
               : (lang === "en" ? `⏳ ${activeHumanPlayer?.name ?? "..."}'s turn (${mpRoom.activeCiv ? tCiv(lang, mpRoom.activeCiv) : ""})…` : `⏳ Tour de ${activeHumanPlayer?.name ?? "..."} (${mpRoom.activeCiv ? CIVS[mpRoom.activeCiv].name : ""})…`)}
+            {!isMyTurn && mpRoom.activeLastActionAt && nowTick - mpRoom.activeLastActionAt >= 3 * 60 * 1000 && (
+              <span data-testid="inactive-player" style={{ marginLeft: 6 }}>{lang === "en" ? `⏳ ${activeHumanPlayer?.name ?? ""} is inactive` : `⏳ ${activeHumanPlayer?.name ?? ""} est inactif`}</span>
+            )}
+            {mpRoom.turnDeadline && (mpRoom.turnLimitSec ?? 0) > 0 && (
+              <span data-testid="turn-countdown" style={{ marginLeft: 6 }}>⏱ {Math.max(0, Math.ceil((mpRoom.turnDeadline - nowTick) / 1000))}s</span>
+            )}
           </span>
           <div style={{ display: "flex", alignItems: "center", gap: 6, flex: "0 0 auto" }}>
             {mpRoom.isHost && (
@@ -4222,7 +4330,7 @@ export default function ImperiumRomanum() {
                         <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
                           {mpRoom.players.filter((pl) => pl.id !== mpRoom.myPlayerId).map((pl) => (
                             <div key={pl.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, fontSize: 12 }}>
-                              <span><strong>{pl.name}</strong> ({tCiv(lang, pl.civ)})</span>
+                              <span><strong>{pl.name}</strong> ({tCiv(lang, pl.civ)}){mpRoom.activeCiv === pl.civ && mpRoom.activeLastActionAt && nowTick - mpRoom.activeLastActionAt >= 3 * 60 * 1000 ? (lang === "en" ? " · ⏳ inactive" : " · ⏳ inactif") : ""}</span>
                               <button
                                 type="button"
                                 data-testid={"switch-ai-" + pl.civ}
@@ -4264,6 +4372,16 @@ export default function ImperiumRomanum() {
                     </button>
                   ))}
                 </div>
+                
+                <button type="button" data-testid="notify-opt-in-menu" onClick={() => {
+                  setNotifyOptIn(true);
+                  if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission();
+                }} style={{ ...btnStyle(), width: "100%", marginTop: 8, minHeight: 40 }}>
+                  {notifyOptIn ? (lang === "en" ? "🔔 Turn alerts enabled" : "🔔 Alertes de tour activées") : (lang === "en" ? "🔔 Enable turn alerts" : "🔔 Activer les alertes de tour")}
+                </button>
+                <button type="button" data-testid="menu-scores-btn" onClick={() => setModal("scores")} style={{ ...btnStyle(), width: "100%", marginTop: 8, minHeight: 44, fontWeight: 700 }}>
+                  {lang === "en" ? "🏆 Scores" : "🏆 Scores"}
+                </button>
                 <button type="button" onClick={() => setModal("army")} style={{ ...btnStyle(), width: "100%", marginTop: 8, minHeight: 40 }}>
                   {lang === "en" ? `⚔ Army & Upkeep (${armyInfo.count}/${armyInfo.cap})` : `⚔ Armée et entretien (${armyInfo.count}/${armyInfo.cap})`}
                 </button>
@@ -4759,6 +4877,127 @@ export default function ImperiumRomanum() {
       })()}
 
 
+
+      {(modal === "scores" || modal === "charts") && game && (
+        <div role="dialog" aria-modal="true" aria-label={lang === "en" ? "Scores" : "Scores"} data-testid="scores-modal" style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.62)", zIndex: 70, display: "flex", alignItems: "flex-end", justifyContent: "center", padding: 8, boxSizing: "border-box" }}>
+          <div style={{ width: "100%", maxWidth: 720, maxHeight: "92dvh", overflowY: "auto", background: theme.bg.elevated, color: theme.text.primary, borderRadius: 16, padding: 12, boxSizing: "border-box" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8 }}>
+              <strong style={{ fontSize: 16 }}>{modal === "charts" ? (lang === "en" ? "📈 Charts & timeline" : "📈 Graphiques & chronologie") : (lang === "en" ? "🏆 Live scores" : "🏆 Scores en temps réel")}</strong>
+              <button type="button" data-testid="scores-close" onClick={() => setModal("none")} style={compactBtn}>✕</button>
+            </div>
+            {modal === "scores" && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {scoreboard(game).map((s, i) => {
+                  const known = s.known || s.civ === game.playerCiv;
+                  return (
+                    <div key={s.civ} data-testid={"score-row-" + s.civ} style={{ padding: 8, borderRadius: 10, background: theme.bg.subtle, border: "1px solid " + (s.civ === game.playerCiv ? CIVS[s.civ].color : theme.border.default) }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontWeight: 700 }}>
+                        <span>{i + 1}. {known ? tCiv(lang, s.civ) : (lang === "en" ? "Unknown civilization" : "Civilisation inconnue")}</span>
+                        <span>{s.total}</span>
+                      </div>
+                      <div style={{ fontSize: 11, color: theme.text.secondary, marginTop: 3, lineHeight: 1.45 }}>
+                        {lang === "en"
+                          ? `Pop ${s.pop} (+${s.population}) · Cities ${s.cities / 10} (+${s.cities}) · Techs ${s.techCount} (+${s.science}) · Army ${s.armyCount} (+${s.army}) · Wonders ${s.wonderCount} (+${s.wonders}) · Gold/trade +${s.economy}`
+                          : `Pop ${s.pop} (+${s.population}) · Villes ${s.cities / 10} (+${s.cities}) · Techs ${s.techCount} (+${s.science}) · Armée ${s.armyCount} (+${s.army}) · Merveilles ${s.wonderCount} (+${s.wonders}) · Or/commerce +${s.economy}`}
+                      </div>
+                    </div>
+                  );
+                })}
+                <p style={{ fontSize: 11, color: theme.text.secondary, margin: "4px 0" }}>
+                  {lang === "en"
+                    ? "Score = population × 2 + cities × 10 + technologies × 3 + military units × 3 + wonders × 12 + gold ÷ 5 + trade income × 2. Unmet civilizations are shown as “Unknown civilization”."
+                    : "Score = population × 2 + villes × 10 + technologies × 3 + unités militaires × 3 + Merveilles × 12 + Or ÷ 5 + revenu commercial × 2. Les civilisations non rencontrées apparaissent comme « Civilisation inconnue »."}
+                </p>
+                <button type="button" data-testid="open-charts-btn" onClick={() => setModal("charts")} style={btnStyle(true)}>{lang === "en" ? "📈 View charts" : "📈 Voir les graphiques"}</button>
+              </div>
+            )}
+            {modal === "charts" && (() => {
+              const hist = game.history;
+              const turns = hist?.turns ?? [];
+              const metrics = [
+                ["score", lang === "en" ? "Score" : "Score"],
+                ["pop", lang === "en" ? "Population" : "Population"],
+                ["science", lang === "en" ? "Science" : "Science"],
+                ["army", lang === "en" ? "Army" : "Armée"],
+                ["cities", lang === "en" ? "Cities" : "Villes"],
+              ] as const;
+              const series = ALL_CIVS.map((cid) => ({ cid, pts: hist?.civs?.[cid] ?? [] })).filter((s) => s.pts.length > 0);
+              const values = series.flatMap((s) => s.pts.map((p) => p[chartMetric]));
+              const maxV = Math.max(1, ...values);
+              const W = 340, H = 180, pad = 22;
+              const xAt = (i: number) => pad + (turns.length <= 1 ? 0 : (i / (turns.length - 1)) * (W - pad * 2));
+              const yAt = (v: number) => H - pad - (v / maxV) * (H - pad * 2);
+              return (
+                <div>
+                  <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginBottom: 8 }}>
+                    {metrics.map(([id, label]) => (
+                      <button key={id} type="button" data-testid={"chart-metric-" + id} onClick={() => setChartMetric(id)} style={{ ...compactBtn, fontWeight: chartMetric === id ? 700 : 500 }}>{label}</button>
+                    ))}
+                  </div>
+                  {turns.length === 0 ? (
+                    <p style={{ fontSize: 13 }}>{lang === "en" ? "No history recorded yet." : "Aucun historique enregistré pour l'instant."}</p>
+                  ) : (
+                    <svg data-testid="history-chart" viewBox={`0 0 ${W} ${H}`} width="100%" height="180" role="img" aria-label={lang === "en" ? "History chart" : "Graphique d'historique"}>
+                      <line x1={pad} y1={H - pad} x2={W - pad} y2={H - pad} stroke="#888" strokeWidth="1" />
+                      <line x1={pad} y1={pad} x2={pad} y2={H - pad} stroke="#888" strokeWidth="1" />
+                      {series.map((s) => (
+                        <polyline key={s.cid} fill="none" stroke={CIVS[s.cid].color} strokeWidth="2"
+                          points={s.pts.map((p, i) => `${xAt(i)},${yAt(p[chartMetric])}`).join(" ")} />
+                      ))}
+                    </svg>
+                  )}
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", fontSize: 11, margin: "6px 0" }}>
+                    {series.map((s) => <span key={s.cid} style={{ color: CIVS[s.cid].color, fontWeight: 700 }}>{s.cid === game.playerCiv || game.civs[s.cid]?.diplo?.[game.playerCiv]?.met ? tCiv(lang, s.cid) : (lang === "en" ? "Unknown" : "Inconnue")}</span>)}
+                  </div>
+                  <strong style={{ fontSize: 13 }}>{lang === "en" ? "Timeline" : "Chronologie"}</strong>
+                  <div data-testid="history-timeline" style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                    {(hist?.moments ?? []).length === 0 && <span style={{ color: theme.text.secondary }}>{lang === "en" ? "No major events yet." : "Aucun grand moment pour l'instant."}</span>}
+                    {(hist?.moments ?? []).slice().reverse().slice(0, 80).map((m, i) => (
+                      <div key={i}>{lang === "en" ? "Turn" : "Tour"} {m.turn} — {formatHistoryMoment(lang, m)}</div>
+                    ))}
+                  </div>
+                  <button type="button" onClick={() => setModal("scores")} style={{ ...btnStyle(), marginTop: 8 }}>{lang === "en" ? "← Scores" : "← Scores"}</button>
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
+      {combatPreview && game && (() => {
+        const pv = previewCombat(game, combatPreview.attackerId, combatPreview.q, combatPreview.r);
+        if (!pv) return null;
+        return (
+          <div role="dialog" aria-modal="true" data-testid="combat-preview" aria-label={lang === "en" ? "Combat preview" : "Aperçu du combat"} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.62)", zIndex: 75, display: "flex", alignItems: "center", justifyContent: "center", padding: 12, boxSizing: "border-box" }}>
+            <div style={{ width: "100%", maxWidth: 420, maxHeight: "90dvh", overflowY: "auto", background: theme.bg.elevated, color: theme.text.primary, borderRadius: 16, padding: 14, boxSizing: "border-box" }}>
+              <h2 style={{ margin: "0 0 8px", fontSize: 18 }}>{lang === "en" ? "⚔ Combat preview" : "⚔ Aperçu du combat"}</h2>
+              <p style={{ margin: "0 0 6px", fontSize: 13 }}>{tUnit(lang, pv.attackerType)} → {pv.kind === "unit" && pv.targetType ? tUnit(lang, pv.targetType) : pv.targetName}</p>
+              <div style={{ fontSize: 13, lineHeight: 1.5 }}>
+                <div>{lang === "en" ? "Victory chance" : "Chance de victoire"} : <strong>{pv.winChance} %</strong></div>
+                <div>{lang === "en" ? "Damage dealt" : "Dégâts infligés"} : <strong>{pv.damageDealt}</strong> {lang === "en" ? "HP" : "PV"} ({pv.targetHp}/{pv.targetMaxHp})</div>
+                <div>{lang === "en" ? "Damage taken" : "Dégâts subis"} : <strong>{pv.damageTaken}</strong> {lang === "en" ? "HP" : "PV"} ({pv.attackerHp}/{pv.attackerMaxHp})</div>
+                <div>{lang === "en" ? "Attack" : "Attaque"} {pv.attack} · {lang === "en" ? "Defense" : "Défense"} {pv.defense}</div>
+                <div>{lang === "en" ? "If attacks repeat" : "Si les attaques se répètent"} : {pv.duelWin ? (lang === "en" ? "victory" : "victoire") : (lang === "en" ? "defeat" : "défaite")} ({pv.attacksToDestroy} {lang === "en" ? "attacks" : "attaques"})</div>
+                {pv.declaresWar && <div style={{ color: theme.text.danger, fontWeight: 700 }}>{lang === "en" ? "This attack declares war." : "Cette attaque déclare la guerre."}</div>}
+              </div>
+              {pv.modifiers.length > 0 && (
+                <ul style={{ margin: "8px 0", paddingLeft: 18, fontSize: 12 }}>
+                  {pv.modifiers.map((m, i) => <li key={i}>{formatCombatModifier(lang, m)}</li>)}
+                </ul>
+              )}
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 10 }}>
+                <button type="button" data-testid="combat-cancel" onClick={() => setCombatPreview(null)} style={btnStyle()}>{lang === "en" ? "Cancel" : "Annuler"}</button>
+                <button type="button" data-testid="combat-attack" onClick={() => {
+                  const target = combatPreview;
+                  setCombatPreview(null);
+                  setGame((prev) => prev ? resolvePlayerAttack(prev, target.attackerId, target.q, target.r) : prev);
+                }} style={btnStyle(true)}>{lang === "en" ? "⚔ Attack" : "⚔ Attaquer"}</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* VICTORY / DEFEAT OVERLAY */}
       {game.victory && (
         <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.72)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16, zIndex: 60 }}>
@@ -4766,9 +5005,14 @@ export default function ImperiumRomanum() {
             <div style={{ fontSize: 36 }}>{game.victory === "win" ? "🏆" : "💀"}</div>
             <h2 style={{ margin: "8px 0" }}>{game.victory === "win" ? (lang === "en" ? "Imperial Victory!" : "Victoire impériale !") : (lang === "en" ? "Defeat" : "Défaite")}</h2>
             <p style={{ fontSize: 14, color: theme.text.secondary, marginBottom: 16 }}>{tText(lang, game.victoryMsg ?? "")}</p>
-            <button type="button" onClick={() => { setGame(null); setSetup(initialSetup()); setIntroStep(0); }} style={{ padding: "10px 20px", borderRadius: 8, border: "none", background: pDef.color, color: "#FFF", fontWeight: 700, cursor: "pointer" }}>
-              {lang === "en" ? "New Game" : "Nouvelle partie"}
-            </button>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <button type="button" data-testid="endgame-charts-btn" onClick={() => setModal("charts")} style={{ padding: "10px 20px", borderRadius: 8, border: "none", background: theme.fill.primary, color: "#FFF", fontWeight: 700, cursor: "pointer" }}>
+                {lang === "en" ? "📈 Charts & timeline" : "📈 Graphiques & chronologie"}
+              </button>
+              <button type="button" onClick={() => { setGame(null); setSetup(initialSetup()); setIntroStep(0); }} style={{ padding: "10px 20px", borderRadius: 8, border: "none", background: pDef.color, color: "#FFF", fontWeight: 700, cursor: "pointer" }}>
+                {lang === "en" ? "New Game" : "Nouvelle partie"}
+              </button>
+            </div>
           </div>
         </div>
       )}

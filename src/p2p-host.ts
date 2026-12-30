@@ -74,6 +74,9 @@ export interface SerializedHostRoom {
   proposals: DiploProposal[];
   chat: ChatMessage[];
   mapType?: MapType;
+  turnLimitSec?: number;
+  turnDeadline?: number | null;
+  activeLastActionAt?: number | null;
   updatedAt: number;
 }
 
@@ -160,6 +163,9 @@ export function buildRoomPayload(room: HostRoom, forPlayer: HostPlayer): RoomSta
     proposals: room.proposals,
     chat: room.chat.slice(-60),
     mapType: room.mapType ?? "continents",
+    turnLimitSec: room.turnLimitSec ?? 0,
+    turnDeadline: room.turnDeadline ?? null,
+    activeLastActionAt: room.activeLastActionAt ?? null,
     updatedAt: room.updatedAt,
   };
 }
@@ -220,6 +226,36 @@ export function createHotseatRoom(players: { name: string; civ: CivId; founder?:
   };
   prepareActiveTurnProjection(room);
   return room;
+}
+
+
+export const INACTIVITY_MS = 3 * 60 * 1000;
+
+export function markTurnClock(room: HostRoom, now = Date.now()): void {
+  room.activeLastActionAt = now;
+  const limit = room.turnLimitSec ?? 0;
+  room.turnDeadline = room.status === "playing" && limit > 0 ? now + limit * 1000 : null;
+}
+
+export function touchTurnActivity(room: HostRoom, now = Date.now()): void {
+  room.activeLastActionAt = now;
+}
+
+/** Termine automatiquement le tour du joueur actif si le minuteur est écoulé. Les actions déjà synchronisées sont conservées. */
+export function expireTurnTimer(room: HostRoom, now = Date.now()): { expired: boolean; notice: string } {
+  if (room.status !== "playing" || !room.masterState) return { expired: false, notice: "" };
+  const limit = room.turnLimitSec ?? 0;
+  if (limit <= 0 || !room.turnDeadline || now < room.turnDeadline) return { expired: false, notice: "" };
+  const civ = activeCivOf(room);
+  if (!civ) return { expired: false, notice: "" };
+  const view = projectForPlayer(room, room.players.find((p) => p.civ === civ) ?? room.players[0]);
+  if (!view) return { expired: false, notice: "" };
+  const { notice } = advanceRoomEndTurn(room, view, civ);
+  markTurnClock(room, now);
+  const name = room.players.find((p) => p.civ === civ)?.name ?? civ;
+  const msg = `⏱ Temps écoulé pour ${name} — tour terminé automatiquement. / Time is up for ${name} — turn ended automatically.`;
+  room.chat.push({ id: randomId(), senderName: "Système", senderCiv: null, text: msg, ts: now, system: true });
+  return { expired: true, notice: notice || msg };
 }
 
 export function advanceRoomEndTurn(room: HostRoom, submittedGame: GameState, civ: CivId): { notice: string; cycleCompleted: boolean } {
@@ -438,7 +474,16 @@ export class BrowserMqttHost {
     this.room = opts.room;
     this.onHostMessage = opts.onHostMessage;
     this.onStatus = opts.onStatus;
+    this.turnTimer = window.setInterval(() => {
+      const res = expireTurnTimer(this.room, Date.now());
+      if (res.expired) {
+        saveHostRoomToStorage(this.room);
+        this.publishAllPlayerStates({ includeGame: true, turnChanged: true, notice: res.notice });
+      }
+    }, 1000);
   }
+
+  private turnTimer: number | null = null;
 
   public start(): void {
     this.destroyed = false;
@@ -685,6 +730,24 @@ export class BrowserMqttHost {
       return;
     }
 
+    if (msg.type === "set_turn_timer") {
+      if (player.id !== this.room.hostId || this.room.status !== "lobby") return;
+      const allowed = [0, 60, 120, 300];
+      this.room.turnLimitSec = allowed.includes(msg.seconds) ? msg.seconds : 0;
+      saveHostRoomToStorage(this.room);
+      this.publishAllPlayerStates({ includeGame: false });
+      return;
+    }
+
+    if (msg.type === "turn_timeout") {
+      const res = expireTurnTimer(this.room, Date.now());
+      if (res.expired) {
+        saveHostRoomToStorage(this.room);
+        this.publishAllPlayerStates({ includeGame: true, turnChanged: true, notice: res.notice });
+      }
+      return;
+    }
+
     if (msg.type === "set_map_type") {
       if (player.id !== this.room.hostId || this.room.status !== "lobby") return;
       this.room.mapType = msg.mapType;
@@ -715,6 +778,7 @@ export class BrowserMqttHost {
       this.room.turnOrder = [...(game.humanCivs ?? this.room.players.map((p) => p.civ))];
       this.room.activeTurnIndex = 0;
       this.room.status = "playing";
+      markTurnClock(this.room);
       this.room.proposals = [];
       this.room.chat.push({
         id: randomId(),
@@ -741,6 +805,7 @@ export class BrowserMqttHost {
         this.room.activeVisibleCityIds,
         this.room.fogByCiv
       );
+      touchTurnActivity(this.room);
       saveHostRoomToStorage(this.room);
       return;
     }
@@ -778,6 +843,7 @@ export class BrowserMqttHost {
         return;
       }
       const { notice } = advanceRoomEndTurn(this.room, msg.game, player.civ);
+      markTurnClock(this.room);
       saveHostRoomToStorage(this.room);
       this.publishAllPlayerStates({ includeGame: true, turnChanged: true, notice });
       return;
@@ -893,6 +959,10 @@ export class BrowserMqttHost {
   public destroy(): void {
     this.destroyed = true;
     window.removeEventListener("beforeunload", this.handleBeforeUnload);
+    if (this.turnTimer) {
+      window.clearInterval(this.turnTimer);
+      this.turnTimer = null;
+    }
     if (this.heartbeatTimer) {
       window.clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;

@@ -49,6 +49,9 @@ export interface RoomStatePayload {
   proposals: DiploProposal[];
   chat: ChatMessage[];
   mapType?: MapType;
+  turnLimitSec?: number;
+  turnDeadline?: number | null;
+  activeLastActionAt?: number | null;
   updatedAt: number;
 }
 
@@ -57,6 +60,8 @@ export type ClientMessage =
   | { type: "join_room"; code: string; name?: string; civ?: CivId; token?: string }
   | { type: "update_player"; name?: string; civ?: CivId; ready?: boolean; founder?: FounderProfile | null }
   | { type: "set_map_type"; mapType: MapType }
+  | { type: "set_turn_timer"; seconds: number }
+  | { type: "turn_timeout" }
   | { type: "start_game"; mapType?: MapType }
   | { type: "end_turn"; game: GameState }
   | { type: "sync_state"; game: GameState }
