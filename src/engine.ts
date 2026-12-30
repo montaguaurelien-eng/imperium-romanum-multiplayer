@@ -33,7 +33,7 @@ export interface BldgDef {
   geo?: "river" | "horses" | "wine" | "iron" | "marble";
   trade?: number; vision?: number; loyaltyLoss?: number; loyaltyGain?: number; bonusHp?: number;
 }
-export interface TechDef { id: string; name: string; era: 1 | 2 | 3 | 4; cost: number; req: string[]; desc: string; greatPersonId?: string; bonus?: [number, number, number, number]; }
+export interface TechDef { id: string; name: string; era: 1 | 2 | 3 | 4; cost: number; req: string[]; requires?: string[]; desc: string; greatPersonId?: string; bonus?: [number, number, number, number]; }
 export interface GreatPerson { id: string; name: string; food: number; prod: number; gold: number; sci: number; atk: number; def: number; trade: number; hygiene?: number; canMergeArmy?: boolean; army?: { atk: number; def: number; mov: number; hp: number }; }
 export interface FusionRecord { id: string; owner: CivId; kind: "city" | "army"; targetId: string; targetName: string; bonus: string; turn: number; }
 
@@ -60,11 +60,15 @@ export interface City {
   catastrophe?: CatastropheDebuff;
   founderHygiene?: number; foundedBy?: CivId;
   loyalty?: number; loyaltyOwner?: CivId; eventHygiene?: number;
+  /** Maire : 1 ou 2 objectifs. Absent = contrôle manuel. */
+  mayor?: { goals: MayorGoal[] } | null;
 }
 export interface DiploRel {
   met: boolean; status: DiploStatus; tension: number; grievances: string[]; warnedClose?: boolean; roadAccess?: boolean;
 }
 export interface CivState {
+  /** Copie du rythme de la partie, pour les coûts de production. */
+  pace?: number;
   id: CivId; leaderId: string; isPlayer: boolean; alive: boolean;
   gold: number; sci: number; techs: string[]; currentTech: string | null; techProgress: number;
   cityIdx: number; diplo: Record<CivId, DiploRel>;
@@ -116,6 +120,8 @@ export interface GameState {
   mapType?: MapType; mapSeed?: number; mapPresetId?: string; atlantisTiles?: [number, number][];
   humanCivs?: CivId[];
   history?: GameHistory;
+  /** Vitesse de partie. Absent = Normal (anciennes sauvegardes). */
+  speed?: GameSpeed;
 }
 
 // ─── COMPACT DATA TABLES ────────────────────────────────────────────────────
@@ -363,14 +369,14 @@ export const BUILDINGS: Record<string, BldgDef> = {
 
 export const TECHS: TechDef[] = [
   { id: "agriculture", name: "Agriculture", era: 1, cost: 30, req: [], desc: "Débloque Ferme, Grenier & Pyramides" },
-  { id: "roads", name: "Routes", era: 1, cost: 34, req: [], desc: "Débloque la Route (déplacement ×2, sans Or seul)" },
+  { id: "roads", name: "Routes", era: 1, cost: 34, req: ["agriculture"], desc: "Débloque la Route (déplacement ×2, sans Or seul)" },
   { id: "mining", name: "Mines & Carrières", era: 1, cost: 38, req: [], desc: "Débloque Mine, Carrière & Atelier (+3P)" },
   { id: "pottery", name: "Poterie", era: 1, cost: 42, req: [], desc: "Débloque Plantation & Sanctuaire (+2Or +1N). Débloque Citerne (+2 Hygiène)", greatPersonId: "gp_thales" },
   { id: "husbandry", name: "Élevage", era: 1, cost: 46, req: ["agriculture"], desc: "Débloque Pâturage & Cavalerie" },
   { id: "sailing", name: "Navigation côtière", era: 1, cost: 50, req: [], desc: "Galère, Port, Pêcherie ; embarquement en mer côtière" },
-  { id: "archery", name: "Tir à l'arc", era: 1, cost: 54, req: [], desc: "Débloque Archer (portée 2)", greatPersonId: "gp_sunzi" },
-  { id: "oral", name: "Tradition orale", era: 1, cost: 58, req: [], desc: "+1 Sci dans chaque ville", greatPersonId: "gp_homer", bonus: [0,0,0,1] },
-  { id: "fishing", name: "Pêche", era: 1, cost: 62, req: [], desc: "+1 Nourr dans chaque ville", bonus: [1,0,0,0] },
+  { id: "archery", name: "Tir à l'arc", era: 1, cost: 54, req: ["mining"], desc: "Débloque Archer (portée 2)", greatPersonId: "gp_sunzi" },
+  { id: "oral", name: "Tradition orale", era: 1, cost: 58, req: ["pottery"], desc: "+1 Sci dans chaque ville", greatPersonId: "gp_homer", bonus: [0,0,0,1] },
+  { id: "fishing", name: "Pêche", era: 1, cost: 62, req: ["sailing"], desc: "+1 Nourr dans chaque ville", bonus: [1,0,0,0] },
   { id: "weaving", name: "Tissage", era: 1, cost: 66, req: ["husbandry"], desc: "+1 Or dans chaque ville", bonus: [0,0,1,0] },
   { id: "woodwork", name: "Travail du bois", era: 1, cost: 70, req: ["mining"], desc: "+1 Prod dans chaque ville", bonus: [0,1,0,0] },
   { id: "rituals", name: "Rituels funéraires", era: 1, cost: 74, req: ["pottery"], desc: "+1 Nourr dans chaque ville", bonus: [1,0,0,0] },
@@ -411,6 +417,8 @@ export const TECHS: TechDef[] = [
   { id: "jurisprudence", name: "Jurisprudence", era: 4, cost: 214, req: ["citizenship"], desc: "+1 Sci, +1 Or dans chaque ville", bonus: [0,0,1,1] },
   { id: "metallurgy", name: "Métallurgie avancée", era: 4, cost: 218, req: ["iron"], desc: "+2 Prod dans chaque ville", bonus: [0,2,0,0] },
 ];
+
+for (const tech of TECHS) tech.requires = tech.req;
 
 export const GREAT_PEOPLE: Record<string, GreatPerson> = {
   gp_homer: { id: "gp_homer", name: "Homère", food: 1, prod: 0, gold: 0, sci: 3, atk: 0, def: 0, trade: 0 },
@@ -709,7 +717,7 @@ export function getCivEra(civ: CivState): 1 | 2 | 3 | 4 {
   return era;
 }
 export function canResearch(civ: CivState, t: TechDef): boolean {
-  return !civ.techs.includes(t.id) && t.era <= getCivEra(civ) && t.req.every((r) => civ.techs.includes(r));
+  return !civ.techs.includes(t.id) && t.era <= getCivEra(civ) && (t.requires ?? t.req).every((r) => civ.techs.includes(r));
 }
 export function nextResearch(civ: CivState): TechDef | undefined {
   return TECHS.find((t) => canResearch(civ, t));
@@ -1131,7 +1139,8 @@ export function effectiveProdCost(kind: "unit" | "bldg" | "project", id: string,
     const cut = kind === "unit" ? fb(civ, "unitCost") : BUILDINGS[id].wonder ? fb(civ, "wonderCost") : fb(civ, "buildingCost");
     if (cut) cost = Math.max(4, Math.round(cost * (1 - cut / 100)));
   }
-  return doubledWonder ? cost * 2 : cost;
+  const paced = doubledWonder ? cost * 2 : cost;
+  return Math.max(1, Math.round(paced * (civ.pace ?? NORMAL_PACE)));
 }
 
 export function unitAtk(u: Unit, g: GameState): number {
@@ -1587,7 +1596,7 @@ export function generateRandomContinentsMap(inputSeed?: number, presetId?: strin
   const chosenPreset = presetId ?? (inputSeed !== undefined ? HANDCRAFTED_MAPS[Math.abs(inputSeed) % HANDCRAFTED_MAPS.length].id : pickRandomHandcraftedMapId());
   return generateHandcraftedMap(chosenPreset, inputSeed);
 }
-export function initGame(playerCiv: CivId, playerLeader: string, founder?: FounderProfile, options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string }): GameState {
+export function initGame(playerCiv: CivId, playerLeader: string, founder?: FounderProfile, options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string; speed?: GameSpeed }): GameState {
   uidCounter = 1;
   const mapType: MapType = options?.mapType ?? "continents";
   let tiles: Tile[];
@@ -1648,13 +1657,14 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
   g.log.unshift("🗺 Carte : " + mapLabelFr + ".");
   if (founder) g.log.unshift("👑 " + founder.name + ", " + founder.title + ", prend la tête de " + CIVS[playerCiv].name + ".");
   g.fog = recomputeFog(g);
+  applyGameSpeed(g, options?.speed === "fast" ? "fast" : "normal");
   return g;
 }
 
 export function healAmount(u: Unit, g: GameState): number {
   const city = g.cities.find((c) => c.owner === u.owner && c.q === u.q && c.r === u.r);
-  if (!city) return 2;
-  return city.buildings.includes("aqueduct") ? 8 : 4;
+  const base = !city ? 2 : city.buildings.includes("aqueduct") ? 8 : 4;
+  return gameSpeed(g) === "fast" ? base * 2 : base;
 }
 
 export type RuinRewardKind = "map" | "gold" | "science" | "xp";
@@ -2323,7 +2333,7 @@ export function makeFounder(s: SetupFlow): FounderProfile | null {
   const title = f.titles[s.answers[0]] + " — " + chosen[0].trait + ", " + chosen[1].trait + " et " + chosen[2].trait;
   return { name: s.name.trim().slice(0, 32), title, answers: [...s.answers], effects };
 }
-export function startFounderGame(s: SetupFlow, options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string }): GameState | null {
+export function startFounderGame(s: SetupFlow, options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string; speed?: GameSpeed }): GameState | null {
   const founder = makeFounder(s);
   return founder ? initGame(s.civ, "founder", founder, options) : null;
 }
@@ -2676,7 +2686,7 @@ export const CITY_PROJECTS: Record<string, CityProject> = {
 export function projectCost(id: string, civ: CivState): number {
   const era = getCivEra(civ);
   const base = id === "project_games" ? 30 : 36;
-  return Math.round(base * [1, 1, 1.5, 2, 2.5][era]);
+  return Math.max(1, Math.round(base * [1, 1, 1.5, 2, 2.5][era] * (civ.pace ?? NORMAL_PACE)));
 }
 
 export function projectReward(id: string, city: City, civ: CivState): { gold: number; sci: number; food: number; text: string } {
@@ -2901,13 +2911,13 @@ export function updateCityLoyalty(g: GameState): void {
   for (const c of [...g.cities]) {
     if (c.isCapital) { c.loyalty = 100; continue; }
     if (hasFortifiedGarrison(g, c)) {
-      c.loyalty = Math.min(100, cityLoyalty(c) + cityLoyaltyGain(c));
+      c.loyalty = Math.min(100, cityLoyalty(c) + cityLoyaltyGain(c) * (gameSpeed(g) === "fast" ? 2 : 1));
     } else if (c.owner === "vandals") {
       // Le Royaume Vandale maintient ses propres villes rebelles.
       c.loyalty = cityLoyalty(c);
     } else {
       const beforeLoyalty = cityLoyalty(c);
-      c.loyalty = Math.max(0, beforeLoyalty - cityLoyaltyLoss(c));
+      c.loyalty = Math.max(0, beforeLoyalty - cityLoyaltyLoss(c) * (gameSpeed(g) === "fast" ? 2 : 1));
       if (c.loyalty <= 0) rebelCity(g, c);
       else if (c.owner === g.playerCiv && ((beforeLoyalty > 50 && c.loyalty <= 50) || (beforeLoyalty > 20 && c.loyalty <= 20))) {
         g.log.unshift("⚠ " + c.name + " : loyauté " + c.loyalty + " %. Fortifiez une unité militaire dans cette ville pour éviter une rébellion.");
@@ -3422,7 +3432,7 @@ export const randInt = (min: number, max: number): number => min + Math.floor(Ma
 export function initialChoiceEvents(g: GameState): ChoiceEventState {
   return {
     era: getCivEra(g.civs[g.playerCiv]), eraStart: g.turn, count: 0, target: randInt(7, 8),
-    nextTurn: Math.max(2, g.turn + randInt(9, 12)), lastTurn: 0, lastRandomTurn: 0,
+    nextTurn: Math.max(2, g.turn + turnSpan(g, randInt(9, 12))), lastTurn: 0, lastRandomTurn: 0,
     seen: [], pending: null, followups: [], history: [],
   };
 }
@@ -3526,7 +3536,7 @@ export function updateChoiceEvents(g: GameState): void {
   g.choiceEvents = s;
   if (s.era !== era) {
     s.era = era; s.eraStart = g.turn; s.count = 0; s.target = randInt(7, 8);
-    s.nextTurn = Math.max(g.turn + randInt(8, 11), s.lastTurn + 10);
+    s.nextTurn = Math.max(g.turn + turnSpan(g, randInt(8, 11)), s.lastTurn + turnSpan(g, 10));
   }
   const cities = g.cities.filter((c) => c.owner === g.playerCiv);
   if (cities.length === 0 || s.pending) return;
@@ -3538,7 +3548,7 @@ export function updateChoiceEvents(g: GameState): void {
     s.pending = { id: f.id, cityId: city.id, era, turn: g.turn };
     s.count++; s.lastTurn = g.turn;
     s.history = [...s.history.slice(-39), { id: f.id, turn: g.turn, era }];
-    s.nextTurn = Math.max(s.nextTurn, g.turn + 10);
+    s.nextTurn = Math.max(s.nextTurn, g.turn + turnSpan(g, 10));
     return;
   }
 
@@ -3546,8 +3556,8 @@ export function updateChoiceEvents(g: GameState): void {
   const civ = g.civs[g.playerCiv];
   const progress = eraTechCount(civ, era);
   const expected = Math.floor(progress / 12 * s.target);
-  if (s.count < expected && g.turn >= s.lastTurn + 10 && s.nextTurn > g.turn + 2 && s.followups.length === 0) {
-    s.nextTurn = Math.max(g.turn, s.lastTurn + 10, s.eraStart + 3);
+  if (s.count < expected && g.turn >= s.lastTurn + turnSpan(g, 10) && s.nextTurn > g.turn + 2 && s.followups.length === 0) {
+    s.nextTurn = Math.max(g.turn, s.lastTurn + turnSpan(g, 10), s.eraStart + turnSpan(g, 3));
   }
 
   if (g.turn < s.nextTurn) return;
@@ -3588,7 +3598,7 @@ export function updateChoiceEvents(g: GameState): void {
   s.count++; s.lastTurn = g.turn; s.lastRandomTurn = g.turn;
   s.seen.push(ev.id);
   s.history = [...s.history.slice(-39), { id: ev.id, turn: g.turn, era }];
-  s.nextTurn = g.turn + randInt(14, 17);
+  s.nextTurn = g.turn + turnSpan(g, randInt(14, 17));
 }
 
 export function revealEventArea(g: GameState, cq: number, cr: number, radius: number): void {
@@ -3808,7 +3818,7 @@ export function updateDarkAge(g: GameState, wasActive: boolean): void {
   }
   if (era > da.era) {
     da.era = era;
-    da.nextTurn = g.turn + 10 + Math.floor(Math.random() * 71);
+    da.nextTurn = g.turn + turnSpan(g, 10 + Math.floor(Math.random() * 71));
   }
   if (wasActive) {
     da.remaining = Math.max(0, da.remaining - 1);
@@ -3837,7 +3847,7 @@ export function updateDarkAge(g: GameState, wasActive: boolean): void {
   if (pending === da.era && g.turn < da.nextTurn) return;
   da.triggered.push(pending);
   da.activeEra = pending;
-  da.remaining = DARK_AGE_DURATION;
+  da.remaining = darkAgeDuration(g);
   da.notice = { kind: "start", era: pending };
   const invaded = spawnDarkAgeInvasion(g);
   g.fog = recomputeFog(g);
@@ -3958,7 +3968,7 @@ export function updateInvasions(g: GameState, darkEndedNow: boolean): void {
     return;
   }
   inv.status = "active";
-  inv.remaining = INVASION_DURATION;
+  inv.remaining = invasionDuration(g);
   inv.elapsed = 0;
   const added = spawnInvasionElites(g, 60, true);
   inv.notice = { kind: "start", count: added };
@@ -4099,6 +4109,7 @@ export function decodeSave(text: string): SaveData {
   const game = { ...raw, tiles, fog } as unknown as GameState;
   migrateV10(game);
   migrateHistory(game);
+  migrateSpeed(game);
   for (const c of game.cities) {
     if (c.prod?.kind === "project" && !CITY_PROJECTS[c.prod.id]) c.prod = null;
     if (c.projectsDone !== undefined && !isRecord(c.projectsDone)) delete c.projectsDone;
@@ -4584,13 +4595,17 @@ export function runEndTurn(prev: GameState): GameState {
     civ.gold += tradeInfo.totalGold;
     const myCities = g.cities.filter((c) => c.owner === cid);
     for (const c of myCities) {
+      if (c.mayor?.goals?.length && isHumanCiv(g, cid)) {
+        assignMayorCitizens(g, c);
+        chooseMayorProduction(g, c);
+      }
       const y = cityYields(c, g.tiles, civ);
       civ.gold += y.gold;
       totalSci += y.sci;
       if (c.hp < c.maxHp) c.hp = Math.min(c.maxHp, c.hp + 2);
       // Growth slowed by insufficient hygiene
       c.food = Math.round((c.food + worldCityGrowth(g, c, y.food, civ)) * 100) / 100;
-      const need = 12 + c.pop * 7;
+      const need = growthNeed(g, c.pop);
       if (c.ownedTiles.length < 18) expandCityTerritory(g, c);
       if (c.food >= need && hygienePenalty(c) < 1) {
         c.food -= need;
@@ -4696,9 +4711,9 @@ export function runEndTurn(prev: GameState): GameState {
     if (civ.currentTech) {
       civ.techProgress = Math.round((civ.techProgress + researchRate(totalSci, TECH_MAP[civ.currentTech])) * 100) / 100;
       const td = TECH_MAP[civ.currentTech];
-      if (td && civ.techProgress >= td.cost) {
+      if (td && civ.techProgress >= effectiveTechCost(g, td)) {
         civ.techs.push(td.id);
-        civ.techProgress -= td.cost;
+        civ.techProgress -= effectiveTechCost(g, td);
         let firstMsg = "";
         if (!g.firstDiscovererByTech[td.id]) {
           g.firstDiscovererByTech[td.id] = cid;
@@ -4834,7 +4849,7 @@ export function runEndTurn(prev: GameState): GameState {
       } else if (!c.buildings.includes("granary") && ai.techs.includes("agriculture")) {
         c.prod = { kind: "bldg", id: "granary", progress: 0, cost: effectiveProdCost("bldg", "granary", ai) };
       } else if (c.pop >= 3 && g.cities.filter((x) => x.owner === cid).length < 4 && !g.units.some((x) => x.owner === cid && x.type === "settler") && !g.cities.some((x) => x.owner === cid && x.prod?.kind === "unit" && x.prod.id === "settler")) {
-        c.prod = { kind: "unit", id: "settler", progress: 0, cost: 30 };
+        c.prod = { kind: "unit", id: "settler", progress: 0, cost: Math.max(1, Math.round(30 * (ai.pace ?? NORMAL_PACE))) };
       } else {
         const options = Object.values(BUILDINGS).filter((x) => !x.wonder && (!x.civ || x.civ === cid) && (!x.tech || ai.techs.includes(x.tech)) && !buildingRequirementIssue(c, x, g.tiles, ai) && !c.buildings.includes(x.id));
         const oldOptions = options.filter((x) => !x.v11);
@@ -5540,6 +5555,197 @@ export function recordHistory(g: GameState): void {
   h.track = { cities: cityNow, wonders: wondersNow, wars: warsNow, eras, dark, invasion, catastrophes: catCount };
 }
 
+
+// ─── V12.8 : VITESSE DE PARTIE & MAIRE ──────────────────────────────────────
+
+export type GameSpeed = "normal" | "fast";
+export type MayorGoal = "growth" | "production" | "science" | "gold" | "defense" | "hygiene";
+
+/**
+ * Multiplicateur de rythme.
+ * Mesure initiale (IA, Méditerranée) : les 48 techs vers le tour 260.
+ * Normal est ralenti pour viser ~400 tours ; Rapide = moitié de Normal (~200).
+ * Le taux de recherche dépend du coût de base, donc on agit sur le seuil effectif.
+ */
+export const NORMAL_PACE = 1.5;
+
+export function migrateSpeed(g: GameState): void {
+  if (g.speed !== "fast") g.speed = "normal";
+  const pace = paceFactor(g);
+  for (const cid of ALL_CIVS) if (g.civs[cid]) g.civs[cid].pace = pace;
+}
+
+export function applyGameSpeed(g: GameState, speed: GameSpeed): GameState {
+  g.speed = speed === "fast" ? "fast" : "normal";
+  migrateSpeed(g);
+  return g;
+}
+
+export function gameSpeed(g: GameState | null | undefined): GameSpeed {
+  return g?.speed === "fast" ? "fast" : "normal";
+}
+export function paceFactor(g: GameState | null | undefined): number {
+  return gameSpeed(g) === "fast" ? NORMAL_PACE / 2 : NORMAL_PACE;
+}
+export function effectiveTechCost(g: GameState | null | undefined, t: TechDef | null | undefined): number {
+  if (!t) return 0;
+  return Math.max(1, Math.round(t.cost * paceFactor(g)));
+}
+export function scaleProdCost(g: GameState | null | undefined, cost: number): number {
+  return Math.max(1, Math.round(cost * paceFactor(g)));
+}
+export function growthNeed(g: GameState | null | undefined, pop: number): number {
+  return Math.max(1, Math.round((12 + pop * 7) * paceFactor(g)));
+}
+export function turnSpan(g: GameState | null | undefined, turns: number): number {
+  return gameSpeed(g) === "fast" ? Math.max(1, Math.round(turns / 2)) : turns;
+}
+export function darkAgeDuration(g: GameState): number {
+  return turnSpan(g, DARK_AGE_DURATION);
+}
+export function invasionDuration(g: GameState): number {
+  return turnSpan(g, INVASION_DURATION);
+}
+
+export function techRequirements(t: TechDef): string[] {
+  return t.requires ?? t.req ?? [];
+}
+
+export const MAYOR_GOALS: MayorGoal[] = ["growth", "production", "science", "gold", "defense", "hygiene"];
+
+function goalWeight(goals: MayorGoal[], goal: MayorGoal): number {
+  return goals.includes(goal) ? 3 : 1;
+}
+
+export function assignMayorCitizens(g: GameState, city: City): void {
+  const goals = city.mayor?.goals ?? [];
+  if (!goals.length) return;
+  const civ = g.civs[city.owner];
+  const center = idx(city.q, city.r);
+  const candidates = city.ownedTiles.filter((ti) => ti !== center);
+  const scoreTile = (ti: number) => {
+    const [f, p, gold, s] = tileYields(g.tiles[ti], civ);
+    return f * goalWeight(goals, "growth")
+      + p * goalWeight(goals, "production")
+      + gold * goalWeight(goals, "gold")
+      + s * goalWeight(goals, "science")
+      + (goals.includes("defense") ? p * 0.4 + f * 0.2 : 0)
+      + (goals.includes("hygiene") ? f * 0.6 : 0);
+  };
+  const ranked = [...candidates].sort((a, b) => scoreTile(b) - scoreTile(a) || a - b);
+  const slots = Math.min(18, city.pop);
+  const specialistScore = goalWeight(goals, "science") + goalWeight(goals, "gold");
+  const chosen: number[] = [];
+  for (const ti of ranked) {
+    if (chosen.length >= slots) break;
+    if ((goals.includes("science") || goals.includes("gold")) && !goals.includes("growth") && scoreTile(ti) < specialistScore) continue;
+    chosen.push(ti);
+  }
+  city.workedTiles = chosen;
+}
+
+function mayorBuildingScore(b: BldgDef, goals: MayorGoal[], city: City): number {
+  let s = 1;
+  s += (b.food ?? 0) * goalWeight(goals, "growth") * 2;
+  s += (b.prod ?? 0) * goalWeight(goals, "production") * 2;
+  s += (b.sci ?? 0) * goalWeight(goals, "science") * 2;
+  s += (b.gold ?? 0) * goalWeight(goals, "gold") * 2;
+  s += (b.def ?? 0) * goalWeight(goals, "defense") * 2;
+  s += (b.hygiene ?? 0) * goalWeight(goals, "hygiene") * 3;
+  s += (b.loyaltyGain ?? 0) * goalWeight(goals, "hygiene");
+  s += (b.loyaltyLoss ?? 0) * goalWeight(goals, "hygiene");
+  if (b.wonder && goals.includes("production")) s += 2;
+  if (city.pop >= 4 && (b.food ?? 0) > 0) s += goals.includes("growth") ? 2 : 0;
+  return s;
+}
+
+function mayorCanBuild(g: GameState, city: City, b: BldgDef, civ: CivState): boolean {
+  if (b.wonder === "victory") return canBuildVictoryWonder(g, city.owner, b.id, city.id);
+  if (b.civ && b.civ !== city.owner) return false;
+  if (b.tech && !civ.techs.includes(b.tech)) return false;
+  if ((b.era ?? 1) > getCivEra(civ) && b.wonder) return false;
+  if (b.coastal && !isCityCoastal(city, g.tiles)) return false;
+  if (city.buildings.includes(b.id)) return false;
+  if (buildingRequirementIssue(city, b, g.tiles, civ)) return false;
+  if (b.wonder === "world" && g.worldWondersBuilt[b.id]) return false;
+  if (b.wonder === "national" && g.cities.some((o) => o.owner === city.owner && o.buildings.includes(b.id))) return false;
+  return true;
+}
+
+export function chooseMayorProduction(g: GameState, city: City): void {
+  const goals = city.mayor?.goals ?? [];
+  if (!goals.length || city.prod) return;
+  const civ = g.civs[city.owner];
+  const buildings = Object.values(BUILDINGS).filter((b) => mayorCanBuild(g, city, b, civ));
+  buildings.sort((a, b) => mayorBuildingScore(b, goals, city) - mayorBuildingScore(a, goals, city));
+
+  const myUnits = g.units.filter((u) => u.owner === city.owner && !UNITS[u.type].civil).length;
+  const up = militaryUpkeep(g, city.owner);
+  const income = g.cities.filter((x) => x.owner === city.owner).reduce((a, x) => a + cityYields(x, g.tiles, civ).gold, 0) + computeTradeRoutes(g, city.owner).totalGold - civBuildingUpkeep(g, city.owner);
+  const queuedMilitary = g.cities.filter((x) => x.owner === city.owner && x.prod?.kind === "unit" && !UNITS[x.prod.id]?.civil).length;
+  const canRecruit = myUnits + queuedMilitary < Math.max(1, up.cap) && (civ.gold >= 20 || up.total < income);
+  const strained = income - up.total < 0 && civ.gold < 80;
+
+  const setProd = (kind: "unit" | "bldg" | "project", id: string, cost: number) => {
+    city.prod = { kind, id, progress: 0, cost };
+    const label = kind === "unit" ? UNITS[id]?.name ?? id : kind === "bldg" ? BUILDINGS[id]?.name ?? id : (CITY_PROJECTS[id]?.name ?? id);
+    g.log.unshift("🎩 " + city.name + " : le maire lance " + label + ".");
+  };
+
+  if (goals.includes("defense") && canRecruit) {
+    const uid = civ.techs.includes("iron") && UNITS[CIVS[city.owner].uniqueUnit] ? CIVS[city.owner].uniqueUnit : civ.techs.includes("bronze") ? "spearman" : "warrior";
+    setProd("unit", uid, effectiveProdCost("unit", uid, civ));
+    return;
+  }
+  if (goals.includes("hygiene")) {
+    const hy = buildings.find((b) => (b.hygiene ?? 0) > 0 && !b.wonder);
+    if (hy) { setProd("bldg", hy.id, effectiveProdCost("bldg", hy.id, civ)); return; }
+  }
+  if (strained) {
+    const fiscal = buildings.find((b) => !b.wonder && (b.gold ?? 0) > buildingUpkeep(b));
+    if (fiscal) { setProd("bldg", fiscal.id, effectiveProdCost("bldg", fiscal.id, civ)); return; }
+    setProd("project", "project_fair", projectCost("project_fair", civ));
+    return;
+  }
+  if (goals.includes("growth") && !city.buildings.includes("granary") && civ.techs.includes("agriculture")) {
+    const granary = BUILDINGS.granary;
+    if (granary && mayorCanBuild(g, city, granary, civ)) { setProd("bldg", "granary", effectiveProdCost("bldg", "granary", civ)); return; }
+  }
+  const best = buildings[0];
+  if (best) { setProd("bldg", best.id, effectiveProdCost("bldg", best.id, civ)); return; }
+  if (canRecruit && goals.includes("defense")) {
+    setProd("unit", "warrior", effectiveProdCost("unit", "warrior", civ));
+    return;
+  }
+  const projectId = goals.includes("science") ? "project_science" : goals.includes("gold") ? "project_fair" : goals.includes("defense") ? "project_drills" : "project_fair";
+  setProd("project", projectId, projectCost(projectId, civ));
+}
+
+export function runMayors(g: GameState): void {
+  for (const city of g.cities) {
+    if (!city.mayor?.goals?.length) continue;
+    if (!isHumanCiv(g, city.owner)) continue;
+    assignMayorCitizens(g, city);
+    chooseMayorProduction(g, city);
+  }
+}
+
+export function appointMayor(prev: GameState, cityId: string, goals: MayorGoal[]): GameState {
+  const clean = goals.filter((x, i) => MAYOR_GOALS.includes(x) && goals.indexOf(x) === i).slice(0, 2);
+  if (clean.length < 1) return prev;
+  return {
+    ...prev,
+    cities: prev.cities.map((c) => c.id === cityId && c.owner === prev.playerCiv ? { ...c, mayor: { goals: clean } } : c),
+  };
+}
+
+export function dismissMayor(prev: GameState, cityId: string): GameState {
+  return {
+    ...prev,
+    cities: prev.cities.map((c) => c.id === cityId ? { ...c, mayor: null } : c),
+  };
+}
+
 // ─── MULTIPLAYER ENGINE HELPERS ─────────────────────────────────────────────
 export function isCityTile(g: GameState, q: number, r: number): boolean {
   if (q < 0 || r < 0 || q >= g.w || r >= g.h) return false;
@@ -5646,7 +5852,7 @@ export function checkMeetingsForCiv(g: GameState, cid: CivId, fog: FogState[]): 
 
 export function initMultiplayerGame(
   players: { civ: CivId; name: string; founder?: FounderProfile }[],
-  options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string }
+  options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string; speed?: GameSpeed }
 ): { game: GameState; fogByCiv: Partial<Record<CivId, FogState[]>> } {
   const ordered = [...players].sort((a, b) => CIV_IDS.indexOf(a.civ) - CIV_IDS.indexOf(b.civ));
   const first = ordered[0];

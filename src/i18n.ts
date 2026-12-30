@@ -951,6 +951,7 @@ export function tRuleParagraphs(lang: Lang, tab: string, frParagraphs: string[])
 }
 
 const PHRASE_EN: [RegExp, string][] = [
+  [/🎩 (.+?) : le maire lance (.+?)\./g, "🎩 $1: the mayor starts $2."],
   [/🏛 753 av\. J\.-C\. — Vous guidez /g, "🏛 753 BC — You lead "],
   [/\. Fondez votre capitale avec votre Colon !/g, ". Found your capital with your Settler!"],
   [/🗺 Explorez le brouillard : ruines antiques sur terre et épaves en mer\./g, "🗺 Explore the fog: ancient ruins on land and shipwrecks at sea."],

@@ -41,7 +41,7 @@ import {
   factionName,
   eraTechCount,
   getCivEra,
-  canResearch,
+  canResearch, techRequirements, effectiveTechCost, growthNeed, appointMayor, dismissMayor, gameSpeed,
   nextResearch,
   greatPersonText,
   grantGreatPerson,
@@ -692,6 +692,8 @@ export default function ImperiumRomanum() {
   const [lang, setLangState] = useState<Lang>(() => loadSavedLang());
   const setLang = useCallback((next: Lang) => { setLangState(next); saveLang(next); }, []);
   const [mapType, setMapType] = useState<MapType>("continents");
+  const [gameSpeedChoice, setGameSpeedChoice] = useState<"normal" | "fast">("normal");
+  const [mayorDraft, setMayorDraft] = useState<string[]>([]);
   const setupCiv = setup.civ;
   const [introStep, setIntroStep] = useState<number>(0);
   const [ruleTab, setRuleTab] = useState<"victory" | "cities" | "army" | "tech" | "trade" | "wonders" | "barbarians" | "atlantis" | "scores">("victory");
@@ -1073,7 +1075,7 @@ export default function ImperiumRomanum() {
       return;
     }
     setMpError(null);
-    const room = createHotseatRoom(hsPlayers, mapType);
+    const room = createHotseatRoom(hsPlayers, mapType, gameSpeedChoice);
     const firstCiv = activeCivOf(room)!;
     const firstPlayer = room.players.find((p) => p.civ === firstCiv)!;
     const view = projectForPlayer(room, firstPlayer)!;
@@ -1190,7 +1192,7 @@ export default function ImperiumRomanum() {
   }, []);
 
   const startGame = useCallback(() => {
-    const g = startFounderGame(setup, { mapType });
+    const g = startFounderGame(setup, { mapType, speed: gameSpeedChoice });
     if (!g) return;
     setGame(g);
     setIntroStep(1);
@@ -1853,6 +1855,11 @@ export default function ImperiumRomanum() {
       ctx.strokeStyle = c.id === selCityId ? "#F1C40F" : "#FFFFFF";
       ctx.lineWidth = c.id === selCityId ? 3 : 1.8;
       ctx.stroke();
+      if (c.mayor?.goals?.length) {
+        ctx.font = Math.max(10, hr * 0.7) + "px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("🎩", sx + hr * 0.55, sy - hr * 0.45);
+      }
       ctx.font = `${Math.max(11, Math.round(14 * z))}px sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -2588,7 +2595,7 @@ export default function ImperiumRomanum() {
           <div style={{ marginBottom: 14, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div style={{ minWidth: 0 }}>
               <div data-testid="version-badge" style={{ fontSize: 12, color: theme.text.secondary, letterSpacing: 1.1, textTransform: "uppercase" }}>
-                {lang === "en" ? "753 BC · Ancient 4X · v12.7" : "753 av. J.-C. · 4X Antique · v12.7"}
+                {lang === "en" ? "753 BC · Ancient 4X · v12.8" : "753 av. J.-C. · 4X Antique · v12.8"}
               </div>
               <h1 style={{ margin: "4px 0 0", fontSize: 26, fontWeight: 700 }}>Imperium Romanum</h1>
             </div>
@@ -2717,6 +2724,21 @@ export default function ImperiumRomanum() {
                         + Ajouter un joueur ({hsPlayers.length}/5)
                       </button>
                     )}
+                    
+                    <div style={{ marginBottom: 10 }} data-testid="hotseat-speed">
+                      <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>{lang === "en" ? "⏳ Game speed" : "⏳ Vitesse de partie"}</div>
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                        {(["normal", "fast"] as const).map((sp) => {
+                          const sel = gameSpeedChoice === sp;
+                          return (
+                            <button key={sp} type="button" data-testid={"hotseat-speed-" + sp} onClick={() => setGameSpeedChoice(sp)}
+                              style={{ textAlign: "left", padding: "9px 10px", borderRadius: 8, cursor: "pointer", background: sel ? theme.bg.elevated : theme.bg.base, border: "2px solid " + (sel ? "#1d5f8a" : theme.border.default), color: theme.text.primary, fontSize: 12 }}>
+                              <div style={{ fontWeight: 700 }}>{sp === "normal" ? (lang === "en" ? "Normal (~400 turns)" : "Normal (~400 tours)") : (lang === "en" ? "Fast (~200 turns)" : "Rapide (~200 tours)")}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                     <button type="button" data-testid="hs-start-btn" onClick={startHotseatGame} style={{ ...primary, background: "#157347" }}>
                       ⚔ Lancer la partie Hotseat ({hsPlayers.length} joueurs)
                     </button>
@@ -3016,6 +3038,25 @@ export default function ImperiumRomanum() {
                 )}
               </div>
 
+              
+              <div style={{ ...card }} data-testid="lobby-speed">
+                <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>{lang === "en" ? "⏳ Game speed" : "⏳ Vitesse de partie"}</div>
+                {mpRoom.isHost ? (
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                    {(["normal", "fast"] as const).map((sp) => {
+                      const sel = (mpRoom.speed ?? "normal") === sp;
+                      return (
+                        <button key={sp} type="button" data-testid={"lobby-speed-" + sp} onClick={() => { setGameSpeedChoice(sp); mpClientRef.current?.send({ type: "set_speed", speed: sp }); }}
+                          style={{ textAlign: "left", padding: "9px 10px", borderRadius: 8, cursor: "pointer", background: sel ? theme.bg.elevated : theme.bg.base, border: "2px solid " + (sel ? "#1d5f8a" : theme.border.default), color: theme.text.primary, fontSize: 12 }}>
+                          <div style={{ fontWeight: 700 }}>{sp === "normal" ? (lang === "en" ? "Normal (~400 turns)" : "Normal (~400 tours)") : (lang === "en" ? "Fast (~200 turns)" : "Rapide (~200 tours)")}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 12, color: theme.text.secondary }}>{(mpRoom.speed ?? "normal") === "fast" ? (lang === "en" ? "Fast (~200 turns)" : "Rapide (~200 tours)") : (lang === "en" ? "Normal (~400 turns)" : "Normal (~400 tours)")}</div>
+                )}
+              </div>
               <div style={{ ...card }}>
                 <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>{lang === "en" ? "⏱ Turn timer" : "⏱ Minuteur de tour"}</div>
                 {mpRoom.isHost ? (
@@ -3049,7 +3090,7 @@ export default function ImperiumRomanum() {
                   type="button"
                   data-testid="mp-start-btn"
                   disabled={mpRoom.players.length < 2}
-                  onClick={() => mpClientRef.current?.send({ type: "start_game", mapType: mpRoom.mapType ?? mapType })}
+                  onClick={() => mpClientRef.current?.send({ type: "start_game", mapType: mpRoom.mapType ?? mapType, speed: mpRoom.speed ?? gameSpeedChoice })}
                   style={{ ...primary, background: mpRoom.players.length >= 2 ? "#157347" : theme.border.strong, opacity: mpRoom.players.length >= 2 ? 1 : 0.6, cursor: mpRoom.players.length >= 2 ? "pointer" : "not-allowed" }}
                 >
                   {mpRoom.players.length >= 2
@@ -3148,6 +3189,21 @@ export default function ImperiumRomanum() {
                         style={{ textAlign: "left", padding: "9px 10px", borderRadius: theme.radius.md, cursor: "pointer", background: sel ? theme.bg.elevated : theme.bg.base, border: "2px solid " + (sel ? activeCiv.color : theme.border.default), color: theme.text.primary, fontSize: 12 }}>
                         <div style={{ fontWeight: 700 }}>{tMapTypeLabel(lang, mt)}</div>
                         <div style={{ fontSize: 11, color: theme.text.secondary, marginTop: 2 }}>{t(lang, mt === "continents" ? "map_continents_desc" : "map_mediterranean_desc")}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              
+              <div style={{ ...card }} data-testid="solo-speed">
+                <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>{lang === "en" ? "⏳ Game speed" : "⏳ Vitesse de partie"}</div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                  {(["normal", "fast"] as const).map((sp) => {
+                    const sel = gameSpeedChoice === sp;
+                    return (
+                      <button key={sp} type="button" data-testid={"speed-" + sp} onClick={() => setGameSpeedChoice(sp)}
+                        style={{ textAlign: "left", padding: "9px 10px", borderRadius: 8, cursor: "pointer", background: sel ? theme.bg.elevated : theme.bg.base, border: "2px solid " + (sel ? "#1d5f8a" : theme.border.default), color: theme.text.primary, fontSize: 12 }}>
+                        <div style={{ fontWeight: 700 }}>{sp === "normal" ? (lang === "en" ? "Normal (~400 turns)" : "Normal (~400 tours)") : (lang === "en" ? "Fast (~200 turns)" : "Rapide (~200 tours)")}</div>
                       </button>
                     );
                   })}
@@ -3267,7 +3323,7 @@ export default function ImperiumRomanum() {
       <div data-testid="compact-topbar" style={{ height: 38, flex: "0 0 38px", boxSizing: "border-box", display: "flex", flexWrap: "nowrap", alignItems: "center", justifyContent: "space-between", gap: 3, padding: "2px 5px", background: theme.bg.elevated, borderBottom: `1px solid ${theme.border.default}`, fontSize: "clamp(9px, 2.6vw, 13px)", whiteSpace: "nowrap", overflowX: "auto", zIndex: 10 }}>
         <div style={{ display: "flex", alignItems: "center", gap: "clamp(4px, 1.3vw, 14px)", flexWrap: "nowrap", minWidth: 0 }}>
           <span title={"Or et revenu net par tour : " + goldBreakdownText(game)} onClick={() => setModal("trade")} style={{ cursor: "pointer" }}>🪙<strong>{fmtGold(pCiv.gold)}</strong> <span style={{ color: empireRates.gold < 0 ? theme.text.danger : theme.text.secondary }}>({empireRates.gold >= 0 ? "+" : ""}{fmtGold(empireRates.gold)})</span></span>
-          <span title={curTech ? `Recherche : ${curTech.name} (${Math.floor(pCiv.techProgress)}/${curTech.cost})` : "Recherche terminée"}>🔬<strong>{empireRates.sci}</strong></span>
+          <span title={curTech ? `Recherche : ${curTech.name} (${Math.floor(pCiv.techProgress)}/${effectiveTechCost(game, curTech)})` : "Recherche terminée"}>🔬<strong>{empireRates.sci}</strong></span>
           <button type="button" onClick={() => setModal("army")} title={`Armée / capacité · entretien ${fmtGold(armyInfo.total)} Or/tour · réduction casernes -${Math.round(armyInfo.reduction * 100)} %`} style={{ border: "none", background: "transparent", padding: 0, color: armyColor, font: "inherit", fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" }}>⚔{armyInfo.count}/{armyInfo.cap}</button>
           {isInvasion(game) && <span data-testid="invasion-indicator" title={lang === "en" ? "Barbarian Invasions: elite hordes across the map" : "Les Invasions Barbares : hordes d'élite sur toute la carte"} style={{ color: theme.text.danger, fontWeight: 700, whiteSpace: "nowrap" }}>🔥 {lang === "en" ? "Invasions" : "Invasions"} ({game.invasions!.remaining}t)</span>}
           <span title={`${tEra(lang, getCivEra(pCiv))} · ${tText(lang, formatYear(game.turn))}`}>{lang === "en" ? "E" : "É"}{getCivEra(pCiv)} · T{game.turn}{pCiv.raceMod !== 0 ? (pCiv.raceMod > 0 ? " 👑" : " ⚠") : ""}</span>
@@ -3760,7 +3816,7 @@ export default function ImperiumRomanum() {
             const penalty = hygienePenalty(selCity);
             const normalGrowth = cityGrowth(selCity, y.food, pCiv);
             const growth = worldCityGrowth(game, selCity, y.food, pCiv);
-            const needFood = 12 + selCity.pop * 7;
+            const needFood = growthNeed(game, selCity.pop);
             let turnsToGrow: number | null = growth > 0 ? Math.max(1, Math.ceil((needFood - selCity.food) / growth)) : null;
             if (isDarkAge(game) && normalGrowth > 0) {
               const darkTurns = game.darkAge!.remaining;
@@ -3808,6 +3864,46 @@ export default function ImperiumRomanum() {
                     <button type="button" aria-label={lang === "en" ? "Close city" : "Fermer la ville"} onClick={close} style={compactBtn}>✕</button>
                   </div>
                 </div>
+                                {mine && (
+                  <div data-testid="mayor-panel" style={{ margin: "8px 0", padding: 8, borderRadius: 8, background: theme.bg.subtle, fontSize: 12 }}>
+                    {!selCity.mayor?.goals?.length ? (
+                      <>
+                        <button type="button" data-testid="appoint-mayor-btn" onClick={() => setMayorDraft([])} style={{ ...compactBtn, fontWeight: 700 }}>
+                          {lang === "en" ? "🎩 Appoint a Mayor" : "🎩 Nommer un maire"}
+                        </button>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 6 }}>
+                          {([
+                            ["growth", lang === "en" ? "Growth" : "Croissance"],
+                            ["production", "Production"],
+                            ["science", "Science"],
+                            ["gold", lang === "en" ? "Gold" : "Or"],
+                            ["defense", lang === "en" ? "Defense" : "Défense"],
+                            ["hygiene", lang === "en" ? "Hygiene & loyalty" : "Hygiène & loyauté"],
+                          ] as const).map(([id, label]) => {
+                            const on = mayorDraft.includes(id);
+                            return (
+                              <button key={id} type="button" data-testid={"mayor-goal-" + id} onClick={() => setMayorDraft((prev) => on ? prev.filter((x) => x !== id) : prev.length >= 2 ? prev : [...prev, id])}
+                                style={{ ...compactBtn, fontWeight: on ? 700 : 500, borderColor: on ? theme.text.accent : theme.border.default }}>
+                                {on ? "✓ " : ""}{label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <button type="button" data-testid="confirm-mayor-btn" disabled={mayorDraft.length < 1} onClick={() => setGame((prev) => prev ? appointMayor(prev, selCity.id, mayorDraft as never) : prev)}
+                          style={{ ...compactBtn, marginTop: 6, opacity: mayorDraft.length < 1 ? 0.5 : 1 }}>
+                          {lang === "en" ? "Confirm mayor" : "Confirmer le maire"}
+                        </button>
+                      </>
+                    ) : (
+                      <div>
+                        <div data-testid="mayor-active">🎩 {lang === "en" ? "Mayor" : "Maire"} : {selCity.mayor.goals.map((goal) => (lang === "en" ? { growth: "Growth", production: "Production", science: "Science", gold: "Gold", defense: "Defense", hygiene: "Hygiene & loyalty" } : { growth: "Croissance", production: "Production", science: "Science", gold: "Or", defense: "Défense", hygiene: "Hygiène & loyauté" })[goal]).join(", ")}</div>
+                        <button type="button" data-testid="dismiss-mayor-btn" onClick={() => { setMayorDraft([]); setGame((prev) => prev ? dismissMayor(prev, selCity.id) : prev); }} style={{ ...compactBtn, marginTop: 6, fontWeight: 700 }}>
+                          {lang === "en" ? "Take back control" : "Reprendre la main"}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
                 <div style={{ fontSize: 12, marginBottom: 4 }}>🌾+{y.food} · ⚒+{y.prod} · 🪙+{y.gold} · 🔬+{y.sci} · 🛡{y.def}{selCity.isCapital ? " · 🏛 Palais : +" + PALACE_GOLD + " Or inclus" : ""}</div>
                 <div data-testid="city-loyalty" style={{ fontSize: 12, marginBottom: 5, fontWeight: 600, color: !selCity.isCapital && !hasFortifiedGarrison(game, selCity) ? theme.text.warning : theme.text.success }}>
                   {selCity.catastrophe && <div data-testid="city-catastrophe" style={{ color: theme.text.danger }}>⚠ {CATASTROPHE_MAP[selCity.catastrophe.id]?.title ?? "Catastrophe"} : {[selCity.catastrophe.food ? "-" + selCity.catastrophe.food + " Nourr" : "", selCity.catastrophe.prod ? "-" + selCity.catastrophe.prod + " Prod" : "", selCity.catastrophe.gold ? "-" + selCity.catastrophe.gold + " Or" : ""].filter(Boolean).join(", ")} · encore {selCity.catastrophe.remaining} tour(s)</div>}
@@ -4046,7 +4142,7 @@ export default function ImperiumRomanum() {
               <div style={{ padding: 10, marginBottom: 12, borderRadius: 8, background: theme.fill.accentSubtle, fontSize: 13 }}>
                 <strong>{eraTechCount(pCiv, getCivEra(pCiv))} / 12 techs de l'Ère {getCivEra(pCiv)}</strong>
                 <div>Il faut découvrir les 12 technologies de l'ère en cours pour passer à la suivante. {RESEARCH_PACE}</div>
-                {curTech && <div>Recherche actuelle : <strong>{curTech.name}</strong> · {fmtGold(researchRate(empireRates.sci, curTech))} points/tour · {Math.max(1, Math.ceil((curTech.cost - pCiv.techProgress) / Math.max(0.01, researchRate(empireRates.sci, curTech))))} tours restants</div>}
+                {curTech && <div>Recherche actuelle : <strong>{curTech.name}</strong> · {fmtGold(researchRate(empireRates.sci, curTech))} points/tour · {Math.max(1, Math.ceil((effectiveTechCost(game, curTech) - pCiv.techProgress) / Math.max(0.01, researchRate(empireRates.sci, curTech))))} tours restants</div>}
                 {pCiv.spec && <div>Spécialisation : <strong>{SPECS[pCiv.spec].name}</strong> — {SPECS[pCiv.spec].desc}</div>}
                 {pCiv.raceMod !== 0 && <div><strong>{raceLabel(pCiv)}</strong></div>}
                 {[2, 3, 4].filter((e) => (game.eraRace[e] ?? []).length > 0).map((e) => (
@@ -4075,8 +4171,13 @@ export default function ImperiumRomanum() {
                           opacity: done || avail || cur ? 1 : 0.55, color: theme.text.primary,
                         }}
                       >
-                        <div style={{ fontSize: 13, fontWeight: 600 }}>{done ? "✓ " : ""}{tTech(lang, t.id)} <span style={{ fontSize: 11, color: theme.text.secondary }}>({t.cost} Sci{!done && avail ? " · ~" + Math.max(1, Math.ceil((t.cost - (cur ? pCiv.techProgress : 0)) / Math.max(0.01, researchRate(empireRates.sci, t)))) + (lang === "en" ? " turns" : " tours") : ""})</span></div>
+                        <div style={{ fontSize: 13, fontWeight: 600 }}>{done ? "✓ " : ""}{tTech(lang, t.id)} <span style={{ fontSize: 11, color: theme.text.secondary }}>({effectiveTechCost(game, t)} Sci{!done && avail ? " · ~" + Math.max(1, Math.ceil((t.cost - (cur ? pCiv.techProgress : 0)) / Math.max(0.01, researchRate(empireRates.sci, t)))) + (lang === "en" ? " turns" : " tours") : ""})</span></div>
                         <div style={{ fontSize: 11, color: theme.text.secondary, marginTop: 2 }}>{tTechDesc(lang, t.id)}</div>
+                        {!done && !avail && techRequirements(t).length > 0 && t.era <= getCivEra(pCiv) && (
+                          <div data-testid={"tech-requires-" + t.id} style={{ fontSize: 11, marginTop: 3, fontWeight: 700, color: theme.text.warning }}>
+                            {lang === "en" ? "Requires: " : "Requiert : "}{techRequirements(t).map((id) => tTech(lang, id)).join(", ")}
+                          </div>
+                        )}
                         {t.greatPersonId && (
                           <div style={{ fontSize: 11, marginTop: 3, color: theme.text.accent, fontWeight: 600 }}>
                             ⭐ {tGreatPerson(lang, t.greatPersonId)} ({greatPersonText(t.greatPersonId)}) — {game.claimedGreatPeople.includes(t.greatPersonId) ? "déjà recruté" : "pour la 1re civilisation"}
@@ -4219,7 +4320,7 @@ export default function ImperiumRomanum() {
 
             {modal === "science" && (() => {
               const myCities = game.cities.filter((c) => c.owner === game.playerCiv);
-              const turnsLeft = curTech ? Math.max(1, Math.ceil((curTech.cost - pCiv.techProgress) / Math.max(0.01, researchRate(empireRates.sci, curTech)))) : 0;
+              const turnsLeft = curTech ? Math.max(1, Math.ceil((effectiveTechCost(game, curTech) - pCiv.techProgress) / Math.max(0.01, researchRate(empireRates.sci, curTech)))) : 0;
               return (
                 <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                   <div style={{ padding: 12, borderRadius: 10, background: theme.fill.accentSubtle, fontSize: 13 }}>
@@ -4232,7 +4333,7 @@ export default function ImperiumRomanum() {
                     </ul>
                   </div>
                   <div style={{ padding: 10, borderRadius: 8, background: theme.bg.subtle, fontSize: 13 }}>
-                    <strong>Recherche en cours :</strong> {curTech ? `${curTech.name} (${pCiv.techProgress}/${curTech.cost} Sci · ${turnsLeft} tour${turnsLeft > 1 ? "s" : ""})` : "Toutes les technologies découvertes !"} · <strong>Total empire : +{empireRates.sci} Sci/tour</strong>
+                    <strong>Recherche en cours :</strong> {curTech ? `${curTech.name} (${pCiv.techProgress}/${effectiveTechCost(game, curTech)} Sci · ${turnsLeft} tour${turnsLeft > 1 ? "s" : ""})` : "Toutes les technologies découvertes !"} · <strong>Total empire : +{empireRates.sci} Sci/tour</strong>
                     <div style={{ marginTop: 4, color: theme.text.secondary }}>{RESEARCH_PACE}{curTech && <> Recherche actuelle : {fmtGold(researchRate(empireRates.sci, curTech))} points/tour.</>}</div>
                   </div>
                   <div style={{ fontWeight: 700, fontSize: 13 }}>Productivité scientifique par ville ({myCities.length})</div>
@@ -4316,9 +4417,10 @@ export default function ImperiumRomanum() {
                 <div style={{ fontSize: 12, color: theme.text.secondary, marginBottom: 10 }}>
                   <strong style={{ color: pDef.color }}>{tCiv(lang, game.playerCiv)}</strong> · {tEra(lang, getCivEra(pCiv))} · {t(lang, "turn_label")} {game.turn} · {formatYear(game.turn)}
                   {game.mapType && <div>{tMapTypeLabel(lang, game.mapType)}{game.mapPresetId ? ` — ${tMapPresetName(lang, game.mapPresetId)}` : ""}</div>}
+                  <div data-testid="game-speed-info">{lang === "en" ? "Game speed" : "Vitesse de partie"} : {gameSpeed(game) === "fast" ? (lang === "en" ? "Fast (~200 turns)" : "Rapide (~200 tours)") : (lang === "en" ? "Normal (~400 turns)" : "Normal (~400 tours)")}</div>
                   {pCiv.spec && <div>{lang === "en" ? "Specialization" : "Spécialisation"} : {tSpec(lang, pCiv.spec).name} — {tSpec(lang, pCiv.spec).desc}</div>}
                   {pCiv.raceMod !== 0 && <div>{raceLabel(pCiv)}</div>}
-                  {curTech && <div>{lang === "en" ? "Research" : "Recherche"} : {tTech(lang, curTech.id)} ({Math.floor(pCiv.techProgress)}/{curTech.cost})</div>}
+                  {curTech && <div>{lang === "en" ? "Research" : "Recherche"} : {tTech(lang, curTech.id)} ({Math.floor(pCiv.techProgress)}/{effectiveTechCost(game, curTech)})</div>}
                 </div>
                 {isMpPlaying && mpRoom ? (
                   <div style={{ marginBottom: 10, display: "flex", flexDirection: "column", gap: 6 }}>
@@ -4409,7 +4511,7 @@ export default function ImperiumRomanum() {
                   return (
                     <div key={c.id} style={{ padding: 10, borderRadius: 8, background: theme.bg.subtle, fontSize: 12 }}>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                        <strong style={{ fontSize: 14 }}>{c.isCapital ? "★ " : ""}{c.name} <span style={{ fontWeight: 400 }}>· Pop {c.pop}</span></strong>
+                        <strong style={{ fontSize: 14 }}>{c.mayor?.goals?.length ? "🎩 " : ""}{c.isCapital ? "★ " : ""}{c.name} <span style={{ fontWeight: 400 }}>· Pop {c.pop}</span></strong>
                         <div style={{ display: "flex", gap: 4 }}>
                           <button type="button" onClick={() => openCity(c)} style={compactBtn}>Ouvrir</button>
                           <button type="button" onClick={() => { centerOn(c.q, c.r, cam.zoom); setModal("none"); }} style={compactBtn}>Centrer</button>
