@@ -21,6 +21,21 @@ import {
   type DiplomacyState,
 } from "./diplomacy";
 export * from "./diplomacy";
+import {
+  cloneCongress,
+  cloneEspionage,
+  hasActiveResolution,
+  initialCongress,
+  initialEspionage,
+  migrateV1216,
+  updateCongress,
+  updateCulturalInfluence,
+  updateEspionage,
+  type CongressState,
+  type CulturalStats,
+  type EspionageState,
+} from "./espionageCongress";
+export * from "./espionageCongress";
 export { HANDCRAFTED_MAPS, HANDCRAFTED_MAP_BY_ID, pickRandomHandcraftedMapId, generateHandcraftedMap };
 // ─── TYPES ──────────────────────────────────────────────────────────────────
 export type CivId = "rome" | "carthage" | "gaul" | "greece" | "egypt" | "persia" | "vandals";
@@ -91,6 +106,7 @@ export interface City {
   culture?: number;
   /** Nombre de cases du territoire initial (anneau 1), sert au coût des cases suivantes. */
   cultureBase?: number;
+  cultureFlipTurns?: number;
 }
 export interface DiploRel {
   met: boolean; status: DiploStatus; tension: number; grievances: string[]; warnedClose?: boolean; roadAccess?: boolean;
@@ -161,6 +177,9 @@ export interface GameState {
   borderNotice?: string | null;
   borderNoticeEn?: string | null;
   diplomacy?: DiplomacyState;
+  espionage?: EspionageState;
+  congress?: CongressState;
+  culturalStats?: CulturalStats;
 }
 
 // ─── COMPACT DATA TABLES ────────────────────────────────────────────────────
@@ -1043,7 +1062,9 @@ export function computeTradeRoutes(g: GameState, civId: CivId): { routes: TradeR
           const wealthB = cityWealth(dest, g.tiles);
           const international = dest.owner !== civId;
           const openBonus = international && hasTreaty(g, civId, dest.owner, "open_borders") ? 1.15 : 1;
-          const baseGold = (civId === "persia" ? 2 : 0) + Math.round((2 + wealthA + wealthB) * (international ? 1.5 : 1) * openBonus * (civ.spec === "trade" ? 1.2 : 1));
+          const embargoMult = international && (hasActiveResolution(g, "embargo", civId) || hasActiveResolution(g, "embargo", dest.owner)) ? 0.5 : 1;
+          const congressTradeMult = (hasActiveResolution(g, "trade_tax") ? 1.25 : 1) * (international && hasActiveResolution(g, "open_seas") ? 1.15 : 1) * embargoMult;
+          const baseGold = (civId === "persia" ? 2 : 0) + Math.round((2 + wealthA + wealthB) * (international ? 1.5 : 1) * openBonus * congressTradeMult * (civ.spec === "trade" ? 1.2 : 1));
             const gold = fb(civ, "trade") ? baseGold + Math.max(1, Math.round(baseGold * fb(civ, "trade") / 100)) : baseGold;
           routes.push({ a: startCity, b: dest, international, wealthA, wealthB, gold });
         }
@@ -1197,7 +1218,7 @@ export function isCityCoastal(city: City, tiles: Tile[]): boolean {
   return neighbors(city.q, city.r).some(([nq, nr]) => TERRAINS[tiles[idx(nq, nr)].terrain].water);
 }
 
-export function cityYields(city: City, tiles: Tile[], civ: CivState): { food: number; prod: number; gold: number; sci: number; def: number; specialists: number } {
+export function cityYields(city: City, tiles: Tile[], civ: CivState, g?: GameState): { food: number; prod: number; gold: number; sci: number; def: number; specialists: number } {
   let food = 2, prod = 2, gold = 2, sci = 2, def = 4 + Math.floor(city.pop / 2);
   // Center tile always worked
   const cY = tileYields(tiles[idx(city.q, city.r)], civ);
@@ -1255,6 +1276,16 @@ export function cityYields(city: City, tiles: Tile[], civ: CivState): { food: nu
     prod = Math.max(1, Math.round(prod * civBuffMultiplier(civ, "prod")));
     gold = Math.max(0, Math.round(gold * civBuffMultiplier(civ, "gold")));
     sci = Math.max(0, Math.round(sci * civBuffMultiplier(civ, "sci")));
+  }
+  if (g) {
+    if (hasActiveResolution(g, "sci_festival")) sci = Math.round(sci * 1.2);
+    if (hasActiveResolution(g, "wonder_protection") && city.prod?.kind === "bldg" && BUILDINGS[city.prod.id]?.wonder) prod = Math.round(prod * 1.25);
+    if (hasActiveResolution(g, "peace_dividend") && !CIV_IDS.some((o) => o !== city.owner && civ.diplo[o]?.status === "war")) {
+      food = Math.round(food * 1.15);
+      gold = Math.round(gold * 1.1);
+    }
+    if (hasActiveResolution(g, "sanction_traitor", city.owner)) gold = Math.round(gold * 0.75);
+    if (hasActiveResolution(g, "open_seas") && neighbors(city.q, city.r).some(([nq, nr]) => TERRAINS[tiles[idx(nq, nr)]?.terrain]?.water)) gold += 1;
   }
   const prodMod = (civ.spec === "build" ? 1.15 : 1) * (1 + (civ.raceMod ?? 0));
   if (prodMod !== 1) prod = Math.max(1, Math.round(prod * prodMod));
@@ -1478,8 +1509,8 @@ export function buildingCostFactor(civ: CivState): number {
   const timeInflation = 0.01 * Math.floor(Math.max(0, (civ.econTurn ?? 1) - 1) / 40);
   return eraFactor * (1 + cityInflation + timeInflation);
 }
-export function cityHygiene(city: City): number {
-  let h = 5 + (city.founderHygiene ?? 0) + (city.eventHygiene ?? 0) + (city.naturalHygiene ?? 0);
+export function cityHygiene(city: City, g?: GameState): number {
+  let h = 5 + (city.founderHygiene ?? 0) + (city.eventHygiene ?? 0) + (city.naturalHygiene ?? 0) + (g && hasActiveResolution(g, "hygiene_accord") ? 2 : 0);
   for (const id of city.buildings) h += BUILDINGS[id]?.hygiene ?? 0;
   for (const id of city.greatPeople ?? []) h += GREAT_PEOPLE[id]?.hygiene ?? 0;
   return h;
@@ -1561,8 +1592,17 @@ export function cityCultureBreakdown(city: City, tiles: Tile[]): { base: number;
   return { base, capital, buildings, wonders, natural, total: base + capital + buildings + wonders + natural };
 }
 
-export function cityCulturePerTurn(city: City, tiles: Tile[]): number {
-  return cityCultureBreakdown(city, tiles).total;
+export function cityCulturePerTurn(city: City, tiles: Tile[], g?: GameState): number {
+  let total = cityCultureBreakdown(city, tiles).total;
+  if (g) {
+    if (hasActiveResolution(g, "wonder_protection")) {
+      total += city.buildings.filter((b) => BUILDINGS[b]?.wonder).length * 2;
+    }
+    if (hasActiveResolution(g, "culture_festival")) {
+      total = Math.round(total * 1.4);
+    }
+  }
+  return total;
 }
 
 function cultureSpeedScale(g: GameState | null | undefined): number {
@@ -2666,7 +2706,7 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
     darkAge: initialDarkAge(),
     log: [`🏛 753 av. J.-C. — Vous guidez ${CIVS[playerCiv].name}. Fondez votre capitale avec votre Colon !`, "🗺 Explorez le brouillard : ruines antiques sur terre et épaves en mer."],
     discovery: null, warAlert: null, victory: null,
-    mapType, mapSeed, mapPresetId, atlantisTiles, mapSize, territoryVersion: 3, diplomacy: initialDiplomacy(),
+    mapType, mapSeed, mapPresetId, atlantisTiles, mapSize, territoryVersion: 3, diplomacy: initialDiplomacy(), espionage: initialEspionage(), congress: initialCongress(), culturalStats: { flips: 0, warnings: 0 },
   };
   g.log.unshift("🗺 Carte : " + mapLabelFr + ".");
   if (founder) g.log.unshift("👑 " + founder.name + ", " + founder.title + ", prend la tête de " + CIVS[playerCiv].name + ".");
@@ -3535,6 +3575,9 @@ export function ruleParagraphs(tab: RuleTab): string[] {
         "🤝 Diplomatie & Traités : signez des Alliances défensives (les alliés déclarent automatiquement la guerre à un agresseur), des Ouvertures des frontières (passage pacifique et +15 % de revenus commerciaux) ou des Pactes de non-agression (30 tours en Normal, renouvelables). Rompre un traité avant terme donne la réputation de Traître, de lourds griefs et une perte de loyauté.",
         "⚖ Échanges & Exigences : négociez Or, Or/tour, ressources stratégiques ou de luxe (bonus temporaire), technologies et cases frontalières. Les civilisations IA évaluent vos offres (acceptation, refus ou contre-offre) et peuvent vous soumettre des exigences diplomatiques (tribut, aide militaire, case ou technologie) dont le refus crée un grief qui s'estompe lentement.",
         "📜 Événements dès l'Ère 2 : à partir de l'Ère 2, les événements à choix multiples doublent de fréquence (~tous les 7 à 9 tours en Normal) avec des conséquences majeures, des suites différées et des crises impliquant vos voisins.",
+        "🕵 Espionnage : débloqué par la technologie Écriture (Ère 2 : 1 espion, Ère 3 : 2, Ère 4 : 3). Assignez vos agents dans une ville étrangère (voler une technologie, saboter la production, fomenter une révolte) ou dans vos villes (contre-espionnage). Un échec risque la capture et un incident diplomatique.",
+        "🏛 Sénat des nations : fondé dès que 3 civilisations se connaissent à l'Ère 2+. Se réunit tous les ~28 tours (Normal) pour voter 2 résolutions mondiales parmi 12 (embargo, limitation des armements, festival des sciences/culture, interdiction de l'espionnage, coalition, hygiène…). Les voix sont pondérées (villes, population, merveilles) et vous pouvez acheter des faveurs avec de l'Or.",
+        "🎭 Influence culturelle : les villes étrangères proches exercent une pression culturelle selon leur Culture, distance et Merveilles. Une ville secondaire à faible loyauté sous forte pression peut basculer pacifiquement après plusieurs tours d'avertissement. Contrez-la avec une garnison fortifiée, un maire et des bâtiments de culture/loyauté.",
         "La technologie Routes permet aux Ouvriers de construire des routes. Entrer sur une case avec une route divise par 2 le coût de déplacement du terrain : 0,5 point en plaine, 1 point en forêt, colline ou marais. Un Guerrier (2 Mvt) parcourt ainsi 4 cases de plaine avec route, et une Cavalerie (3 Mvt) en parcourt 6. Une route ne rapporte pas d'Or à elle seule.",
         "Trajets programmés : sélectionnez une unité puis touchez une case connue lointaine. L'unité suit le chemin le moins coûteux et continue automatiquement aux tours suivants. Le trajet s'annule avec ✖ Annuler trajet, si un ennemi apparaît à 2 cases ou moins, si l'unité est attaquée, si le chemin est bloqué ou si vous choisissez une nouvelle destination.",
         "Une unité alliée peut traverser une case occupée par une unité militaire alliée fortifiée, en ville comme en rase campagne, et peut s'y arrêter. Pour entrer dans une ville où se trouve déjà une unité alliée, touchez ➜ Déplacer puis la ville. Touchez plusieurs fois une case contenant plusieurs unités alliées pour passer de l'une à l'autre ; la première sélection privilégie une unité non fortifiée.",
@@ -5411,6 +5454,7 @@ export function decodeSave(text: string): SaveData {
   migrateCulture(game);
   migrateAtlantis(game);
   migrateDiplomacy(game);
+  migrateV1216(game);
   normalizeNaturalWonderCitizens(game);
   for (const c of game.cities) {
     if (c.prod?.kind === "project" && !CITY_PROJECTS[c.prod.id]) c.prod = null;
@@ -5885,6 +5929,9 @@ export function runEndTurn(prev: GameState): GameState {
     firstDiscovererByTech: { ...prev.firstDiscovererByTech },
     worldWondersBuilt: { ...prev.worldWondersBuilt },
     diplomacy: cloneDiplomacy(prev.diplomacy),
+    espionage: cloneEspionage(prev.espionage),
+    congress: cloneCongress(prev.congress),
+    culturalStats: { ...(prev.culturalStats ?? { flips: 0, warnings: 0 }) },
     attackAlerts: [],
     cityRebellionAlerts: [],
     borderNotice: null,
@@ -6548,6 +6595,9 @@ export function runEndTurn(prev: GameState): GameState {
   updateInvasions(g, darkTurn && !isDarkAge(g));
   updateBarbarianEra(g);
   updateDiplomacy(g);
+  updateEspionage(g);
+  updateCongress(g);
+  updateCulturalInfluence(g);
   updateChoiceEvents(g);
   runAIChoiceEvents(g);
   updateCatastrophes(g);
@@ -7413,6 +7463,13 @@ export function projectStateForCiv(
     catastrophes,
     choiceEvents: master.playerCiv === cid ? master.choiceEvents : undefined,
     diplomacy: cloneDiplomacy(master.diplomacy),
+    congress: cloneCongress(master.congress),
+    espionage: master.espionage ? {
+      spies: master.espionage.spies.filter((s) => s.owner === cid).map((s) => ({ ...s })),
+      reports: master.espionage.reports.filter((r) => r.forCiv === cid).map((r) => ({ ...r })),
+      stats: { ...master.espionage.stats },
+    } : initialEspionage(),
+    culturalStats: { ...(master.culturalStats ?? { flips: 0, warnings: 0 }) },
     attackAlerts: master.attackAlerts.filter((a) => a.attackerCiv !== cid),
   };
 
@@ -7606,6 +7663,23 @@ export function mergePlayerTurn(
   }
   if (submitted.diplomacy) {
     g.diplomacy = cloneDiplomacy(submitted.diplomacy);
+  }
+  if (submitted.espionage) {
+    const base = cloneEspionage(master.espionage);
+    base.spies = [...base.spies.filter((s) => s.owner !== cid), ...submitted.espionage.spies.filter((s) => s.owner === cid).map((s) => ({ ...s }))];
+    g.espionage = base;
+  }
+  if (submitted.congress?.currentSession && master.congress?.currentSession && submitted.congress.currentSession.number === master.congress.currentSession.number) {
+    const baseC = cloneCongress(master.congress);
+    baseC.currentSession!.favoursBought[cid] = submitted.congress.currentSession.favoursBought[cid] ?? baseC.currentSession!.favoursBought[cid];
+    submitted.congress.currentSession.proposals.forEach((p, idxP) => {
+      if (p.votes[cid] && baseC.currentSession!.proposals[idxP]) {
+        baseC.currentSession!.proposals[idxP].votes[cid] = { ...p.votes[cid]! };
+      }
+    });
+    g.congress = baseC;
+  } else if (submitted.congress && !master.congress?.currentSession) {
+    g.congress = cloneCongress(submitted.congress);
   }
 
   // 6. Merge log (prepend new lines from submitted that aren't already in master.log)

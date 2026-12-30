@@ -166,6 +166,7 @@ import {
   hasFortifiedGarrison,
   cityLoyalty,
   cityLoyaltyText,
+  computeCityCulturalPressure,
   syncCapitals,
   findFreeSpot,
   manageAIGarrisons,
@@ -2740,7 +2741,7 @@ export default function ImperiumRomanum() {
           <div style={{ marginBottom: 14, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div style={{ minWidth: 0 }}>
               <div data-testid="version-badge" style={{ fontSize: 12, color: theme.text.secondary, letterSpacing: 1.1, textTransform: "uppercase" }}>
-                {lang === "en" ? "753 BC · Ancient 4X · v12.15" : "753 av. J.-C. · 4X Antique · v12.15"}
+                {lang === "en" ? "753 BC · Ancient 4X · v12.16" : "753 av. J.-C. · 4X Antique · v12.16"}
               </div>
               <h1 style={{ margin: "4px 0 0", fontSize: 26, fontWeight: 700 }}>Imperium Romanum</h1>
             </div>
@@ -4054,6 +4055,24 @@ export default function ImperiumRomanum() {
                 <div style={{ display: "flex", alignItems: "center", gap: 5, overflowX: "auto", whiteSpace: "nowrap" }}>
                   <strong style={{ flex: "0 0 auto" }}>{selCity.isCapital ? "★ " : "🏛 "}{selCity.name} <span style={{ fontWeight: 400, color: theme.text.secondary }}>· Pop {selCity.pop}</span></strong>
                   <span data-testid="city-loyalty" style={{ flex: "0 0 auto", fontWeight: 600, color: !selCity.isCapital && !hasFortifiedGarrison(game, selCity) ? theme.text.warning : theme.text.success }}>{cityLoyaltyText(game, selCity)}</span>
+                  {!selCity.isCapital && (() => {
+                    const cp = computeCityCulturalPressure(game, selCity);
+                    if (!cp.dominantForeignCiv || cp.foreignPressure <= 0) return null;
+                    const color = cp.status === "threatened" ? theme.text.danger : cp.status === "contested" ? theme.text.warning : theme.text.secondary;
+                    return (
+                      <span data-testid="city-cultural-pressure" style={{ flex: "1 1 100%", fontSize: 11, fontWeight: cp.status === "safe" ? 500 : 700, color }}>
+                        🎭 {lang === "en" ? "Cultural influence" : "Influence culturelle"} :{" "}
+                        {tCiv(lang, cp.dominantForeignCiv)} ({cp.foreignPressure} vs {cp.localDefense})
+                        {cp.warningTurns > 0
+                          ? (lang === "en"
+                              ? ` · ⚠ Flip risk ${cp.warningTurns}/${cp.flipThreshold} t. (add garrison, mayor or culture/loyalty buildings)`
+                              : ` · ⚠ Risque de bascule ${cp.warningTurns}/${cp.flipThreshold} t. (garnison, maire ou bâtiments de culture/loyauté)`)
+                          : cp.status === "contested"
+                            ? (lang === "en" ? " · Contested" : " · Contestée")
+                            : (lang === "en" ? " · Safe" : " · Sécurisée")}
+                      </span>
+                    );
+                  })()}
                   {isDarkAge(game) && <span style={{ flex: "0 0 auto", color: theme.text.warning, fontWeight: 700 }}>🌑 Croissance ÷2</span>}
                   <span style={{ color: penalty > 0 ? theme.text.warning : theme.text.secondary }}>🧼{hygiene}/{selCity.pop}{penalty >= 1 ? " · Bloquée (-100 %)" : penalty > 0 ? " · -" + Math.round(penalty * 100) + " %" : ""}</span>
                   {citizenMode ? (
@@ -4714,7 +4733,7 @@ export default function ImperiumRomanum() {
                     ["tech", lang === "en" ? "🔬 Techs" : "🔬 Techs"],
                     ["trade", lang === "en" ? "🪙 Trade" : "🪙 Commerce"],
                     ["science", lang === "en" ? "📊 Science" : "📊 Science"],
-                    ["diplo", (() => { const n = ((game.diplomacy?.pendingDemands ?? []).filter((x) => x.to === game.playerCiv).length) + ((game.diplomacy?.pendingTreaties ?? []).filter((x) => x.to === game.playerCiv).length) + ((game.diplomacy?.pendingTrades ?? []).filter((x) => x.to === game.playerCiv).length); return (lang === "en" ? "🤝 Diplomacy" : "🤝 Diplomatie") + (n > 0 ? ` (${n})` : ""); })()],
+                    ["diplo", (() => { const n = ((game.diplomacy?.pendingDemands ?? []).filter((x) => x.to === game.playerCiv).length) + ((game.diplomacy?.pendingTreaties ?? []).filter((x) => x.to === game.playerCiv).length) + ((game.diplomacy?.pendingTrades ?? []).filter((x) => x.to === game.playerCiv).length) + (game.congress?.currentSession ? 1 : 0); return (lang === "en" ? "🤝 Diplomacy" : "🤝 Diplomatie") + (n > 0 ? ` (${n})` : ""); })()],
                     ["wonders", lang === "en" ? "🏺 Wonders" : "🏺 Merveilles"],
                     ["illustres", lang === "en" ? "🌟 Great People" : "🌟 Illustres"],
                     ["map", lang === "en" ? "🗺 Map" : "🗺 Carte"],

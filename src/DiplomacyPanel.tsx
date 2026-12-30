@@ -24,6 +24,7 @@ import {
   type TradeOffer,
   type TreatyKind,
 } from "./engine";
+import { EspionageCongressPanel } from "./EspionageCongressPanel";
 import { tCiv, tTech, type Lang } from "./i18n";
 import type { RoomStatePayload, ClientMessage } from "./mp-types";
 
@@ -90,6 +91,7 @@ export const DiplomacyPanel: React.FC<Props> = ({
   const pCiv = game.civs[pId];
   const d = game.diplomacy;
 
+  const [tab, setTab] = useState<"diplo" | "espionage" | "congress">("diplo");
   const [tradeTarget, setTradeTarget] = useState<CivId | null>(null);
   const [giveGold, setGiveGold] = useState(0);
   const [giveGpt, setGiveGpt] = useState(0);
@@ -203,8 +205,37 @@ export const DiplomacyPanel: React.FC<Props> = ({
 
   const smallBtn: React.CSSProperties = { ...btnStyle(), padding: "5px 8px", fontSize: 11, minHeight: 32 };
 
+  const congressOpen = Boolean(game.congress?.currentSession);
+  const spyAlerts = (game.espionage?.reports ?? []).filter((r) => r.forCiv === pId && r.turn >= game.turn - 2).length;
   return (
     <div data-testid="diplomacy-panel" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <div role="tablist" style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 6 }}>
+        {([
+          ["diplo", lang === "en" ? "🤝 Diplomacy" : "🤝 Diplomatie"],
+          ["espionage", (lang === "en" ? "🕵 Spying" : "🕵 Espionnage") + (spyAlerts > 0 ? ` (${spyAlerts})` : "")],
+          ["congress", (lang === "en" ? "🏛 Congress" : "🏛 Sénat") + (congressOpen ? " 🗳" : "")],
+        ] as const).map(([k, lbl]) => (
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            aria-selected={tab === k}
+            onClick={() => setTab(k)}
+            style={{
+              ...btnStyle(tab === k),
+              padding: "7px 4px",
+              fontSize: 11,
+              fontWeight: tab === k ? 700 : 500,
+              minHeight: 36,
+            }}
+          >
+            {lbl}
+          </button>
+        ))}
+      </div>
+      {tab !== "diplo" ? (
+        <EspionageCongressPanel game={game} setGame={setGame} lang={lang} theme={theme} btnStyle={btnStyle} mpLocked={mpLocked} mode={tab} />
+      ) : <>
       {/* Traitor status banner for player */}
       {isTraitor(game, pId) && (
         <div style={{ padding: 8, borderRadius: 8, background: theme.fill.dangerSubtle ?? "rgba(220,53,69,0.14)", border: "1px solid " + theme.text.danger, fontSize: 12 }}>
@@ -625,6 +656,7 @@ export const DiplomacyPanel: React.FC<Props> = ({
           </div>
         );
       })}
+      </>}
     </div>
   );
 };
