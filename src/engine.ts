@@ -1,8 +1,10 @@
 import { HANDCRAFTED_MAPS, HANDCRAFTED_MAP_BY_ID, pickRandomHandcraftedMapId, generateHandcraftedMap } from "./handcraftedMaps";
+import { generateWorldMap, type WorldMapKind } from "./worldMaps";
 export { HANDCRAFTED_MAPS, HANDCRAFTED_MAP_BY_ID, pickRandomHandcraftedMapId, generateHandcraftedMap };
 // ─── TYPES ──────────────────────────────────────────────────────────────────
 export type CivId = "rome" | "carthage" | "gaul" | "greece" | "egypt" | "persia" | "vandals";
-export type MapType = "continents" | "mediterranean";
+export type MapType = "continents" | "mediterranean" | "pangaea" | "earth" | "archipelago";
+export const MAP_TYPES: MapType[] = ["continents", "mediterranean", "pangaea", "earth", "archipelago"];
 export type SpecId = "agri" | "build" | "trade" | "learn" | "war" | "explore";
 export type FactionId = CivId | "barbarian";
 export type TerrainId = "ocean" | "coast" | "plains" | "river_valley" | "forest" | "hills" | "mountains" | "desert" | "marsh";
@@ -1920,6 +1922,14 @@ export function placeNaturalWonders(g: GameState): void {
   if (mediterranean) {
     const land = components.flat();
     groups = [land.filter((i) => !isMediterraneanAfrica(g, g.tiles[i].q, g.tiles[i].r)), land.filter((i) => isMediterraneanAfrica(g, g.tiles[i].q, g.tiles[i].r))];
+  } else if (g.mapType === "pangaea") {
+    const land = components[0] ?? [];
+    groups = [land.filter((i) => (i % w) < w / 2), land.filter((i) => (i % w) >= w / 2)];
+  } else if (g.mapType === "archipelago") {
+    groups = [
+      components.filter((_, i) => i % 2 === 0).flat(),
+      components.filter((_, i) => i % 2 === 1).flat(),
+    ];
   } else {
     groups = [components[0] ?? [], components[1] ?? []];
   }
@@ -1993,6 +2003,17 @@ export function placeNaturalWonders(g: GameState): void {
         if (chosenTile !== undefined) break;
       }
       if (chosenTile !== undefined) break;
+    }
+    if (chosenId === undefined || chosenTile === undefined) {
+      const allLand = components.flat();
+      const idOptions2 = ids.filter((id) => !used.has(id));
+      for (const id of idOptions2) {
+        const candidates = allLand.filter((i) => valid(i, 4) && placed.every((p) => hexDist(p.q, p.r, g.tiles[i].q, g.tiles[i].r) >= 2));
+        if (!candidates.length) continue;
+        chosenTile = candidates[Math.floor(rng() * candidates.length)];
+        chosenId = id;
+        break;
+      }
     }
     if (chosenId === undefined || chosenTile === undefined) continue;
     const t = g.tiles[chosenTile];
@@ -2209,7 +2230,14 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
   let mapSeed = options?.mapSeed;
   let mapPresetId: string | undefined = options?.mapPresetId;
   let mapLabelFr = "Méditerranée historique";
-  if (mapType === "continents") {
+  if (mapType === "pangaea" || mapType === "earth" || mapType === "archipelago") {
+    const gen = generateWorldMap(mapType as WorldMapKind, options?.mapSeed);
+    tiles = gen.tiles;
+    atlantisTiles = gen.atlantisTiles;
+    starts = gen.starts;
+    mapSeed = gen.seed;
+    mapLabelFr = gen.nameFr;
+  } else if (mapType === "continents") {
     const gen = generateRandomContinentsMap(options?.mapSeed, options?.mapPresetId);
     tiles = gen.tiles;
     atlantisTiles = gen.atlantisTiles;
@@ -6387,6 +6415,9 @@ export type MayorGoal = "growth" | "production" | "science" | "gold" | "defense"
  * Le taux de recherche dépend du coût de base, donc on agit sur le seuil effectif.
  */
 export const NORMAL_PACE = 1.5;
+/** Facteur appliqué uniquement au coût des technologies, pour viser ~400 tours (Normal) et ~200 (Rapide). */
+export const TECH_COST_SCALE = 0.75;
+export const FAST_TECH_COST_SCALE = 0.67;
 
 export function migrateSpeed(g: GameState): void {
   if (g.speed !== "fast") g.speed = "normal";
@@ -6408,7 +6439,7 @@ export function paceFactor(g: GameState | null | undefined): number {
 }
 export function effectiveTechCost(g: GameState | null | undefined, t: TechDef | null | undefined): number {
   if (!t) return 0;
-  return Math.max(1, Math.round(t.cost * paceFactor(g)));
+  return Math.max(1, Math.round(t.cost * paceFactor(g) * (gameSpeed(g) === "fast" ? FAST_TECH_COST_SCALE : TECH_COST_SCALE)));
 }
 export function scaleProdCost(g: GameState | null | undefined, cost: number): number {
   return Math.max(1, Math.round(cost * paceFactor(g)));

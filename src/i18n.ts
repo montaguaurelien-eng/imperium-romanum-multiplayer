@@ -59,6 +59,12 @@ const UI_FR: Record<string, string> = {
   map_continents_desc: "10 cartes terrestres faites main tirées au sort · 2 continents & mer peu profonde · Atlantide en plein océan",
   map_mediterranean: "🏛 Méditerranée historique",
   map_mediterranean_desc: "Carte classique du bassin méditerranéen (Perse à l'est)",
+    map_pangaea: "🌍 Pangée",
+    map_pangaea_desc: "Un seul supercontinent, côtes découpées, mers intérieures, montagnes et fleuves · 6 départs espacés",
+    map_earth: "🌎 Terre",
+    map_earth_desc: "Les continents de la Terre, tracé fidèle · départs tirés au sort, non historiques",
+    map_archipelago: "🏝 Archipel",
+    map_archipelago_desc: "Nombreuses îles reliées par la mer peu profonde · chaque départ a la place pour 3–4 villes",
   start_solo: "⚔ Fonder ma civilisation",
   continue_solo: "📂 Continuer la partie Solo",
   load_save: "Importer une sauvegarde",
@@ -204,6 +210,12 @@ const UI_EN: Record<string, string> = {
   map_continents_desc: "10 handcrafted terrestrial maps drawn randomly · 2 continents & shallow sea · Atlantis in deep ocean",
   map_mediterranean: "🏛 Historical Mediterranean",
   map_mediterranean_desc: "Classic Mediterranean basin map (Persia in the east)",
+    map_pangaea: "🌍 Pangaea",
+    map_pangaea_desc: "One supercontinent with jagged coasts, inland seas, mountains and rivers · 6 spaced starts",
+    map_earth: "🌎 Earth",
+    map_earth_desc: "Earth's continents, carefully drawn · random starts, not historical",
+    map_archipelago: "🏝 Archipelago",
+    map_archipelago_desc: "Many islands linked by shallow seas · each start has room for 3–4 cities",
   start_solo: "⚔ Found My Civilization",
   continue_solo: "📂 Continue Solo Game",
   load_save: "Import Save",
@@ -831,7 +843,19 @@ export function tCatastrophe(lang: Lang, id: string): { title: string; text: str
 }
 
 export function tMapTypeLabel(lang: Lang, mapType: MapType): string {
-  return mapType === "continents" ? t(lang, "map_continents") : t(lang, "map_mediterranean");
+  if (mapType === "continents") return t(lang, "map_continents");
+  if (mapType === "pangaea") return t(lang, "map_pangaea");
+  if (mapType === "earth") return t(lang, "map_earth");
+  if (mapType === "archipelago") return t(lang, "map_archipelago");
+  return t(lang, "map_mediterranean");
+}
+
+export function tMapTypeDesc(lang: Lang, mapType: MapType): string {
+  if (mapType === "continents") return t(lang, "map_continents_desc");
+  if (mapType === "pangaea") return t(lang, "map_pangaea_desc");
+  if (mapType === "earth") return t(lang, "map_earth_desc");
+  if (mapType === "archipelago") return t(lang, "map_archipelago_desc");
+  return t(lang, "map_mediterranean_desc");
 }
 
 export function tMapPresetName(lang: Lang, presetId?: string): string {

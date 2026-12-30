@@ -12,6 +12,7 @@ import {
 } from "grok/canvas";
 import {
   MAP_W,
+  MAP_TYPES,
   CITY_TILE_LIMIT,
   NATURAL_WONDERS,
   naturalWonderYieldText,
@@ -319,7 +320,7 @@ import {
   type CatastropheDebuff,
   type CatastropheEffect,
 } from "./engine";
-import { loadSavedLang, saveLang, t, tCiv, tTerrain, tRes, tImp, tUnit, tUnitSpecial, tBldg, tBldgDesc, tProject, tTech, tTechDesc, tSpec, tEra, tGreatPerson, tFounding, tCatastrophe, tMapTypeLabel, tMapPresetName, tUnitTitle, tEventFamily, tRuleTabLabel, tRuleParagraphs, tText, type Lang } from "./i18n";
+import { loadSavedLang, saveLang, t, tCiv, tTerrain, tRes, tImp, tUnit, tUnitSpecial, tBldg, tBldgDesc, tProject, tTech, tTechDesc, tSpec, tEra, tGreatPerson, tFounding, tCatastrophe, tMapTypeLabel, tMapTypeDesc, tMapPresetName, tUnitTitle, tEventFamily, tRuleTabLabel, tRuleParagraphs, tText, type Lang } from "./i18n";
 import {
   MultiplayerClient,
   getSavedToken,
@@ -2662,7 +2663,7 @@ export default function ImperiumRomanum() {
           <div style={{ marginBottom: 14, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div style={{ minWidth: 0 }}>
               <div data-testid="version-badge" style={{ fontSize: 12, color: theme.text.secondary, letterSpacing: 1.1, textTransform: "uppercase" }}>
-                {lang === "en" ? "753 BC · Ancient 4X · v12.10" : "753 av. J.-C. · 4X Antique · v12.10"}
+                {lang === "en" ? "753 BC · Ancient 4X · v12.11" : "753 av. J.-C. · 4X Antique · v12.11"}
               </div>
               <h1 style={{ margin: "4px 0 0", fontSize: 26, fontWeight: 700 }}>Imperium Romanum</h1>
             </div>
@@ -2792,6 +2793,21 @@ export default function ImperiumRomanum() {
                       </button>
                     )}
                     
+                    <div style={{ marginBottom: 10 }} data-testid="hotseat-map-type">
+                      <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>🗺 {t(lang, "choose_map")}</div>
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                        {MAP_TYPES.map((mt) => {
+                          const sel = mapType === mt;
+                          return (
+                            <button key={mt} type="button" data-testid={"hotseat-map-" + mt} onClick={() => setMapType(mt)}
+                              style={{ textAlign: "left", padding: "9px 10px", borderRadius: 8, cursor: "pointer", background: sel ? theme.bg.elevated : theme.bg.base, border: "2px solid " + (sel ? "#1d5f8a" : theme.border.default), color: theme.text.primary, fontSize: 12 }}>
+                              <div style={{ fontWeight: 700 }}>{tMapTypeLabel(lang, mt)}</div>
+                              <div style={{ fontSize: 11, color: theme.text.secondary, marginTop: 2 }}>{tMapTypeDesc(lang, mt)}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                     <div style={{ marginBottom: 10 }} data-testid="hotseat-map-size">
                       <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>{lang === "en" ? "🗺 Map size" : "🗺 Taille de carte"}</div>
                       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
@@ -3101,21 +3117,21 @@ export default function ImperiumRomanum() {
                 <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>🗺 {t(lang, "choose_map")}</div>
                 {mpRoom.isHost ? (
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                    {(["continents", "mediterranean"] as MapType[]).map((mt) => {
+                    {MAP_TYPES.map((mt) => {
                       const sel = (mpRoom.mapType ?? mapType) === mt;
                       return (
                         <button key={mt} type="button" data-testid={"lobby-map-" + mt}
                           onClick={() => { setMapType(mt); mpClientRef.current?.send({ type: "set_map_type", mapType: mt }); }}
                           style={{ textAlign: "left", padding: "9px 10px", borderRadius: theme.radius.md, cursor: "pointer", background: sel ? theme.bg.elevated : theme.bg.base, border: "2px solid " + (sel ? "#1d5f8a" : theme.border.default), color: theme.text.primary, fontSize: 12 }}>
                           <div style={{ fontWeight: 700 }}>{tMapTypeLabel(lang, mt)}</div>
-                          <div style={{ fontSize: 11, color: theme.text.secondary, marginTop: 2 }}>{t(lang, mt === "continents" ? "map_continents_desc" : "map_mediterranean_desc")}</div>
+                          <div style={{ fontSize: 11, color: theme.text.secondary, marginTop: 2 }}>{tMapTypeDesc(lang, mt)}</div>
                         </button>
                       );
                     })}
                   </div>
                 ) : (
                   <div data-testid="lobby-map-readonly" style={{ fontSize: 13, color: theme.text.secondary }}>
-                    <strong>{tMapTypeLabel(lang, mpRoom.mapType ?? "continents")}</strong> — {t(lang, (mpRoom.mapType ?? "continents") === "continents" ? "map_continents_desc" : "map_mediterranean_desc")}
+                    <strong>{tMapTypeLabel(lang, mpRoom.mapType ?? "continents")}</strong> — {tMapTypeDesc(lang, mpRoom.mapType ?? "continents")}
                   </div>
                 )}
               </div>
@@ -3283,13 +3299,13 @@ export default function ImperiumRomanum() {
               <div style={card}>
                 <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>🗺 {t(lang, "choose_map")}</div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                  {(["continents", "mediterranean"] as MapType[]).map((mt) => {
+                  {MAP_TYPES.map((mt) => {
                     const sel = mapType === mt;
                     return (
                       <button key={mt} type="button" data-testid={"solo-map-" + mt} onClick={() => setMapType(mt)}
                         style={{ textAlign: "left", padding: "9px 10px", borderRadius: theme.radius.md, cursor: "pointer", background: sel ? theme.bg.elevated : theme.bg.base, border: "2px solid " + (sel ? activeCiv.color : theme.border.default), color: theme.text.primary, fontSize: 12 }}>
                         <div style={{ fontWeight: 700 }}>{tMapTypeLabel(lang, mt)}</div>
-                        <div style={{ fontSize: 11, color: theme.text.secondary, marginTop: 2 }}>{t(lang, mt === "continents" ? "map_continents_desc" : "map_mediterranean_desc")}</div>
+                        <div style={{ fontSize: 11, color: theme.text.secondary, marginTop: 2 }}>{tMapTypeDesc(lang, mt)}</div>
                       </button>
                     );
                   })}
