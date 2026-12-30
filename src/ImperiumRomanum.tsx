@@ -4135,15 +4135,15 @@ export default function ImperiumRomanum() {
               <strong style={{ fontSize: 17 }}>
                 {modal === "save" ? (lang === "en" ? "💾 Save" : "💾 Sauvegarde") : modal === "rules" ? (lang === "en" ? "📖 Rules" : "📖 Règles") : modal === "leader" ? (lang === "en" ? "👑 My Leader" : "👑 Mon dirigeant") : modal === "menu" ? "☰ Menu" : modal === "cities" ? (lang === "en" ? "🏛 Cities" : "🏛 Villes") : modal === "wonders" ? (lang === "en" ? "🏺 Wonders" : "🏺 Merveilles") : modal === "illustres" ? (lang === "en" ? "🌟 Great People" : "🌟 Illustres") : modal === "army" ? (lang === "en" ? "⚔ Army & Upkeep" : "⚔ Armée et entretien") : modal === "tech" ? (lang === "en" ? `📚 Tree of ${TECHS.length} Technologies` : `📚 Arbre des ${TECHS.length} technologies`) : modal === "science" ? (lang === "en" ? "🔬 Science & City Productivity" : "🔬 Science & productivité par ville") : modal === "trade" ? (lang === "en" ? "🪙 Trade & Trade Routes" : "🪙 Commerce & routes commerciales") : modal === "diplo" ? (lang === "en" ? "🤝 Diplomacy" : "🤝 Diplomatie") : modal === "map" ? (lang === "en" ? "🗺 World Map (click to center)" : "🗺 Carte du monde (cliquez pour recentrer)") : (lang === "en" ? "📜 Campaign Log" : "📜 Journal de campagne")}
               </strong>
-              <button type="button" onClick={() => setModal("none")} style={btnStyle()}>Fermer ✕</button>
+              <button type="button" onClick={() => setModal("none")} style={btnStyle()}>{lang === "en" ? "Close ✕" : "Fermer ✕"}</button>
             </div>
 
             {modal === "tech" && (
               <div style={{ padding: 10, marginBottom: 12, borderRadius: 8, background: theme.fill.accentSubtle, fontSize: 13 }}>
-                <strong>{eraTechCount(pCiv, getCivEra(pCiv))} / 12 techs de l'Ère {getCivEra(pCiv)}</strong>
-                <div>Il faut découvrir les 12 technologies de l'ère en cours pour passer à la suivante. {RESEARCH_PACE}</div>
-                {curTech && <div>Recherche actuelle : <strong>{curTech.name}</strong> · {fmtGold(researchRate(empireRates.sci, curTech))} points/tour · {Math.max(1, Math.ceil((effectiveTechCost(game, curTech) - pCiv.techProgress) / Math.max(0.01, researchRate(empireRates.sci, curTech))))} tours restants</div>}
-                {pCiv.spec && <div>Spécialisation : <strong>{SPECS[pCiv.spec].name}</strong> — {SPECS[pCiv.spec].desc}</div>}
+                <strong>{eraTechCount(pCiv, getCivEra(pCiv))} / 12 {lang === "en" ? "techs of Era" : "techs de l'Ère"} {getCivEra(pCiv)}</strong>
+                <div>{lang === "en" ? "You must discover all 12 technologies of the current era to advance to the next." : "Il faut découvrir les 12 technologies de l'ère en cours pour passer à la suivante."} {lang === "en" ? "Research pace depends on science output and game speed." : RESEARCH_PACE}</div>
+                {curTech && <div>{lang === "en" ? "Current research" : "Recherche actuelle"} : <strong>{tTech(lang, curTech.id)}</strong> · {fmtGold(researchRate(empireRates.sci, curTech))} {lang === "en" ? "points/turn" : "points/tour"} · {Math.max(1, Math.ceil((effectiveTechCost(game, curTech) - pCiv.techProgress) / Math.max(0.01, researchRate(empireRates.sci, curTech))))} {lang === "en" ? "turns left" : "tours restants"}</div>}
+                {pCiv.spec && <div>{lang === "en" ? "Specialization" : "Spécialisation"} : <strong>{tSpec(lang, pCiv.spec).name}</strong> — {tSpec(lang, pCiv.spec).desc}</div>}
                 {pCiv.raceMod !== 0 && <div><strong>{raceLabel(pCiv)}</strong></div>}
                 {[2, 3, 4].filter((e) => (game.eraRace[e] ?? []).length > 0).map((e) => (
                   <div key={e} style={{ fontSize: 12 }}>{tEra(lang, e)} : {(game.eraRace[e] ?? []).map((id) => CIVS[id].name).join(", ")}</div>
@@ -4152,7 +4152,7 @@ export default function ImperiumRomanum() {
             )}
             {modal === "tech" && ([1, 2, 3, 4] as const).map((era) => (
               <div key={era} style={{ marginBottom: 12 }}>
-                <div style={{ fontSize: 13, fontWeight: 700, color: theme.text.secondary, marginBottom: 6 }}>{tEra(lang, era)} — {eraTechCount(pCiv, era)} / 12 techs de l'Ère {era}{era > getCivEra(pCiv) ? " · 🔒 Verrouillée" : ""}</div>
+                <div style={{ fontSize: 13, fontWeight: 700, color: theme.text.secondary, marginBottom: 6 }}>{tEra(lang, era)} — {eraTechCount(pCiv, era)} / 12 {lang === "en" ? "techs of Era" : "techs de l'Ère"} {era}{era > getCivEra(pCiv) ? (lang === "en" ? " · 🔒 Locked" : " · 🔒 Verrouillée") : ""}</div>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: 8 }}>
                   {TECHS.filter((t) => t.era === era).map((t) => {
                     const done = pCiv.techs.includes(t.id);
@@ -4180,15 +4180,15 @@ export default function ImperiumRomanum() {
                         )}
                         {t.greatPersonId && (
                           <div style={{ fontSize: 11, marginTop: 3, color: theme.text.accent, fontWeight: 600 }}>
-                            ⭐ {tGreatPerson(lang, t.greatPersonId)} ({greatPersonText(t.greatPersonId)}) — {game.claimedGreatPeople.includes(t.greatPersonId) ? "déjà recruté" : "pour la 1re civilisation"}
+                            ⭐ {tGreatPerson(lang, t.greatPersonId)} ({greatPersonText(t.greatPersonId)}) — {game.claimedGreatPeople.includes(t.greatPersonId) ? (lang === "en" ? "already recruited" : "déjà recruté") : (lang === "en" ? "for the first civilization" : "pour la 1re civilisation")}
                           </div>
                         )}
                         <div style={{ fontSize: 10, marginTop: 3, color: !game.firstDiscovererByTech[t.id] ? theme.text.success : game.firstDiscovererByTech[t.id] === game.playerCiv ? theme.text.accent : theme.text.tertiary }}>
                           {!game.firstDiscovererByTech[t.id]
-                            ? "🏆 Bonus 1er découvreur dispo (-50% 1er bât. ou +40 Or)"
+                            ? (lang === "en" ? "🏆 First discoverer bonus available (-50% first building or +40 Gold)" : "🏆 Bonus 1er découvreur dispo (-50% 1er bât. ou +40 Or)")
                             : game.firstDiscovererByTech[t.id] === game.playerCiv
-                              ? "🏆 1er découvreur : Vous !"
-                              : `Découvert en 1er par ${CIVS[game.firstDiscovererByTech[t.id]].name}`}
+                              ? (lang === "en" ? "🏆 First discoverer: You!" : "🏆 1er découvreur : Vous !")
+                              : (lang === "en" ? `First discovered by ${tCiv(lang, game.firstDiscovererByTech[t.id])}` : `Découvert en 1er par ${CIVS[game.firstDiscovererByTech[t.id]].name}`)}
                         </div>
                       </button>
                     );
