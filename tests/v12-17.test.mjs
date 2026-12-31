@@ -120,7 +120,7 @@ test("version 12.17", () => {
   const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   assert.ok(pkg.version >= "12.17.0");
   const ui = fs.readFileSync(new URL("../src/ImperiumRomanum.tsx", import.meta.url), "utf8");
-  assert.ok(/v12\.1[7-9]/.test(ui));
+  assert.ok(/v12\.(?:1[7-9]|2\d)/.test(ui));
   const cp = fs.readFileSync(new URL("../src/CityProductionPanel.tsx", import.meta.url), "utf8");
   assert.ok(cp.includes("city-cat-") && cp.includes("city-natural-wonders"));
 });

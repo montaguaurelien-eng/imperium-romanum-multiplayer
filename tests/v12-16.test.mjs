@@ -32,7 +32,7 @@ import {
 } from "../server/engine.mjs";
 
 function makeEra2World(speed = "normal") {
-  let g = initGame("rome", "caesar", undefined, { mapType: "continents", mapSeed: 77, speed });
+  let g = initGame("rome", "caesar", undefined, { mapType: "continents", mapSeed: 77, speed, requiredCivs: ["rome", "carthage", "gaul", "greece", "egypt", "persia"] });
   const s = g.units.find((u) => u.owner === "rome" && u.type === "settler");
   if (s) foundCity(g, "rome", s.q, s.r, s.id);
   g = runEndTurn(g);
@@ -176,5 +176,5 @@ test("version 12.16", () => {
   const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   assert.ok(pkg.version >= "12.16.0");
   const ui = fs.readFileSync(new URL("../src/ImperiumRomanum.tsx", import.meta.url), "utf8");
-  assert.ok(/v12\.1[6-9]/.test(ui));
+  assert.ok(/v12\.(?:1[6-9]|2\d)/.test(ui));
 });

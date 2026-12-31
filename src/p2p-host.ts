@@ -2,6 +2,7 @@ import type { MqttClient } from "mqtt";
 import {
   CIV_IDS,
   CIVS,
+  clampCivCount,
   initMultiplayerGame,
   projectStateForCiv,
   mergePlayerTurn,
@@ -79,6 +80,7 @@ export interface SerializedHostRoom {
   mapSize?: MapSize;
   speed?: GameSpeed;
   difficulty?: Difficulty;
+  civCount?: number;
   turnLimitSec?: number;
   turnDeadline?: number | null;
   activeLastActionAt?: number | null;
@@ -171,6 +173,7 @@ export function buildRoomPayload(room: HostRoom, forPlayer: HostPlayer): RoomSta
     mapSize: room.mapSize ?? "normal",
     speed: room.speed ?? "normal",
     difficulty: room.difficulty ?? "normal",
+    civCount: clampCivCount(room.civCount ?? 6, room.mapSize ?? "normal", room.players.length),
     turnLimitSec: room.turnLimitSec ?? 0,
     turnDeadline: room.turnDeadline ?? null,
     activeLastActionAt: room.activeLastActionAt ?? null,
@@ -201,7 +204,7 @@ export function projectForPlayer(room: HostRoom, player: HostPlayer): GameState 
 }
 
 // ─── HOTSEAT & TURN SHARE HELPERS ───────────────────────────────────────────
-export function createHotseatRoom(players: { name: string; civ: CivId; founder?: FounderProfile }[], mapType: MapType = "continents", speed: GameSpeed = "normal", mapSize: MapSize = "normal", difficulty: Difficulty = "normal"): HostRoom {
+export function createHotseatRoom(players: { name: string; civ: CivId; founder?: FounderProfile }[], mapType: MapType = "continents", speed: GameSpeed = "normal", mapSize: MapSize = "normal", difficulty: Difficulty = "normal", civCount: number = 6): HostRoom {
   const code = generateRoomCode();
   const hostPlayers: HostPlayer[] = players.map((p, idx) => ({
     id: randomId(),
@@ -214,7 +217,7 @@ export function createHotseatRoom(players: { name: string; civ: CivId; founder?:
   }));
   const { game, fogByCiv } = initMultiplayerGame(
     hostPlayers.map((p) => ({ civ: p.civ, name: p.name, founder: p.founder })),
-    { mapType, speed, mapSize }
+    { mapType, speed, mapSize, difficulty, civCount }
   );
   const room: HostRoom = {
     code,
@@ -772,9 +775,19 @@ export class BrowserMqttHost {
       return;
     }
 
+    if (msg.type === "set_civ_count") {
+      if (player.id !== this.room.hostId || this.room.status !== "lobby") return;
+      this.room.civCount = clampCivCount(msg.civCount, this.room.mapSize ?? "normal", this.room.players.length);
+      this.room.updatedAt = Date.now();
+      saveHostRoomToStorage(this.room);
+      this.publishAllPlayerStates({ includeGame: false });
+      return;
+    }
+
     if (msg.type === "set_map_size") {
       if (player.id !== this.room.hostId || this.room.status !== "lobby") return;
       this.room.mapSize = msg.mapSize === "small" || msg.mapSize === "tiny" ? msg.mapSize : "normal";
+      this.room.civCount = clampCivCount(this.room.civCount ?? 6, this.room.mapSize, this.room.players.length);
       this.room.updatedAt = Date.now();
       saveHostRoomToStorage(this.room);
       this.publishAllPlayerStates({ includeGame: false });
@@ -802,9 +815,11 @@ export class BrowserMqttHost {
       }
       const chosenMapType: MapType = msg.mapType ?? this.room.mapType ?? "continents";
       this.room.mapType = chosenMapType;
+      const finalMapSize = msg.mapSize ?? this.room.mapSize ?? "normal";
+      const finalCivCount = clampCivCount(msg.civCount ?? this.room.civCount ?? 6, finalMapSize, this.room.players.length);
       const { game, fogByCiv } = initMultiplayerGame(
         this.room.players.map((p) => ({ civ: p.civ, name: p.name, founder: p.founder })),
-        { mapType: chosenMapType, speed: msg.speed ?? this.room.speed ?? "normal", mapSize: msg.mapSize ?? this.room.mapSize ?? "normal", difficulty: msg.difficulty ?? this.room.difficulty ?? "normal" }
+        { mapType: chosenMapType, speed: msg.speed ?? this.room.speed ?? "normal", mapSize: finalMapSize, difficulty: msg.difficulty ?? this.room.difficulty ?? "normal", civCount: finalCivCount }
       );
       this.room.masterState = game;
       this.room.fogByCiv = fogByCiv;

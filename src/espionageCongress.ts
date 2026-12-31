@@ -640,12 +640,14 @@ export function castCongressVote(prev: GameState, cid: CivId, resIndex: number, 
 
 function congressCanFound(g: GameState): boolean {
   const alive = CIV_IDS.filter((c) => g.civs[c].alive);
-  if (alive.length < 3) return false;
+  if (alive.length < 2) return false;
   const anyEra2 = alive.some((c) => getCivEra(g.civs[c]) >= 2);
   if (!anyEra2) return false;
-  // At least 3 civs have met at least 2 others
-  const connected = alive.filter((a) => alive.filter((b) => b !== a && g.civs[a].diplo[b]?.met).length >= 2);
-  return connected.length >= 3;
+  // Quorum scales with active civ count (2..10): 2->2, 3-4->2, 5-6->3, 7-8->4, 9-10->5
+  const quorum = Math.min(alive.length, Math.max(2, Math.ceil(alive.length / 2)));
+  const minMet = Math.min(alive.length - 1, Math.max(1, Math.min(2, quorum - 1)));
+  const connected = alive.filter((a) => alive.filter((b) => b !== a && g.civs[a].diplo[b]?.met).length >= minMet);
+  return connected.length >= quorum;
 }
 
 function pickSessionProposals(g: GameState): ProposedResolution[] {

@@ -147,6 +147,6 @@ test("v12.18.2: Greek buildings and great people give less stacking science but 
 
 test("v12.18.2: version", () => {
   const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  assert.equal(pkg.version, "12.19.0");
-  assert.ok(fs.readFileSync(new URL("../src/ImperiumRomanum.tsx", import.meta.url), "utf8").includes("v12.19"));
+  assert.equal(pkg.version, "12.20.0");
+  assert.ok(fs.readFileSync(new URL("../src/ImperiumRomanum.tsx", import.meta.url), "utf8").includes("v12.20"));
 });

@@ -345,8 +345,8 @@ function resources(tiles: Tile[], rng: () => number): void {
   }
 }
 
-function pois(tiles: Tile[], starts: Record<CivId, [number, number]>, atl: Set<number>, rng: () => number): void {
-  const far = (q: number, r: number, minD: number) => CIV_IDS.every((cid) => hexDist(q, r, starts[cid][0], starts[cid][1]) >= minD);
+function pois(tiles: Tile[], starts: Record<CivId, [number, number]>, atl: Set<number>, rng: () => number, active: CivId[]): void {
+  const far = (q: number, r: number, minD: number) => active.every((cid) => hexDist(q, r, starts[cid][0], starts[cid][1]) >= minD);
   const distAtl = (q: number, r: number) => Math.min(...[...atl].map((i) => hexDist(q, r, i % MAP_W, Math.floor(i / MAP_W))));
   const place = (cands: Tile[], count: number, kind: "ruin" | "wreck" | "barb_camp") => {
     for (let k = 0; k < count && cands.length > 0; k++) {
@@ -362,7 +362,7 @@ function pois(tiles: Tile[], starts: Record<CivId, [number, number]>, atl: Set<n
   const camps: Tile[] = [];
   const campFree = (t: Tile, spacing: number) => land(t) && !t.poi && far(t.q, t.r, 5) && camps.every((c) => hexDist(c.q, c.r, t.q, t.r) >= spacing);
   const addCamp = (t: Tile) => { t.poi = "barb_camp"; camps.push(t); };
-  for (const cid of CIV_IDS) {
+  for (const cid of active) {
     const [sq, sr] = starts[cid];
     const seen = new Set<number>([idx(sq, sr)]);
     const queue: Pt[] = [[sq, sr]];
@@ -419,8 +419,8 @@ function pois(tiles: Tile[], starts: Record<CivId, [number, number]>, atl: Set<n
   spread(Math.round(scaledCount(82, 12) / 2), "ruin", (t) => land(t) && !t.poi && far(t.q, t.r, 3));
 }
 
-function polishStarts(tiles: Tile[], starts: Record<CivId, [number, number]>): void {
-  for (const cid of CIV_IDS) {
+function polishStarts(tiles: Tile[], starts: Record<CivId, [number, number]>, active: CivId[]): void {
+  for (const cid of active) {
     const [sq, sr] = starts[cid];
     const t = tiles[idx(sq, sr)];
     if (t.terrain === "mountains" || TERRAINS[t.terrain].water) t.terrain = "plains";
@@ -433,14 +433,17 @@ function polishStarts(tiles: Tile[], starts: Record<CivId, [number, number]>): v
   }
 }
 
-function assignStarts(points: Pt[], rng: () => number): Record<CivId, [number, number]> {
-  const civs = [...CIV_IDS];
+function assignStarts(points: Pt[], rng: () => number, active: CivId[]): Record<CivId, [number, number]> {
+  const civs = [...active];
   for (let i = civs.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     [civs[i], civs[j]] = [civs[j], civs[i]];
   }
-  const starts = {} as Record<CivId, [number, number]>;
-  for (let i = 0; i < civs.length; i++) starts[civs[i]] = [points[i][0], points[i][1]];
+  const starts = Object.fromEntries(CIV_IDS.map((c) => [c, CIVS[c].start])) as Record<CivId, [number, number]>;
+  for (let i = 0; i < civs.length; i++) {
+    const pt = points[i % points.length];
+    starts[civs[i]] = [pt[0], pt[1]];
+  }
   starts.vandals = CIVS.vandals.start;
   return starts;
 }
@@ -681,7 +684,7 @@ function riverPaths(kind: WorldMapKind, rng: () => number, land?: Uint8Array): P
   return paths;
 }
 
-function chooseStarts(kind: WorldMapKind, tiles: Tile[], atl: Set<number>, rng: () => number): Pt[] {
+function chooseStarts(kind: WorldMapKind, tiles: Tile[], atl: Set<number>, rng: () => number, count = 6): Pt[] {
   const comps = landComponents(tiles, atl);
   const groupOf = new Int16Array(tiles.length).fill(-1);
   comps.forEach((comp, gi) => { for (const i of comp) groupOf[i] = gi; });
@@ -702,18 +705,19 @@ function chooseStarts(kind: WorldMapKind, tiles: Tile[], atl: Set<number>, rng: 
     if (kind !== "pangaea" && (comps[group]?.length ?? 0) < minComp) continue;
     cands.push({ q: t.q, r: t.r, score: near + (t.terrain === "river_valley" ? 4 : 0) + (t.terrain === "plains" ? 2 : 0), group });
   }
-  const minDist = kind === "pangaea" ? (MAP_W <= 40 ? 6 : MAP_W < 80 ? 8 : 11) : (MAP_W <= 40 ? 5 : MAP_W < 80 ? 7 : 9);
-  let points = pickSpaced(cands, 6, minDist, rng, kind !== "pangaea");
-  if (points.length < 6) {
+  const baseMinDist = kind === "pangaea" ? (MAP_W <= 40 ? 6 : MAP_W < 80 ? 8 : 11) : (MAP_W <= 40 ? 5 : MAP_W < 80 ? 7 : 9);
+  const minDist = count > 6 ? Math.max(5, baseMinDist - 2) : baseMinDist;
+  let points = pickSpaced(cands, count, minDist, rng, kind !== "pangaea");
+  if (points.length < count) {
     const minComp = MAP_W <= 40 ? 12 : 18;
     const fallback = tiles.filter((t) => passableLand(t, atl) && (kind === "pangaea" || (comps[groupOf[idx(t.q, t.r)]]?.length ?? 0) >= minComp))
       .map((t) => ({ q: t.q, r: t.r, score: nearbyLand(tiles, t.q, t.r, 3, atl), group: groupOf[idx(t.q, t.r)] }));
-    points = pickSpaced(fallback.length >= 6 ? fallback : tiles.filter((t) => passableLand(t, atl)).map((t) => ({ q: t.q, r: t.r, score: nearbyLand(tiles, t.q, t.r, 3, atl), group: groupOf[idx(t.q, t.r)] })), 6, 4, rng, false);
+    points = pickSpaced(fallback.length >= count ? fallback : tiles.filter((t) => passableLand(t, atl)).map((t) => ({ q: t.q, r: t.r, score: nearbyLand(tiles, t.q, t.r, 3, atl), group: groupOf[idx(t.q, t.r)] })), count, 4, rng, false);
   }
   return points;
 }
 
-export function generateWorldMap(kind: WorldMapKind, inputSeed?: number): WorldMapResult {
+export function generateWorldMap(kind: WorldMapKind, inputSeed?: number, activeCivs?: CivId[]): WorldMapResult {
   setMapWrapX(true);
   const seed = inputSeed ?? (1000 + Math.floor(Math.random() * 900000));
   const rng = seededRand((seed ^ (kind === "pangaea" ? 0x51a9 : kind === "earth" ? 0xe471 : 0xa4c1)) >>> 0);
@@ -740,10 +744,11 @@ export function generateWorldMap(kind: WorldMapKind, inputSeed?: number): WorldM
     if (atlantisTiles.some(([q, r]) => hexDist(q, r, t.q, t.r) <= 1)) t.terrain = "ocean";
   }
 
-  const points = chooseStarts(kind, tiles, atl, rng);
-  const starts = assignStarts(points, rng);
-  polishStarts(tiles, starts);
+  const active: CivId[] = activeCivs && activeCivs.length >= 2 ? [...activeCivs] : CIV_IDS.slice(0, 6);
+  const points = chooseStarts(kind, tiles, atl, rng, active.length);
+  const starts = assignStarts(points, rng, active);
+  polishStarts(tiles, starts, active);
   resources(tiles, rng);
-  pois(tiles, starts, atl, rng);
+  pois(tiles, starts, atl, rng, active);
   return { tiles, atlantisTiles, starts, seed, nameFr: NAMES[kind][0], nameEn: NAMES[kind][1] };
 }

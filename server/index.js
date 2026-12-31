@@ -481,7 +481,8 @@ wss.on("connection", (ws) => {
       }
 
       const { game, fogByCiv } = initMultiplayerGame(
-        room.players.map((p) => ({ civ: p.civ, name: p.name, founder: p.founder }))
+        room.players.map((p) => ({ civ: p.civ, name: p.name, founder: p.founder })),
+        { mapType: msg.mapType ?? room.mapType, speed: msg.speed ?? room.speed, mapSize: msg.mapSize ?? room.mapSize, difficulty: msg.difficulty ?? room.difficulty, civCount: msg.civCount ?? room.civCount }
       );
       room.masterState = game;
       room.fogByCiv = fogByCiv;

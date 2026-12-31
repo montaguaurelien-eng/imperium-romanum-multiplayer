@@ -42,6 +42,8 @@ import {
   TECH_MAP,
   CIV_IDS,
   ALL_CIVS,
+  MAX_CIVS_BY_SIZE,
+  clampCivCount,
   ERA_NAMES,
   idx,
   inBounds,
@@ -723,7 +725,12 @@ export default function ImperiumRomanum() {
   const [lang, setLangState] = useState<Lang>(() => loadSavedLang());
   const setLang = useCallback((next: Lang) => { setLangState(next); saveLang(next); }, []);
   const [mapType, setMapType] = useState<MapType>("continents");
-  const [mapSizeChoice, setMapSizeChoice] = useState<"normal" | "small" | "tiny">("normal");
+  const [mapSizeChoice, setMapSizeChoiceRaw] = useState<"normal" | "small" | "tiny">("normal");
+  const [civCountChoice, setCivCountChoice] = useState<number>(6);
+  const setMapSizeChoice = useCallback((next: "normal" | "small" | "tiny") => {
+    setMapSizeChoiceRaw(next);
+    setCivCountChoice((prev) => clampCivCount(prev, next));
+  }, []);
   const [gameSpeedChoice, setGameSpeedChoice] = useState<"normal" | "fast">("normal");
   const [difficultyChoice, setDifficultyChoice] = useState<Difficulty>("normal");
   const [mayorDraft, setMayorDraft] = useState<string[]>([]);
@@ -1109,7 +1116,7 @@ export default function ImperiumRomanum() {
       return;
     }
     setMpError(null);
-    const room = createHotseatRoom(hsPlayers, mapType, gameSpeedChoice, mapSizeChoice, difficultyChoice);
+    const room = createHotseatRoom(hsPlayers, mapType, gameSpeedChoice, mapSizeChoice, difficultyChoice, clampCivCount(civCountChoice, mapSizeChoice, hsPlayers.length));
     const firstCiv = activeCivOf(room)!;
     const firstPlayer = room.players.find((p) => p.civ === firstCiv)!;
     const view = projectForPlayer(room, firstPlayer)!;
@@ -1226,7 +1233,7 @@ export default function ImperiumRomanum() {
   }, []);
 
   const startGame = useCallback(() => {
-    const g = startFounderGame(setup, { mapType, speed: gameSpeedChoice, mapSize: mapSizeChoice, difficulty: difficultyChoice });
+    const g = startFounderGame(setup, { mapType, speed: gameSpeedChoice, mapSize: mapSizeChoice, difficulty: difficultyChoice, civCount: clampCivCount(civCountChoice, mapSizeChoice) });
     if (!g) return;
     setGame(g);
     setIntroStep(1);
@@ -2809,7 +2816,7 @@ export default function ImperiumRomanum() {
           <div style={{ marginBottom: 14, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div style={{ minWidth: 0 }}>
               <div data-testid="version-badge" style={{ fontSize: 12, color: theme.text.secondary, letterSpacing: 1.1, textTransform: "uppercase" }}>
-                {lang === "en" ? "753 BC · Ancient 4X · v12.19" : "753 av. J.-C. · 4X Antique · v12.19"}
+                {lang === "en" ? "753 BC · Ancient 4X · v12.20" : "753 av. J.-C. · 4X Antique · v12.20"}
               </div>
               <h1 style={{ margin: "4px 0 0", fontSize: 26, fontWeight: 700 }}>Imperium Romanum</h1>
             </div>
@@ -2964,6 +2971,28 @@ export default function ImperiumRomanum() {
                               style={{ textAlign: "left", padding: "8px 6px", borderRadius: 8, cursor: "pointer", background: sel ? theme.bg.elevated : theme.bg.base, border: "2px solid " + (sel ? "#1d5f8a" : theme.border.default), color: theme.text.primary, fontSize: 12 }}>
                               <div style={{ fontWeight: 700 }}>{lang === "en" ? en : fr}</div>
                               <div style={{ fontSize: 11, color: theme.text.secondary }}>{dim}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div style={{ marginBottom: 10 }} data-testid="hotseat-civ-count">
+                      <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>
+                        {lang === "en" ? "🏛 Civilizations" : "🏛 Nombre de civilisations"}
+                        <span style={{ fontWeight: 400, fontSize: 11, color: theme.text.secondary, marginLeft: 6 }}>
+                          ({Math.max(2, hsPlayers.length)}–{MAX_CIVS_BY_SIZE[mapSizeChoice]})
+                        </span>
+                      </div>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 5 }}>
+                        {[2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => {
+                          const maxN = MAX_CIVS_BY_SIZE[mapSizeChoice];
+                          const minN = Math.max(2, hsPlayers.length);
+                          const disabled = n > maxN || n < minN;
+                          const sel = clampCivCount(civCountChoice, mapSizeChoice, minN) === n;
+                          return (
+                            <button key={n} type="button" disabled={disabled} data-testid={"hotseat-civ-count-" + n} onClick={() => setCivCountChoice(n)}
+                              style={{ padding: "7px 4px", borderRadius: 7, cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.35 : 1, background: sel ? theme.bg.elevated : theme.bg.base, border: "2px solid " + (sel ? "#1d5f8a" : theme.border.default), color: theme.text.primary, fontSize: 12, fontWeight: 700 }}>
+                              {n}
                             </button>
                           );
                         })}
@@ -3338,6 +3367,37 @@ export default function ImperiumRomanum() {
               </div>
 
               
+              <div style={card} data-testid="lobby-civ-count">
+                <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>
+                  {lang === "en" ? "🏛 Civilizations" : "🏛 Nombre de civilisations"}
+                  <span style={{ fontWeight: 400, fontSize: 11, color: theme.text.secondary, marginLeft: 6 }}>
+                    ({Math.max(2, mpRoom.players.length)}–{MAX_CIVS_BY_SIZE[mpRoom.mapSize ?? "normal"]})
+                  </span>
+                </div>
+                {mpRoom.isHost ? (
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 5 }}>
+                    {[2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => {
+                      const sz = mpRoom.mapSize ?? "normal";
+                      const maxN = MAX_CIVS_BY_SIZE[sz];
+                      const minN = Math.max(2, mpRoom.players.length);
+                      const disabled = n > maxN || n < minN;
+                      const sel = clampCivCount(mpRoom.civCount ?? civCountChoice, sz, minN) === n;
+                      return (
+                        <button key={n} type="button" disabled={disabled} data-testid={"lobby-civ-count-" + n}
+                          onClick={() => { setCivCountChoice(n); mpClientRef.current?.send({ type: "set_civ_count", civCount: n }); }}
+                          style={{ padding: "7px 4px", borderRadius: 7, cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.35 : 1, background: sel ? theme.bg.elevated : theme.bg.base, border: "2px solid " + (sel ? "#1d5f8a" : theme.border.default), color: theme.text.primary, fontSize: 12, fontWeight: 700 }}>
+                          {n}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div data-testid="lobby-civ-count-readonly" style={{ fontSize: 13 }}>
+                    {mpRoom.civCount ?? 6} {lang === "en" ? "civilizations" : "civilisations"}
+                  </div>
+                )}
+              </div>
+
               <div style={{ ...card }} data-testid="lobby-speed">
                 <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>{lang === "en" ? "⏳ Game speed" : "⏳ Vitesse de partie"}</div>
                 {mpRoom.isHost ? (
@@ -3389,7 +3449,7 @@ export default function ImperiumRomanum() {
                   type="button"
                   data-testid="mp-start-btn"
                   disabled={mpRoom.players.length < 2}
-                  onClick={() => mpClientRef.current?.send({ type: "start_game", mapType: mpRoom.mapType ?? mapType, speed: mpRoom.speed ?? gameSpeedChoice, mapSize: mpRoom.mapSize ?? mapSizeChoice, difficulty: mpRoom.difficulty ?? difficultyChoice })}
+                  onClick={() => mpClientRef.current?.send({ type: "start_game", mapType: mpRoom.mapType ?? mapType, speed: mpRoom.speed ?? gameSpeedChoice, mapSize: mpRoom.mapSize ?? mapSizeChoice, difficulty: mpRoom.difficulty ?? difficultyChoice, civCount: mpRoom.civCount ?? civCountChoice })}
                   style={{ ...primary, background: mpRoom.players.length >= 2 ? "#157347" : theme.border.strong, opacity: mpRoom.players.length >= 2 ? 1 : 0.6, cursor: mpRoom.players.length >= 2 ? "pointer" : "not-allowed" }}
                 >
                   {mpRoom.players.length >= 2
@@ -3509,6 +3569,32 @@ export default function ImperiumRomanum() {
                 </div>
               </div>
               
+              <div style={card} data-testid="civ-count-selector">
+                <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 4 }}>
+                  {lang === "en" ? "🏛 Civilizations" : "🏛 Nombre de civilisations"}
+                  <span style={{ fontWeight: 400, fontSize: 11, color: theme.text.secondary, marginLeft: 6 }}>
+                    (2–{MAX_CIVS_BY_SIZE[mapSizeChoice]})
+                  </span>
+                </div>
+                <div style={{ fontSize: 11, color: theme.text.secondary, marginBottom: 6 }}>
+                  {lang === "en"
+                    ? "Your civ + random rivals among 10 playable civs (Vandals separate). Max: 6 Tiny · 8 Small · 10 Normal."
+                    : "Votre civ + adversaires tirés au hasard parmi 10 civs (Vandales à part). Max : 6 Très petite · 8 Petite · 10 Normale."}
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 5 }}>
+                  {[2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => {
+                    const maxN = MAX_CIVS_BY_SIZE[mapSizeChoice];
+                    const disabled = n > maxN;
+                    const sel = clampCivCount(civCountChoice, mapSizeChoice) === n;
+                    return (
+                      <button key={n} type="button" disabled={disabled} data-testid={"civ-count-" + n} onClick={() => setCivCountChoice(n)}
+                        style={{ padding: "7px 4px", borderRadius: 7, cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.35 : 1, background: sel ? theme.bg.elevated : theme.bg.base, border: "2px solid " + (sel ? "#1d5f8a" : theme.border.default), color: theme.text.primary, fontSize: 12, fontWeight: 700 }}>
+                        {n}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
               <div style={{ ...card }} data-testid="solo-speed">
                 <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>{lang === "en" ? "⏳ Game speed" : "⏳ Vitesse de partie"}</div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>

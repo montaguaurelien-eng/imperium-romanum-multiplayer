@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import * as E from "../server/engine.mjs";
 
-const ALL_CIVS = ["rome", "carthage", "gaul", "greece", "egypt", "persia", "vandals"];
+const ALL_CIVS = E.ALL_CIVS;
 const CATS = ["science", "culture", "gold", "prod", "food", "military", "hygiene"];
 
 test("v12.18: exactly 28 common buildings (7 per era x 4 eras, 1 per category)", () => {
@@ -26,7 +26,7 @@ test("v12.18: exactly 28 common buildings (7 per era x 4 eras, 1 per category)",
 
 test("v12.18: exactly 16 unique buildings per civ (4 per era x 4 eras) for all 7 civs", () => {
   const uniq = Object.values(E.CIV_UNIQUE_BUILDINGS_V1218);
-  assert.equal(uniq.length, 7 * 16, "112 civ-specific buildings total");
+  assert.equal(uniq.length, ALL_CIVS.length * 16, "16 civ-specific buildings per civ");
   for (const cid of ALL_CIVS) {
     const civB = uniq.filter((b) => b.civ === cid);
     assert.equal(civB.length, 16, `${cid} has 16 unique buildings`);
@@ -98,7 +98,7 @@ test("v12.18: version bump and Codex UI present", () => {
   const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
   assert.ok(pkg.version >= "12.18.0");
   const ui = fs.readFileSync("src/ImperiumRomanum.tsx", "utf8");
-  assert.ok(ui.includes("v12.19"), "UI badge shows v12.18");
+  assert.ok(ui.includes("v12.20"), "UI badge shows v12.18");
   assert.ok(ui.includes("CodexPanel"), "CodexPanel wired in UI");
   assert.ok(fs.existsSync("src/CodexPanel.tsx"), "CodexPanel component exists");
 });

@@ -19,7 +19,7 @@ test("v12.18.1: barbarian-only units and all 28 unique units obey centralized ga
   const g = game();
   const restricted = Object.values(E.UNITS).filter((u) => u.barbarianOnly).map((u) => u.id).sort();
   assert.deepEqual(restricted, ["barb_raider", "barb_warlord", "barb_warrior"]);
-  assert.equal(Object.values(E.UNITS).filter((u) => u.civ).length, 28);
+  assert.equal(Object.values(E.UNITS).filter((u) => u.civ).length, E.ALL_CIVS.length * 4);
   for (const cid of E.ALL_CIVS) {
     const civ = g.civs[cid];
     civ.alive = true;
@@ -97,8 +97,9 @@ test("v12.18.1: gifts, creation, production, AI and mayor never grant barbarian 
   assert.ok(g.units.filter((u) => u.owner === "gaul").every((u) => !E.UNITS[u.type].barbarianOnly && E.UNITS[u.type].era === 1));
 
   city.prod = { kind: "unit", id: "barb_raider", progress: 999, cost: 1 };
-  const ai = g.civs.rome;
-  const aiCity = capital(g, "rome");
+  const ai = g.civs[(g.activeCivs ?? E.CIV_IDS).find((c) => c !== "gaul")];
+  const aiCivId = (g.activeCivs ?? E.CIV_IDS).find((c) => c !== "gaul");
+  const aiCity = capital(g, aiCivId);
   aiCity.prod = { kind: "unit", id: "vandal_raider", progress: 0, cost: 100 };
   g = E.appointMayor(g, city.id, ["defense"]);
   for (let i = 0; i < 5; i++) g = E.runEndTurn(g);
@@ -284,6 +285,6 @@ test("v12.18.1: version", () => {
   assert.ok(E.RULE_TABS.some(([id]) => id === "codex"));
   assert.deepEqual(E.ruleParagraphs("codex"), []);
   const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  assert.equal(pkg.version, "12.19.0");
-  assert.ok(fs.readFileSync(new URL("../src/ImperiumRomanum.tsx", import.meta.url), "utf8").includes("v12.19"));
+  assert.equal(pkg.version, "12.20.0");
+  assert.ok(fs.readFileSync(new URL("../src/ImperiumRomanum.tsx", import.meta.url), "utf8").includes("v12.20"));
 });

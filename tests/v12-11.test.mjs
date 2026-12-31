@@ -32,7 +32,7 @@ function landComponents(g) {
 }
 
 function startsOf(g) {
-  return E.CIV_IDS.map((cid) => {
+  return (g.activeCivs ?? E.CIV_IDS).map((cid) => {
     const u = g.units.find((unit) => unit.owner === cid && unit.type === "settler");
     assert.ok(u, "missing settler " + cid);
     return [u.q, u.r];

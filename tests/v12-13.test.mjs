@@ -211,7 +211,7 @@ test("version and FR/EN texts mention culture and tile purchase", () => {
   const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   assert.ok(pkg.version >= "12.13.0");
   const ui = fs.readFileSync(new URL("../src/ImperiumRomanum.tsx", import.meta.url), "utf8");
-  assert.ok(/v12\.1[3-9]/.test(ui));
+  assert.ok(/v12.20/.test(ui));
   assert.ok(ui.includes("Acheter une case"));
   assert.ok(ui.includes("Buy a tile"));
   const fr = E.decodeSave; void fr;

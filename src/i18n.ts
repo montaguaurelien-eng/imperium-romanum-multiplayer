@@ -192,6 +192,9 @@ const UI_FR: Record<string, string> = {
   trait_label: "Trait",
   rules_xp_summary: "Paliers d'attaque XP : +1 ATT à 10 XP · +2 ATT à 30 XP · +3 ATT max à 100 XP (+5 XP par victoire ou ruine XP).",
   rules_ruins_summary: "Ruines antiques : Carte de la région (30 %), petite somme d'Or (23,3 %), Science (23,3 %) ou +5 XP (23,3 %).",
+  civ_count_label: "Nombre de civilisations",
+  civ_count_hint: "2 à {max} civilisations (les Vandales restent un royaume barbare séparé).",
+  civ_count_item: "{n} civs",
 };
 
 const UI_EN: Record<string, string> = {
@@ -343,6 +346,9 @@ const UI_EN: Record<string, string> = {
   trait_label: "Trait",
   rules_xp_summary: "XP Attack Tiers: +1 ATK at 10 XP · +2 ATK at 30 XP · +3 ATK max at 100 XP (+5 XP per victory or XP ruin).",
   rules_ruins_summary: "Ancient Ruins: Regional Map (30%), small Gold cache (23.3%), Science points (23.3%), or +5 XP (23.3%).",
+  civ_count_label: "Number of civilizations",
+  civ_count_hint: "2 to {max} civilizations (Vandals remain a separate barbarian kingdom).",
+  civ_count_item: "{n} civs",
 };
 
 export function t(lang: Lang, key: string, vars?: Record<string, string | number>): string {
@@ -362,6 +368,10 @@ const CIV_EN: Record<CivId, string> = {
   greece: "Greece",
   egypt: "Egypt",
   persia: "Persia",
+  macedon: "Macedon",
+  babylon: "Babylon",
+  iberia: "Iberians",
+  scythia: "Scythians",
   vandals: "Vandal Kingdom",
 };
 
@@ -807,6 +817,142 @@ const FOUNDING_EN: Record<string, FoundingDef> = {
     ],
   },
 };
+
+// Add EN founding stories for v12.20 civs
+Object.assign(FOUNDING_EN, {
+  macedon: {
+    identity: "A conquering kingdom uniting the sarissa phalanx, Companion cavalry, and Hellenistic brilliance.",
+    story: "In the foothills of Mount Olympus, Pella raises the Vergina sun. The Macedonian clans await a king to lead them to the ends of the world.",
+    sage: "Aristotle of Stageira",
+    defaultName: "Alexander",
+    titles: ["Basileus", "Hegemon of the Greeks", "Lord of Asia"],
+    q: [
+      {
+        q: "Which military pillar founds the kingdom?",
+        a: [
+          { text: "The Sarissa Phalanx — disciplined iron infantry.", trait: "Phalanx Master", effects: FOUNDING.macedon.q[0].a[0].effects },
+          { text: "The Companion Cavalry — lightning royal charges.", trait: "Companion Lord", effects: FOUNDING.macedon.q[0].a[1].effects },
+          { text: "The Royal Arsenals — forges of Pella.", trait: "War Quartermaster", effects: FOUNDING.macedon.q[0].a[2].effects },
+        ],
+      },
+      {
+        q: "What destiny drives our campaigns?",
+        a: [
+          { text: "Unite the Greeks and fill the royal treasury.", trait: "Hegemon", effects: FOUNDING.macedon.q[1].a[0].effects },
+          { text: "Found Alexandrias across every frontier.", trait: "City Founder", effects: FOUNDING.macedon.q[1].a[1].effects },
+          { text: "Spread Hellenistic science and philosophy.", trait: "Philosopher-King", effects: FOUNDING.macedon.q[1].a[2].effects },
+        ],
+      },
+      {
+        q: "How shall Pella rule the conquered lands?",
+        a: [
+          { text: "Lead from the front in every battle.", trait: "Invincible", effects: FOUNDING.macedon.q[2].a[0].effects },
+          { text: "Train officers and fortify royal citadels.", trait: "Strategos", effects: FOUNDING.macedon.q[2].a[1].effects },
+          { text: "Fuse peoples through trade, feasts, and culture.", trait: "Cosmopolitan", effects: FOUNDING.macedon.q[2].a[2].effects },
+        ],
+      },
+    ],
+  },
+  babylon: {
+    identity: "The eternal metropolis of the Euphrates: written law, hanging gardens, astral science, and loyalty.",
+    story: "Between the Tigris and the Euphrates, blue-glazed bricks rise toward the stars. Babylon proclaims its Code to the four corners of the world.",
+    sage: "The High Scribe of Esagila",
+    defaultName: "Hammurabi",
+    titles: ["King of the Four Quarters", "Lawgiver", "Star Watcher"],
+    q: [
+      {
+        q: "Upon what foundation does Babylon rise?",
+        a: [
+          { text: "The Code of Laws carved in basalt for all to see.", trait: "Just Lawgiver", effects: FOUNDING.babylon.q[0].a[0].effects },
+          { text: "The Euphrates canals feeding endless terraced gardens.", trait: "Master Irrigator", effects: FOUNDING.babylon.q[0].a[1].effects },
+          { text: "Astronomer-scribes charting the heavens in clay.", trait: "Astral Scholar", effects: FOUNDING.babylon.q[0].a[2].effects },
+        ],
+      },
+      {
+        q: "What monument will make Babylon immortal?",
+        a: [
+          { text: "The glazed blue walls of the Ishtar Gate.", trait: "Fortifier", effects: FOUNDING.babylon.q[1].a[0].effects },
+          { text: "Bustling Mesopotamian bazaars and caravan guilds.", trait: "Caravan Lord", effects: FOUNDING.babylon.q[1].a[1].effects },
+          { text: "Hanging gardens cooling the city in summer heat.", trait: "Garden Builder", effects: FOUNDING.babylon.q[1].a[2].effects },
+        ],
+      },
+      {
+        q: "How does Babylon keep its empire loyal?",
+        a: [
+          { text: "Fair tribunals and public granaries in every province.", trait: "Pillar of Order", effects: FOUNDING.babylon.q[2].a[0].effects },
+          { text: "Great ziggurats that inspire awe and unity.", trait: "Monumental King", effects: FOUNDING.babylon.q[2].a[1].effects },
+          { text: "Silver weights and royal trade contracts.", trait: "Merchant Sovereign", effects: FOUNDING.babylon.q[2].a[2].effects },
+        ],
+      },
+    ],
+  },
+  iberia: {
+    identity: "Untamed hill tribes, masters of ambush, the falcata blade, and the silver mines of the peninsula.",
+    story: "From the sierras of Lusitania to the shores of Tartessos, hillforts light their signal fires. No empire shall bend Iberia.",
+    sage: "The Elder of the Castro",
+    defaultName: "Viriathus",
+    titles: ["Chief of the Sierra", "Sword of Iberia", "Lord of Tartessos"],
+    q: [
+      {
+        q: "What is the strength of the Iberian tribes?",
+        a: [
+          { text: "Sierra guerrilla warfare in hills and forests.", trait: "Shadow of the Hills", effects: FOUNDING.iberia.q[0].a[0].effects },
+          { text: "The silver mines of Riotinto and Cartagena.", trait: "Silver Lord", effects: FOUNDING.iberia.q[0].a[1].effects },
+          { text: "Tempered curved steel of the Iberian falcata.", trait: "Falcata Master", effects: FOUNDING.iberia.q[0].a[2].effects },
+        ],
+      },
+      {
+        q: "How do the tribes organize across the peninsula?",
+        a: [
+          { text: "Fortified stone castros crowning every ridge.", trait: "Castro Builder", effects: FOUNDING.iberia.q[1].a[0].effects },
+          { text: "Swift mountain scouts and jinete riders.", trait: "Swift Raider", effects: FOUNDING.iberia.q[1].a[1].effects },
+          { text: "Coastal Tartessian ports trading silver and wine.", trait: "Maritime Chief", effects: FOUNDING.iberia.q[1].a[2].effects },
+        ],
+      },
+      {
+        q: "How will Iberia answer foreign conquerors?",
+        a: [
+          { text: "Bleed them dry in every pass and valley.", trait: "Unconquered", effects: FOUNDING.iberia.q[2].a[0].effects },
+          { text: "Unite the clans in a fierce counter-offensive.", trait: "War Chief", effects: FOUNDING.iberia.q[2].a[1].effects },
+          { text: "Buy mercenaries and forge alliances with our silver.", trait: "Silver Diplomat", effects: FOUNDING.iberia.q[2].a[2].effects },
+        ],
+      },
+    ],
+  },
+  scythia: {
+    identity: "Lords of the Pontic steppe: mounted archers, golden kurgans, and lightning raids.",
+    story: "Under the endless sky of the northern steppes, ten thousand hooves shake the grass. The Scythian riders bend their composite bows.",
+    sage: "The Shaman of the Kurgan",
+    defaultName: "Tomyris",
+    titles: ["Queen of the Steppe", "Khan of the Kurgan", "Wind Rider"],
+    q: [
+      {
+        q: "What tradition forges the Scythian horde?",
+        a: [
+          { text: "The composite bow fired at full gallop.", trait: "Master Archer", effects: FOUNDING.scythia.q[0].a[0].effects },
+          { text: "Tireless steppe steeds faster than any army.", trait: "Wind Rider", effects: FOUNDING.scythia.q[0].a[1].effects },
+          { text: "Endless pastures and vast herds of horses.", trait: "Herd Lord", effects: FOUNDING.scythia.q[0].a[2].effects },
+        ],
+      },
+      {
+        q: "How do the clans enrich themselves?",
+        a: [
+          { text: "Lightning raids along the Black Sea coast.", trait: "Steppe Raider", effects: FOUNDING.scythia.q[1].a[0].effects },
+          { text: "Golden kurgan smiths forging royal stag armor.", trait: "Goldsmith Khan", effects: FOUNDING.scythia.q[1].a[1].effects },
+          { text: "Wagon-camps settling every horizon.", trait: "Nomad Founder", effects: FOUNDING.scythia.q[1].a[2].effects },
+        ],
+      },
+      {
+        q: "How does Scythia break invading empires?",
+        a: [
+          { text: "Feigned retreat, then annihilate them with arrows.", trait: "Scourge of Kings", effects: FOUNDING.scythia.q[2].a[0].effects },
+          { text: "Plunder their supply trains and fill our war chests.", trait: "Plunderer", effects: FOUNDING.scythia.q[2].a[1].effects },
+          { text: "Outrun them until the steppe itself defeats them.", trait: "Ghost of the Steppe", effects: FOUNDING.scythia.q[2].a[2].effects },
+        ],
+      },
+    ],
+  },
+});
 
 export function tFounding(lang: Lang, civId: string): FoundingDef {
   if (lang === "en" && FOUNDING_EN[civId]) return FOUNDING_EN[civId];

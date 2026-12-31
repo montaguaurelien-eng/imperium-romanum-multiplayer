@@ -754,7 +754,7 @@ function tracePolyline(pts: [number, number][]): [number, number][] {
   return out;
 }
 
-export function generateHandcraftedMap(presetId?: string, inputSeed?: number): HandcraftedMapResult {
+export function generateHandcraftedMap(presetId?: string, inputSeed?: number, activeCivs?: CivId[]): HandcraftedMapResult {
   setMapWrapX(true);
   const seed = ((inputSeed ?? Math.floor(Math.random() * 0x7fffffff)) >>> 0) || 7532026;
   let rs = seed;
@@ -952,22 +952,43 @@ export function generateHandcraftedMap(presetId?: string, inputSeed?: number): H
   };
   const s1 = preset.starts1.map((p) => snapStart(p, mask1));
   const s2 = preset.starts2.map((p) => snapStart(p, mask2));
-  const all6 = [...s1, ...s2];
+  const active: CivId[] = activeCivs && activeCivs.length >= 2 ? [...activeCivs] : CIV_IDS.slice(0, 6);
+  // Build balanced start pool across both continents for 2..10 civs
+  const interleaved: [number, number][] = [];
+  for (let k = 0; k < Math.max(s1.length, s2.length); k++) {
+    if (k < s1.length) interleaved.push(s1[k]);
+    if (k < s2.length) interleaved.push(s2[k]);
+  }
+  const chosenPts: [number, number][] = interleaved.slice(0, Math.min(active.length, interleaved.length));
+  while (chosenPts.length < active.length) {
+    const useMask = chosenPts.length % 2 === 0 ? mask1 : mask2;
+    let bestPt: [number, number] | null = null;
+    let bestMinD = -1;
+    for (let r = 2; r < MAP_H - 2; r++) {
+      for (let q = 0; q < MAP_W; q++) {
+        const ti = idx(q, r);
+        if (!useMask[ti] || isAtl(q, r) || TERRAINS[tiles[ti].terrain].water || TERRAINS[tiles[ti].terrain].impassable) continue;
+        const md = Math.min(...chosenPts.map(([cq, cr]) => hexDist(cq, cr, q, r)));
+        if (md > bestMinD) { bestMinD = md; bestPt = [q, r]; }
+      }
+    }
+    if (!bestPt) break;
+    chosenPts.push(bestPt);
+  }
 
-  // Randomly assign the 6 playable civs to the 6 handcrafted starting positions for replayability
-  const shuffledCivs = [...CIV_IDS];
+  const shuffledCivs = [...active];
   for (let i = shuffledCivs.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     [shuffledCivs[i], shuffledCivs[j]] = [shuffledCivs[j], shuffledCivs[i]];
   }
-  const starts = {} as Record<CivId, [number, number]>;
-  for (let i = 0; i < shuffledCivs.length; i++) starts[shuffledCivs[i]] = all6[i];
+  const starts = Object.fromEntries(CIV_IDS.map((c) => [c, CIVS[c].start])) as Record<CivId, [number, number]>;
+  for (let i = 0; i < shuffledCivs.length; i++) starts[shuffledCivs[i]] = chosenPts[i % chosenPts.length];
   starts.vandals = CIVS.vandals.start;
 
   // Polish starting tiles & immediate neighbors
-  for (const cid of CIV_IDS) {
+  for (const cid of active) {
     const [sq, sr] = starts[cid];
-    tiles[idx(sq, sr)].terrain = cid === "egypt" || cid === "rome" || cid === "persia" ? "river_valley" : "plains";
+    tiles[idx(sq, sr)].terrain = cid === "egypt" || cid === "rome" || cid === "persia" || cid === "babylon" ? "river_valley" : "plains";
     for (const [nq, nr] of neighbors(sq, sr)) {
       const nt = tiles[idx(nq, nr)];
       if (TERRAINS[nt.terrain].impassable) nt.terrain = "hills";
@@ -1000,7 +1021,7 @@ export function generateHandcraftedMap(presetId?: string, inputSeed?: number): H
   atlantisTiles.forEach(([q, r], k) => { tiles[idx(q, r)].poi = k === atlantisTiles.length - 1 ? "atlantis" : k < 3 ? "ruin" : undefined; });
 
   const farFromSpawns = (q: number, r: number, minD = 4): boolean =>
-    CIV_IDS.every((cid) => hexDist(q, r, starts[cid][0], starts[cid][1]) >= minD);
+    active.every((cid) => hexDist(q, r, starts[cid][0], starts[cid][1]) >= minD);
   const place = (cands: Tile[], count: number, kind: "ruin" | "wreck" | "barb_camp") => {
     for (let k = 0; k < count && cands.length > 0; k++) {
       const j = Math.floor(rng() * cands.length);
@@ -1022,7 +1043,7 @@ export function generateHandcraftedMap(presetId?: string, inputSeed?: number): H
     land(t) && !t.poi && farFromSpawns(t.q, t.r, 5) && camps.every((c) => hexDist(c.q, c.r, t.q, t.r) >= spacing);
   const addCamp = (t: Tile) => { t.poi = "barb_camp"; camps.push(t); };
 
-  for (const cid of CIV_IDS) {
+  for (const cid of active) {
     const [sq, sr] = starts[cid];
     const seen = new Set<number>([idx(sq, sr)]);
     const queue: [number, number][] = [[sq, sr]];

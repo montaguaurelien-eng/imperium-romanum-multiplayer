@@ -41,7 +41,7 @@ export { HANDCRAFTED_MAPS, HANDCRAFTED_MAP_BY_ID, pickRandomHandcraftedMapId, ge
 import { COMMON_BUILDINGS_V1218, CIV_UNIQUE_BUILDINGS_V1218, UNITS_V1218, LEGACY_BLDG_MIGRATION, isUnitObsoleteForCiv, unitUpgradeInfo, upgradeUnit, migrateV1218 } from "./overhaul";
 export { COMMON_BUILDINGS_V1218, CIV_UNIQUE_BUILDINGS_V1218, UNITS_V1218, LEGACY_BLDG_MIGRATION, isUnitObsoleteForCiv, unitUpgradeInfo, upgradeUnit, migrateV1218 };
 
-export type CivId = "rome" | "carthage" | "gaul" | "greece" | "egypt" | "persia" | "vandals";
+export type CivId = "rome" | "carthage" | "gaul" | "greece" | "egypt" | "persia" | "macedon" | "babylon" | "iberia" | "scythia" | "vandals";
 export type MapType = "continents" | "mediterranean" | "pangaea" | "earth" | "archipelago";
 export const MAP_TYPES: MapType[] = ["continents", "mediterranean", "pangaea", "earth", "archipelago"];
 export type SpecId = "agri" | "build" | "trade" | "learn" | "war" | "explore";
@@ -194,6 +194,10 @@ export interface GameState {
   wrapX?: boolean;
   /** Premier tour du monde 🌍 (v12.19). Uniquement sur les cartes rebouclables. */
   circumnavigation?: CircumnavigationRecord | null;
+  /** Nombre de civilisations jouables choisies (2 à 10, défaut 6) (v12.20). */
+  civCount?: number;
+  /** Civilisations actives dans cette partie (hors Vandales) (v12.20). */
+  activeCivs?: CivId[];
 }
 export interface CircumnavigationRecord {
   civ: CivId;
@@ -353,6 +357,42 @@ export const CIVS: Record<CivId, CivDef> = {
       { id: "darius", name: "Darius Ier", title: "Grand Roi", bonus: "-20% coût bâtiments, +2 Or par ville, Route Royale" },
     ],
   },
+  macedon: {
+    id: "macedon", name: "Macédoine", color: "#B03A6E", accent: "#F5B7D2", personality: "aggressive",
+    uniqueUnit: "pezhetairoi", uniqueBldg: "mac_e2_sarissa", start: [54, 15],
+    cities: ["Pella","Aigai","Thessalonique","Amphipolis","Philippes","Dion","Olynthe","Béroia","Alexandrie d'Arie","Cassandréia"],
+    leaders: [
+      { id: "philip",       name: "Philippe II",        title: "Roi de Macédoine",    bonus: "+1 ATT infanterie, -10 % coût Prod unités" },
+      { id: "alex_macedon", name: "Alexandre le Grand", title: "Basileus Conquérant", bonus: "+1 MOUV unités militaires, +20 Or par capture de ville" },
+    ],
+  },
+  babylon: {
+    id: "babylon", name: "Babylone", color: "#3949AB", accent: "#C5CAE9", personality: "peaceful",
+    uniqueUnit: "babylon_bowman", uniqueBldg: "bab_e2_ziggurat", start: [75, 35],
+    cities: ["Babylone","Ur","Uruk","Nippur","Sippar","Borsippa","Kish","Larsa","Eridu","Mari"],
+    leaders: [
+      { id: "hammurabi",      name: "Hammurabi",          title: "Roi législateur",  bonus: "+1 Culture & +1 Or dans la capitale, +1 Hygiène par ville" },
+      { id: "nebuchadnezzar", name: "Nabuchodonosor II",  title: "Grand Bâtisseur",  bonus: "-15 % coût Prod bâtiments, +2 DÉF des villes" },
+    ],
+  },
+  iberia: {
+    id: "iberia", name: "Ibères", color: "#A04000", accent: "#EDBB99", personality: "peaceful",
+    uniqueUnit: "caetrati", uniqueBldg: "ib_e2_silver", start: [16, 18],
+    cities: ["Numance","Sagonte","Tartessos","Tolède","Tarraco","Corduba","Emporion","Asturica","Baelo","Segovia"],
+    leaders: [
+      { id: "viriathus", name: "Viriathe",  title: "Chef lusitanien",   bonus: "+2 DÉF en collines et forêts, +1 ATT en défense" },
+      { id: "indibilis", name: "Indibilis", title: "Roi des Ilergètes", bonus: "+2 Or sur mines/carrières, +1 Prod par ville" },
+    ],
+  },
+  scythia: {
+    id: "scythia", name: "Scythes", color: "#6D4C41", accent: "#D7CCC8", personality: "aggressive",
+    uniqueUnit: "saka_horse_archer", uniqueBldg: "sc_e2_kurgan", start: [67, 7],
+    cities: ["Néapolis","Gélonos","Panticapée","Olbia","Tanaïs","Kamianka","Solokha","Chertomlyk","Koul-Oba","Saka"],
+    leaders: [
+      { id: "tomyris", name: "Tomyris", title: "Reine des Massagètes", bonus: "+1 MOUV & +1 ATT cavalerie et archers montés" },
+      { id: "ateas",   name: "Atéas",   title: "Roi des steppes",      bonus: "+1 Nourr & +1 Or sur pâturages, +15 Or par unité ennemie vaincue" },
+    ],
+  },
   vandals: {
     id: "vandals", name: "Royaume Vandale", color: "#E67E22", accent: "#FAD7A0", personality: "aggressive",
     uniqueUnit: "vandal_raider", uniqueBldg: "oppidum", start: [-20, -20],
@@ -444,6 +484,42 @@ export const BUILDINGS: Record<string, BldgDef> = {
   nat_persia_2_ill: { id: "nat_persia_2_ill", name: "Inscription de Béhistoun",  icon: "⭐", cost: 44, civ: "persia", wonder: "national", era: 2, food: 1, prod: 2, gold: 3, sci: 1, greatPersonId: "gp_persia_2", desc: "Merveille Illustre Perse (Ère 2) : +1 Nourr, +2 Prod, +3 Or, +1 Sci + invoque Darius Ier" },
   nat_persia_3_ill: { id: "nat_persia_3_ill", name: "Temple du Feu d'Atar",      icon: "⭐", cost: 58, civ: "persia", wonder: "national", era: 3, food: 2, prod: 1, gold: 2, sci: 2, greatPersonId: "gp_persia_3", desc: "Merveille Illustre Perse (Ère 3) : +2 Nourr, +1 Prod, +2 Or, +2 Sci + invoque Zarathoustra" },
   nat_persia_4_ill: { id: "nat_persia_4_ill", name: "Amirauté d'Halicarnasse",   icon: "⭐", cost: 72, civ: "persia", wonder: "national", era: 4, food: 1, prod: 2, gold: 3, sci: 2, greatPersonId: "gp_persia_4", desc: "Merveille Illustre Perse (Ère 4) : +1 Nourr, +2 Prod, +3 Or, +2 Sci + invoque Artémise" },
+  // Macédoine
+  nat_macedon_1:     { id: "nat_macedon_1",     name: "Tombeaux royaux de Vergina", icon: "👑", cost: 34, civ: "macedon", wonder: "national", era: 1, prod: 3, gold: 2, desc: "Merveille nat. Macédoine (Ère 1) : +3 Prod, +2 Or" },
+  nat_macedon_2:     { id: "nat_macedon_2",     name: "Sanctuaire de Dion",         icon: "👑", cost: 48, civ: "macedon", wonder: "national", era: 2, prod: 3, gold: 3, def: 2, desc: "Merveille nat. Macédoine (Ère 2) : +3 Prod, +3 Or, +2 DÉF" },
+  nat_macedon_3:     { id: "nat_macedon_3",     name: "Palais d'Aigai",             icon: "👑", cost: 64, civ: "macedon", wonder: "national", era: 3, prod: 5, gold: 5, desc: "Merveille nat. Macédoine (Ère 3) : +5 Prod, +5 Or" },
+  nat_macedon_4:     { id: "nat_macedon_4",     name: "Grand Palais de Pella",      icon: "👑", cost: 80, civ: "macedon", wonder: "national", era: 4, prod: 6, gold: 6, sci: 2, desc: "Merveille nat. Macédoine (Ère 4) : +6 Prod, +6 Or, +2 Sci" },
+  nat_macedon_1_ill: { id: "nat_macedon_1_ill", name: "Camp de Philippe",           icon: "⭐", cost: 32, civ: "macedon", wonder: "national", era: 1, prod: 2, gold: 2, greatPersonId: "gp_macedon_1", desc: "Merveille Illustre Macédoine (Ère 1) : +2 Prod, +2 Or + invoque Antipater" },
+  nat_macedon_2_ill: { id: "nat_macedon_2_ill", name: "Trophée de Chéronée",        icon: "⭐", cost: 44, civ: "macedon", wonder: "national", era: 2, prod: 3, gold: 2, greatPersonId: "gp_macedon_2", desc: "Merveille Illustre Macédoine (Ère 2) : +3 Prod, +2 Or + invoque Parménion" },
+  nat_macedon_3_ill: { id: "nat_macedon_3_ill", name: "Temple de Samothrace",       icon: "⭐", cost: 58, civ: "macedon", wonder: "national", era: 3, food: 2, prod: 2, gold: 3, greatPersonId: "gp_macedon_3", desc: "Merveille Illustre Macédoine (Ère 3) : +2 Nourr, +2 Prod, +3 Or + invoque Olympias" },
+  nat_macedon_4_ill: { id: "nat_macedon_4_ill", name: "Trésor de Suse",             icon: "⭐", cost: 72, civ: "macedon", wonder: "national", era: 4, prod: 3, gold: 5, sci: 1, greatPersonId: "gp_macedon_4", desc: "Merveille Illustre Macédoine (Ère 4) : +3 Prod, +5 Or, +1 Sci + invoque Lysimaque" },
+  // Babylone
+  nat_babylon_1:     { id: "nat_babylon_1",     name: "Canaux d'Ur",                icon: "👑", cost: 34, civ: "babylon", wonder: "national", era: 1, food: 3, prod: 2, desc: "Merveille nat. Babylone (Ère 1) : +3 Nourr, +2 Prod" },
+  nat_babylon_2:     { id: "nat_babylon_2",     name: "Code gravé sur diorite",     icon: "👑", cost: 48, civ: "babylon", wonder: "national", era: 2, gold: 3, sci: 2, hygiene: 2, desc: "Merveille nat. Babylone (Ère 2) : +3 Or, +2 Sci, +2 Hygiène" },
+  nat_babylon_3:     { id: "nat_babylon_3",     name: "Etemenanki",                 icon: "👑", cost: 64, civ: "babylon", wonder: "national", era: 3, gold: 4, sci: 3, prod: 3, desc: "Merveille nat. Babylone (Ère 3) : +4 Or, +3 Sci, +3 Prod" },
+  nat_babylon_4:     { id: "nat_babylon_4",     name: "Grandes Terrasses de l'Euphrate", icon: "👑", cost: 80, civ: "babylon", wonder: "national", era: 4, food: 6, gold: 5, sci: 3, hygiene: 4, desc: "Merveille nat. Babylone (Ère 4) : +6 Nourr, +5 Or, +3 Sci, +4 Hygiène" },
+  nat_babylon_1_ill: { id: "nat_babylon_1_ill", name: "Archives de Nippur",         icon: "⭐", cost: 32, civ: "babylon", wonder: "national", era: 1, food: 2, gold: 2, sci: 1, greatPersonId: "gp_babylon_1", desc: "Merveille Illustre Babylone (Ère 1) : +2 Nourr, +2 Or, +1 Sci + invoque Nabopolassar" },
+  nat_babylon_2_ill: { id: "nat_babylon_2_ill", name: "Tablettes célestes",         icon: "⭐", cost: 44, civ: "babylon", wonder: "national", era: 2, gold: 3, sci: 2, greatPersonId: "gp_babylon_2", desc: "Merveille Illustre Babylone (Ère 2) : +3 Or, +2 Sci + invoque Kidinnu" },
+  nat_babylon_3_ill: { id: "nat_babylon_3_ill", name: "Bibliothèque de Borsippa",   icon: "⭐", cost: 58, civ: "babylon", wonder: "national", era: 3, food: 2, gold: 3, sci: 2, greatPersonId: "gp_babylon_3", desc: "Merveille Illustre Babylone (Ère 3) : +2 Nourr, +3 Or, +2 Sci + invoque Bérose" },
+  nat_babylon_4_ill: { id: "nat_babylon_4_ill", name: "Voie processionnelle",       icon: "⭐", cost: 72, civ: "babylon", wonder: "national", era: 4, food: 3, prod: 3, gold: 4, greatPersonId: "gp_babylon_4", desc: "Merveille Illustre Babylone (Ère 4) : +3 Nourr, +3 Prod, +4 Or + invoque Sémiramis" },
+  // Ibères
+  nat_iberia_1:      { id: "nat_iberia_1",      name: "Dolmens d'Antequera",        icon: "👑", cost: 34, civ: "iberia", wonder: "national", era: 1, prod: 2, gold: 3, desc: "Merveille nat. Ibères (Ère 1) : +2 Prod, +3 Or" },
+  nat_iberia_2:      { id: "nat_iberia_2",      name: "Trésor d'El Carambolo",      icon: "👑", cost: 48, civ: "iberia", wonder: "national", era: 2, gold: 5, prod: 2, desc: "Merveille nat. Ibères (Ère 2) : +5 Or, +2 Prod" },
+  nat_iberia_3:      { id: "nat_iberia_3",      name: "Citadelle de Sagonte",       icon: "👑", cost: 64, civ: "iberia", wonder: "national", era: 3, def: 6, prod: 4, gold: 4, desc: "Merveille nat. Ibères (Ère 3) : +6 DÉF, +4 Prod, +4 Or" },
+  nat_iberia_4:      { id: "nat_iberia_4",      name: "Grandes Mines d'Hispanie",   icon: "👑", cost: 80, civ: "iberia", wonder: "national", era: 4, gold: 8, prod: 6, desc: "Merveille nat. Ibères (Ère 4) : +8 Or, +6 Prod" },
+  nat_iberia_1_ill:  { id: "nat_iberia_1_ill",  name: "Port de Tartessos",          icon: "⭐", cost: 32, civ: "iberia", wonder: "national", era: 1, gold: 3, prod: 2, greatPersonId: "gp_iberia_1", desc: "Merveille Illustre Ibères (Ère 1) : +3 Or, +2 Prod + invoque Argantonios" },
+  nat_iberia_2_ill:  { id: "nat_iberia_2_ill",  name: "Bastion des Ilergètes",      icon: "⭐", cost: 44, civ: "iberia", wonder: "national", era: 2, def: 3, prod: 3, greatPersonId: "gp_iberia_2", desc: "Merveille Illustre Ibères (Ère 2) : +3 DÉF, +3 Prod + invoque Mandonius" },
+  nat_iberia_3_ill:  { id: "nat_iberia_3_ill",  name: "Refuge des Sierras",         icon: "⭐", cost: 58, civ: "iberia", wonder: "national", era: 3, def: 4, gold: 3, prod: 2, greatPersonId: "gp_iberia_3", desc: "Merveille Illustre Ibères (Ère 3) : +4 DÉF, +3 Or, +2 Prod + invoque Corocotta" },
+  nat_iberia_4_ill:  { id: "nat_iberia_4_ill",  name: "Sanctuaire d'Illici",        icon: "⭐", cost: 72, civ: "iberia", wonder: "national", era: 4, gold: 5, sci: 2, hygiene: 3, greatPersonId: "gp_iberia_4", desc: "Merveille Illustre Ibères (Ère 4) : +5 Or, +2 Sci, +3 Hygiène + invoque la Dame d'Elche" },
+  // Scythes
+  nat_scythia_1:     { id: "nat_scythia_1",     name: "Kourgane de Solokha",        icon: "👑", cost: 34, civ: "scythia", wonder: "national", era: 1, food: 3, gold: 2, desc: "Merveille nat. Scythes (Ère 1) : +3 Nourr, +2 Or" },
+  nat_scythia_2:     { id: "nat_scythia_2",     name: "Grand Haras du Borysthène",  icon: "👑", cost: 48, civ: "scythia", wonder: "national", era: 2, food: 3, prod: 4, desc: "Merveille nat. Scythes (Ère 2) : +3 Nourr, +4 Prod" },
+  nat_scythia_3:     { id: "nat_scythia_3",     name: "Trésor de Koul-Oba",         icon: "👑", cost: 64, civ: "scythia", wonder: "national", era: 3, gold: 7, prod: 3, desc: "Merveille nat. Scythes (Ère 3) : +7 Or, +3 Prod" },
+  nat_scythia_4:     { id: "nat_scythia_4",     name: "Forteresse de Gélonos",      icon: "👑", cost: 80, civ: "scythia", wonder: "national", era: 4, prod: 6, gold: 6, def: 4, desc: "Merveille nat. Scythes (Ère 4) : +6 Prod, +6 Or, +4 DÉF" },
+  nat_scythia_1_ill: { id: "nat_scythia_1_ill", name: "Cercle des Anciens",         icon: "⭐", cost: 32, civ: "scythia", wonder: "national", era: 1, food: 2, gold: 2, sci: 1, greatPersonId: "gp_scythia_1", desc: "Merveille Illustre Scythes (Ère 1) : +2 Nourr, +2 Or, +1 Sci + invoque Anacharsis" },
+  nat_scythia_2_ill: { id: "nat_scythia_2_ill", name: "Camp d'Idanthyrse",          icon: "⭐", cost: 44, civ: "scythia", wonder: "national", era: 2, prod: 3, gold: 2, greatPersonId: "gp_scythia_2", desc: "Merveille Illustre Scythes (Ère 2) : +3 Prod, +2 Or + invoque Idanthyrse" },
+  nat_scythia_3_ill: { id: "nat_scythia_3_ill", name: "Comptoir d'Olbia",           icon: "⭐", cost: 58, civ: "scythia", wonder: "national", era: 3, gold: 5, sci: 1, food: 2, greatPersonId: "gp_scythia_3", desc: "Merveille Illustre Scythes (Ère 3) : +5 Or, +1 Sci, +2 Nourr + invoque Scylès" },
+  nat_scythia_4_ill: { id: "nat_scythia_4_ill", name: "Foyer sacré de Tabiti",      icon: "⭐", cost: 72, civ: "scythia", wonder: "national", era: 4, food: 4, gold: 4, hygiene: 3, greatPersonId: "gp_scythia_4", desc: "Merveille Illustre Scythes (Ère 4) : +4 Nourr, +4 Or, +3 Hygiène + invoque Tabiti" },
 };
 
 export const TECHS: TechDef[] = [
@@ -540,6 +616,22 @@ export const GREAT_PEOPLE: Record<string, GreatPerson> = {
   gp_persia_2: { id: "gp_persia_2", name: "Darius Ier", food: 0, prod: 3, gold: 5, sci: 1, atk: 0, def: 0, trade: 3, hygiene: 1 },
   gp_persia_3: { id: "gp_persia_3", name: "Zarathoustra", food: 2, prod: 0, gold: 2, sci: 5, atk: 0, def: 0, trade: 0, hygiene: 3 },
   gp_persia_4: { id: "gp_persia_4", name: "Artémise", food: 0, prod: 2, gold: 3, sci: 2, atk: 2, def: 2, trade: 2, hygiene: 0, canMergeArmy: true },
+  gp_macedon_1: { id: "gp_macedon_1", name: "Antipater", food: 0, prod: 3, gold: 2, sci: 0, atk: 1, def: 2, trade: 0, hygiene: 1, canMergeArmy: true },
+  gp_macedon_2: { id: "gp_macedon_2", name: "Parménion", food: 0, prod: 2, gold: 2, sci: 0, atk: 3, def: 2, trade: 0, hygiene: 0, canMergeArmy: true },
+  gp_macedon_3: { id: "gp_macedon_3", name: "Olympias", food: 2, prod: 1, gold: 4, sci: 1, atk: 0, def: 0, trade: 2, hygiene: 2 },
+  gp_macedon_4: { id: "gp_macedon_4", name: "Lysimaque", food: 0, prod: 4, gold: 4, sci: 0, atk: 3, def: 2, trade: 1, hygiene: 0, canMergeArmy: true },
+  gp_babylon_1: { id: "gp_babylon_1", name: "Nabopolassar", food: 2, prod: 3, gold: 2, sci: 0, atk: 1, def: 1, trade: 0, hygiene: 1, canMergeArmy: true },
+  gp_babylon_2: { id: "gp_babylon_2", name: "Kidinnu", food: 1, prod: 0, gold: 2, sci: 2, atk: 0, def: 0, trade: 1, hygiene: 2 },
+  gp_babylon_3: { id: "gp_babylon_3", name: "Bérose", food: 2, prod: 1, gold: 3, sci: 2, atk: 0, def: 0, trade: 1, hygiene: 2 },
+  gp_babylon_4: { id: "gp_babylon_4", name: "Sémiramis", food: 4, prod: 3, gold: 4, sci: 1, atk: 0, def: 0, trade: 2, hygiene: 3 },
+  gp_iberia_1: { id: "gp_iberia_1", name: "Argantonios", food: 1, prod: 2, gold: 5, sci: 0, atk: 0, def: 0, trade: 3, hygiene: 0 },
+  gp_iberia_2: { id: "gp_iberia_2", name: "Mandonius", food: 0, prod: 2, gold: 2, sci: 0, atk: 2, def: 3, trade: 0, hygiene: 0, canMergeArmy: true },
+  gp_iberia_3: { id: "gp_iberia_3", name: "Corocotta", food: 0, prod: 3, gold: 3, sci: 0, atk: 3, def: 2, trade: 0, hygiene: 0, canMergeArmy: true },
+  gp_iberia_4: { id: "gp_iberia_4", name: "Dame d'Elche", food: 2, prod: 2, gold: 4, sci: 2, atk: 0, def: 0, trade: 2, hygiene: 3 },
+  gp_scythia_1: { id: "gp_scythia_1", name: "Anacharsis", food: 1, prod: 1, gold: 2, sci: 2, atk: 0, def: 0, trade: 2, hygiene: 1 },
+  gp_scythia_2: { id: "gp_scythia_2", name: "Idanthyrse", food: 1, prod: 2, gold: 2, sci: 0, atk: 3, def: 1, trade: 0, hygiene: 0, canMergeArmy: true },
+  gp_scythia_3: { id: "gp_scythia_3", name: "Scylès", food: 2, prod: 1, gold: 5, sci: 1, atk: 0, def: 0, trade: 3, hygiene: 0 },
+  gp_scythia_4: { id: "gp_scythia_4", name: "Tabiti", food: 4, prod: 2, gold: 4, sci: 0, atk: 0, def: 0, trade: 1, hygiene: 3 },
 };
 
 export const SPECS: Record<SpecId, { name: string; desc: string }> = {
@@ -552,7 +644,26 @@ export const SPECS: Record<SpecId, { name: string; desc: string }> = {
 };
 
 export const TECH_MAP: Record<string, TechDef> = Object.fromEntries(TECHS.map((t) => [t.id, t]));
-export const CIV_IDS: CivId[] = ["rome", "carthage", "gaul", "greece", "egypt", "persia"];
+export const CIV_IDS: CivId[] = ["rome", "carthage", "gaul", "greece", "egypt", "persia", "macedon", "babylon", "iberia", "scythia"];
+export const MIN_CIV_COUNT = 2;
+export const MAX_CIV_COUNT = CIV_IDS.length;
+export const MAX_CIVS_BY_SIZE: Record<MapSize, number> = { tiny: 6, small: 8, normal: 10 };
+export function clampCivCount(count: number | undefined, mapSize: MapSize = "normal", minRequired = MIN_CIV_COUNT): number {
+  const maxForSize = Math.max(minRequired, MAX_CIVS_BY_SIZE[mapSize] ?? MAX_CIV_COUNT);
+  const raw = Number.isFinite(count) ? Math.round(count as number) : 6;
+  return Math.max(Math.max(MIN_CIV_COUNT, minRequired), Math.min(Math.min(MAX_CIV_COUNT, maxForSize), raw));
+}
+export function pickActiveCivs(required: CivId[], count: number, rng: () => number): CivId[] {
+  const chosen: CivId[] = [];
+  for (const c of required) if (CIV_IDS.includes(c) && !chosen.includes(c)) chosen.push(c);
+  const pool = CIV_IDS.filter((c) => !chosen.includes(c));
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  while (chosen.length < count && pool.length > 0) chosen.push(pool.shift()!);
+  return chosen;
+}
 export const ALL_CIVS: CivId[] = [...CIV_IDS, "vandals"];
 export const ERA_NAMES: Record<number, string> = { 1: "Ère I — Archaïque", 2: "Ère II — Classique", 3: "Ère III — République", 4: "Ère IV — Empire" };
 
@@ -670,7 +781,7 @@ export function generateMap(seed = 753): Tile[] {
       || inEllipse(q,r,42,19,4.8,10,-0.42) || inEllipse(q,r,47,26,3,3,0.3) || inEllipse(q,r,42,31,3,1.8)
       || inEllipse(q,r,34,23,1.8,3.2) || inEllipse(q,r,34,17,1.3,2) || inEllipse(q,r,55,12,9,8,0.1)
       || inEllipse(q,r,58,25,5.2,6.5,-0.2) || inEllipse(q,r,62,34,3.5,1.2) || inEllipse(q,r,71,19,10,8)
-      || inEllipse(q,r,64,13,4,2) || (q >= 73 && r >= 19 && r <= 43);
+      || inEllipse(q,r,64,13,4,2) || inEllipse(q,r,68,7,9,5,0.05) || (q >= 73 && r >= 19 && r <= 43);
   };
   const africa = (q: number, r: number): boolean => q >= 8 && ((r >= 38 && q <= 39) || inEllipse(q,r,35,36,5.5,4) || r >= 42 || inEllipse(q,r,70,43,7,5));
   const africaMask = Array.from({ length: MAP_W * MAP_H }, (_: unknown, i: number) => africa(nx(i % MAP_W), ny(Math.floor(i / MAP_W))));
@@ -1308,6 +1419,20 @@ export function cityYields(city: City, tiles: Tile[], civ: CivState, g?: GameSta
     if (city.buildings.includes("market") || city.buildings.includes("cothon") || city.buildings.includes("harbor")) gold += 2;
   }
   if (civ.leaderId === "pericles") { gold += 1; }
+  if (civ.leaderId === "hammurabi" && city.isCapital) { gold += 1; }
+  if (civ.leaderId === "nebuchadnezzar") { def += 2; }
+  if (civ.leaderId === "indibilis") {
+    prod += 1;
+    for (const ti of city.workedTiles) {
+      const imp = tiles[ti]?.imp;
+      if (imp === "mine" || imp === "quarry") gold += 2;
+    }
+  }
+  if (civ.leaderId === "ateas") {
+    for (const ti of city.workedTiles) {
+      if (tiles[ti]?.imp === "pasture") { food += 1; gold += 1; }
+    }
+  }
   if (civ.leaderId === "cleopatra") {
     if (city.isCapital) sci += 2;
     if (city.buildings.includes("market") || city.buildings.includes("forum")) gold += 3;
@@ -1440,8 +1565,10 @@ export function effectiveProdCost(kind: "unit" | "bldg" | "project", id: string,
   let cost = kind === "unit" ? UNITS[id].cost : Math.round((doubledWonder ? BUILDINGS[id].cost / 2 : BUILDINGS[id].cost) * buildingCostFactor(civ));
   if (kind === "bldg") cost = Math.round(cost * buildingPaceScale(civ, city) * (BUILDINGS[id].wonder ? 1.3 : 1));
   if (kind === "bldg" && (civ.leaderId === "augustus" || civ.leaderId === "darius")) cost = Math.max(8, Math.round(cost * 0.8));
+  if (kind === "bldg" && civ.leaderId === "nebuchadnezzar") cost = Math.max(8, Math.round(cost * 0.85));
   if (kind === "bldg" && civ.leaderId === "ramses") cost = Math.max(8, Math.round(cost * 0.75));
   if (kind === "unit" && civ.leaderId === "brennus") cost = Math.max(8, Math.round(cost * 0.85));
+  if (kind === "unit" && civ.leaderId === "philip") cost = Math.max(8, Math.round(cost * 0.9));
   if (kind === "bldg" && civ.firstTechDiscounts.includes(id)) cost = Math.max(4, Math.round(cost * 0.5));
   if (civ.founder) {
     const cut = kind === "unit" ? fb(civ, "unitCost") : BUILDINGS[id].wonder ? fb(civ, "wonderCost") : fb(civ, "buildingCost");
@@ -1488,6 +1615,9 @@ export function unitStats(u: Unit, g: GameState): { atk: number; def: number } {
     if (civ.leaderId === "alexander" && (u.type === "hoplite" || u.type === "cavalry")) a += 1;
   if (civ.leaderId === "cyrus" && (u.type === "immortal" || u.type === "cavalry")) a += 1;
     if (civ.leaderId === "vercingetorix" && (tile.terrain === "forest" || tile.owner === u.owner)) d += 2;
+  if (civ.leaderId === "philip" && !def.naval && !def.civil && def.range === 1 && def.mov <= 2) a += 1;
+  if (civ.leaderId === "viriathus" && (tile.terrain === "hills" || tile.terrain === "forest")) d += 2;
+  if (civ.leaderId === "tomyris" && (def.mov >= 3 || u.type === "saka_horse_archer") && !def.naval && !def.civil) a += 1;
     if (u.type === "gallic_warrior" && tile.terrain === "forest") a += 1;
     a += fb(civ, "atk") + (def.naval ? fb(civ, "navalAtk") : 0);
     d += fb(civ, "def");
@@ -1610,10 +1740,35 @@ export function recordUnitMove(g: GameState, u: Unit, fromQ: number, toQ: number
   u.circNavNet = (u.circNavNet ?? 0) + dq;
   if (Math.abs(u.circNavNet) >= g.w) awardCircumnavigation(g, u);
 }
+export function migrateV1220(g: GameState): void {
+  for (const cid of ALL_CIVS) {
+    if (!g.civs[cid]) {
+      const diplo = {} as Record<CivId, DiploRel>;
+      for (const o of ALL_CIVS) diplo[o] = { met: false, status: "peace", tension: 0, grievances: [] };
+      g.civs[cid] = {
+        id: cid, leaderId: CIVS[cid].leaders[0].id, isPlayer: false, alive: false,
+        gold: 0, sci: 0, techs: [], currentTech: null, techProgress: 0, cityIdx: 0, diplo,
+        firstTechDiscounts: [], greatPeople: [], raceMod: 0,
+      };
+    }
+  }
+  for (const cid of ALL_CIVS) {
+    const d = g.civs[cid].diplo;
+    for (const o of ALL_CIVS) {
+      if (!d[o]) d[o] = { met: false, status: "peace", tension: 0, grievances: [] };
+    }
+  }
+  if (!g.activeCivs) {
+    g.activeCivs = CIV_IDS.filter((c) => g.civs[c]?.alive || g.cities.some((ct) => ct.owner === c) || g.units.some((u) => u.owner === c));
+    if (g.activeCivs.length === 0) g.activeCivs = [g.playerCiv];
+  }
+  if (!g.civCount) g.civCount = g.activeCivs.length;
+}
 export function migrateV1219(g: GameState): void {
   if (g.wrapX === undefined) g.wrapX = false;
   syncMapState(g);
   if (g.circumnavigation?.civ) applyCircumnavNavalBonus(g, g.circumnavigation.civ);
+  migrateV1220(g);
 }
 export function migrateV12181(g: GameState): void {
   if (!g || !Array.isArray(g.units) || !g.civs) return;
@@ -1667,7 +1822,8 @@ export function createUnit(type: string, owner: CivId, q: number, r: number, civ
   let mov = ud.mov;
   let maxHp = ud.hp;
   let atkBonus = 0;
-  if (!ud.naval && !ud.civil && civ.leaderId === "hannibal") mov += 1;
+  if (!ud.naval && !ud.civil && (civ.leaderId === "hannibal" || civ.leaderId === "alex_macedon")) mov += 1;
+  if (!ud.naval && !ud.civil && civ.leaderId === "tomyris" && (ud.mov >= 3 || type === "saka_horse_archer")) mov += 1;
   if (civ.leaderId === "alexander" && (type === "hoplite" || type === "cavalry")) mov += 1;
   if (ud.naval && civ.techs.includes("navigation")) mov += 1;
   if (ud.naval && g?.worldWondersBuilt["w_lighthouse"] === owner) mov += 1;
@@ -1743,7 +1899,7 @@ export function buildingCostFactor(civ: CivState): number {
   return eraFactor * (1 + cityInflation + timeInflation);
 }
 export function cityHygiene(city: City, g?: GameState): number {
-  let h = 5 + (city.founderHygiene ?? 0) + (city.eventHygiene ?? 0) + (city.naturalHygiene ?? 0) + (g && hasActiveResolution(g, "hygiene_accord") ? 2 : 0);
+  let h = 5 + (city.founderHygiene ?? 0) + (city.eventHygiene ?? 0) + (city.naturalHygiene ?? 0) + (g && g.civs[city.owner]?.leaderId === "hammurabi" ? 1 : 0) + (g && hasActiveResolution(g, "hygiene_accord") ? 2 : 0);
   for (const id of city.buildings) h += BUILDINGS[id]?.hygiene ?? 0;
   for (const id of city.greatPeople ?? []) h += GREAT_PEOPLE[id]?.hygiene ?? 0;
   return h;
@@ -1826,7 +1982,7 @@ export function cityCultureBreakdown(city: City, tiles: Tile[]): { base: number;
 export function cityCulturePerTurn(city: City, tiles: Tile[], g?: GameState): number {
   let total = cityCultureBreakdown(city, tiles).total;
   if (g) {
-    if (city.isCapital && g.civs[city.owner]?.leaderId === "pericles") total += 1;
+    if (city.isCapital && (g.civs[city.owner]?.leaderId === "pericles" || g.civs[city.owner]?.leaderId === "hammurabi")) total += 1;
     if (hasActiveResolution(g, "wonder_protection")) {
       total += city.buildings.filter((b) => BUILDINGS[b]?.wonder).length * 2;
     }
@@ -2489,9 +2645,9 @@ export interface GeneratedMapResult {
   nameEn: string;
 }
 
-export function generateRandomContinentsMap(inputSeed?: number, presetId?: string): GeneratedMapResult {
+export function generateRandomContinentsMap(inputSeed?: number, presetId?: string, activeCivs?: CivId[]): GeneratedMapResult {
   const chosenPreset = presetId ?? (inputSeed !== undefined ? HANDCRAFTED_MAPS[Math.abs(inputSeed) % HANDCRAFTED_MAPS.length].id : pickRandomHandcraftedMapId());
-  return generateHandcraftedMap(chosenPreset, inputSeed);
+  return generateHandcraftedMap(chosenPreset, inputSeed, activeCivs);
 }
 // ─── V12.10 : MERVEILLES NATURELLES ─────────────────────────────────────────
 export type NaturalWonderId = "etna" | "vesuvius" | "olympus" | "nile" | "gibraltar" | "blue_grotto" | "sinai" | "meteora" | "cedars" | "pamukkale" | "atlas" | "plitvice";
@@ -2890,13 +3046,20 @@ export function refreshNaturalWonderState(prev: GameState): GameState {
   return g;
 }
 
-export function initGame(playerCiv: CivId, playerLeader: string, founder?: FounderProfile, options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string; speed?: GameSpeed; mapSize?: MapSize; difficulty?: Difficulty }): GameState {
+export function initGame(playerCiv: CivId, playerLeader: string, founder?: FounderProfile, options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string; speed?: GameSpeed; mapSize?: MapSize; difficulty?: Difficulty; civCount?: number; requiredCivs?: CivId[] }): GameState {
   uidCounter = 1;
   const mapSize = applyMapSize(options?.mapSize);
   const mapType: MapType = options?.mapType ?? "continents";
   const wrapX = isWrappingMapType(mapType);
   setMapWrapX(wrapX);
   const difficulty: Difficulty = options?.difficulty === "easy" || options?.difficulty === "hard" || options?.difficulty === "emperor" ? options.difficulty : "normal";
+  const requiredCivs: CivId[] = options?.requiredCivs && options.requiredCivs.length > 0
+    ? (options.requiredCivs.includes(playerCiv) ? options.requiredCivs : [playerCiv, ...options.requiredCivs])
+    : [playerCiv];
+  const civCount = clampCivCount(options?.civCount, mapSize, requiredCivs.length);
+  const civPickRng = seededRand(((options?.mapSeed ?? (1000 + Math.floor(Math.random() * 900000))) ^ 0x9e3779b9) >>> 0);
+  const activeCivs = pickActiveCivs(requiredCivs, civCount, civPickRng);
+  const activeSet = new Set<CivId>(activeCivs);
   let tiles: Tile[];
   let atlantisTiles: [number, number][] = ATLANTIS.map(([q, r]) => [q, r] as [number, number]);
   let starts: Record<CivId, [number, number]> = Object.fromEntries(ALL_CIVS.map((c) => [c, CIVS[c].start])) as Record<CivId, [number, number]>;
@@ -2904,14 +3067,14 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
   let mapPresetId: string | undefined = options?.mapPresetId;
   let mapLabelFr = "Méditerranée historique";
   if (mapType === "pangaea" || mapType === "earth" || mapType === "archipelago") {
-    const gen = generateWorldMap(mapType as WorldMapKind, options?.mapSeed);
+    const gen = generateWorldMap(mapType as WorldMapKind, options?.mapSeed, activeCivs);
     tiles = gen.tiles;
     atlantisTiles = gen.atlantisTiles;
     starts = gen.starts;
     mapSeed = gen.seed;
     mapLabelFr = gen.nameFr;
   } else if (mapType === "continents") {
-    const gen = generateRandomContinentsMap(options?.mapSeed, options?.mapPresetId);
+    const gen = generateRandomContinentsMap(options?.mapSeed, options?.mapPresetId, activeCivs);
     tiles = gen.tiles;
     atlantisTiles = gen.atlantisTiles;
     starts = gen.starts;
@@ -2946,7 +3109,7 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
     for (const o of ALL_CIVS) diplo[o] = { met: false, status: "peace", tension: CIVS[o].personality === "aggressive" ? 25 : 5, grievances: [] };
     const leaderId = cid === playerCiv ? playerLeader : CIVS[cid].leaders[0].id;
     civs[cid] = {
-      id: cid, leaderId, isPlayer: cid === playerCiv, alive: cid !== "vandals",
+      id: cid, leaderId, isPlayer: cid === playerCiv, alive: cid !== "vandals" && activeSet.has(cid),
       gold: 40, sci: 0, techs: [], currentTech: "agriculture", techProgress: 0, cityIdx: 0, diplo,
       firstTechDiscounts: [], greatPeople: [], raceMod: 0,
       spec: cid === playerCiv ? undefined : "build",
@@ -2954,7 +3117,7 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
     };
   }
   const units: Unit[] = [];
-  for (const cid of CIV_IDS) {
+  for (const cid of activeCivs) {
     const [sq, sr] = starts[cid] ?? CIVS[cid].start;
     const nb = neighbors(sq, sr).find(([nq, nr]) => !TERRAINS[tiles[idx(nq, nr)].terrain].water && !TERRAINS[tiles[idx(nq, nr)].terrain].impassable) ?? [sq, sr];
     units.push(createUnit("settler", cid, sq, sr, civs[cid]));
@@ -2976,7 +3139,7 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
     darkAge: initialDarkAge(),
     log: [`🏛 753 av. J.-C. — Vous guidez ${CIVS[playerCiv].name}. Fondez votre capitale avec votre Colon !`, "🗺 Explorez le brouillard : ruines antiques sur terre et épaves en mer."],
     discovery: null, warAlert: null, victory: null,
-    mapType, mapSeed, mapPresetId, atlantisTiles, mapSize, wrapX, circumnavigation: null, territoryVersion: 3, diplomacy: initialDiplomacy(), espionage: initialEspionage(), congress: initialCongress(), culturalStats: { flips: 0, warnings: 0 }, difficulty,
+    mapType, mapSeed, mapPresetId, atlantisTiles, mapSize, wrapX, circumnavigation: null, civCount, activeCivs, territoryVersion: 3, diplomacy: initialDiplomacy(), espionage: initialEspionage(), congress: initialCongress(), culturalStats: { flips: 0, warnings: 0 }, difficulty,
   };
   g.log.unshift("🗺 Carte : " + mapLabelFr + ".");
   if (founder) normalizeGreekFounder(g.civs[playerCiv]);
@@ -2989,7 +3152,7 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
   // Extra AI starting units based on difficulty (v12.17)
   const diffMod = DIFFICULTY_MODS[difficulty];
   if (diffMod.extraWarriors > 0 || diffMod.extraWorkers > 0 || diffMod.extraSettlers > 0) {
-    for (const cid of CIV_IDS) {
+    for (const cid of activeCivs) {
       if (cid === playerCiv) continue;
       const anchor = g.units.find((u) => u.owner === cid && u.type === "settler") ?? g.units.find((u) => u.owner === cid);
       if (!anchor) continue;
@@ -3121,6 +3284,138 @@ export type VictoryId = "wonders" | "military" | "atlantis" | "science" | "trade
 export interface SetupFlow { step: 1 | 2 | 3 | 4; civ: CivId; answers: number[]; name: string; }
 
 export const FOUNDING: Record<string, FoundingDef> = {
+ "macedon": {
+  "identity": "Un royaume de phalanges disciplinées et de cavaliers royaux, forgé pour unir et conquérir.",
+  "story": "Dans les plaines de Pella, les compagnons et les fantassins se rassemblent autour de la bannière du soleil d'or. Quel destin choisirez-vous pour la Macédoine ?",
+  "sage": "Le précepteur de Miéza",
+  "defaultName": "Alexandre",
+  "titles": ["Basileus", "Maître de la Phalange", "Conquérant de l'Orient"],
+  "q": [
+   {
+    "q": "Sur quel pilier reposera la puissance de Pella ?",
+    "a": [
+     { "text": "Sur la sarisse et la discipline de fer de la phalange.", "trait": "Stratège de la phalange", "effects": { "atk": 1, "def": 1 } },
+     { "text": "Sur les charges fulgurantes des cavaliers Hétairoi.", "trait": "Chef des Compagnons", "effects": { "militaryMov": 1, "captureGold": 20 } },
+     { "text": "Sur les mines d'or du Pangée et des cités prospères.", "trait": "Trésorier royal", "effects": { "gold": 2, "prod": 1 } }
+    ]
+   },
+   {
+    "q": "Comment unirez-vous les peuples sous votre couronne ?",
+    "a": [
+     { "text": "En fondant des cités nouvelles qui rayonnent de culture.", "trait": "Fondateur d'Alexandries", "effects": { "buildingCost": 15, "growth": 10 } },
+     { "text": "En ouvrant des écoles royales et des échanges savants.", "trait": "Élève d'Aristote", "effects": { "sci": 1, "gold": 1 } },
+     { "text": "En forgeant des armes et des arsenaux sans relâche.", "trait": "Maître des arsenaux", "effects": { "unitCost": 12, "prodPct": 10 } }
+    ]
+   },
+   {
+    "q": "Quand la campagne s'étire loin des frontières, qu'exigez-vous ?",
+    "a": [
+     { "text": "Des soldats endurcis capables de tenir chaque siège.", "trait": "Vétéran d'Aigai", "effects": { "hp": 3, "upkeep": 10 } },
+     { "text": "Des routes commerciales sûres pour nourrir l'empire.", "trait": "Intendant royal", "effects": { "trade": 15, "food": 1 } },
+     { "text": "Des forteresses solides pour garder nos provinces.", "trait": "Gardien des Balkans", "effects": { "cityDef": 2, "hygiene": 1 } }
+    ]
+   }
+  ]
+ },
+ "babylon": {
+  "identity": "Un empire de lois gravées, de canaux fertiles et d'observatoires tournés vers les étoiles.",
+  "story": "Entre le Tigre et l'Euphrate, les briques d'argile sèchent au soleil tandis que les scribes préparent les premières tablettes. Quelle Babylone bâtirez-vous ?",
+  "sage": "Le grand prêtre d'Esagila",
+  "defaultName": "Hammurabi",
+  "titles": ["Roi législateur", "Gardien de l'Euphrate", "Bâtisseur de Babylone"],
+  "q": [
+   {
+    "q": "Quelle fondation rendra Babylone éternelle ?",
+    "a": [
+     { "text": "Des lois justes et une administration ordonnée.", "trait": "Législateur", "effects": { "gold": 2, "hygiene": 1 } },
+     { "text": "Des canaux d'irrigation et des jardins luxuriants.", "trait": "Maître des eaux", "effects": { "food": 2, "growth": 10 } },
+     { "text": "Des remparts émaillés et des portes imprenables.", "trait": "Protecteur d'Ishtar", "effects": { "cityDef": 3, "def": 1 } }
+    ]
+   },
+   {
+    "q": "Que doivent préserver vos scribes sur leurs tablettes ?",
+    "a": [
+     { "text": "Le mouvement des astres et les secrets des nombres.", "trait": "Astronome chaldéen", "effects": { "sci": 1, "gold": 1 } },
+     { "text": "Les plans de merveilles et de ziggourats monumentales.", "trait": "Architecte royal", "effects": { "wonderCost": 15, "prod": 1 } },
+     { "text": "Les contrats des marchands et les routes caravanières.", "trait": "Banquier de l'Euphrate", "effects": { "trade": 18, "goldPct": 10 } }
+    ]
+   },
+   {
+    "q": "Comment vos cités résisteront-elles aux crises ?",
+    "a": [
+     { "text": "Par des greniers pleins et une hygiène irréprochable.", "trait": "Bienfaiteur", "effects": { "hygiene": 2, "foodPct": 10 } },
+     { "text": "Par des ouvriers rapides qui relèvent tout en un saison.", "trait": "Maître d'œuvre", "effects": { "workerMov": 1, "workerCharges": 1 } },
+     { "text": "Par une garde royale disciplinée sur chaque rempart.", "trait": "Gardien de Marduk", "effects": { "def": 1, "hp": 2 } }
+    ]
+   }
+  ]
+ },
+ "iberia": {
+  "identity": "Des peuples fiers des sierras, maîtres de la guérilla, des forteresses et des mines d'argent.",
+  "story": "Sur les hauteurs d'un castro dominant la vallée, les chefs ibères et lusitaniens scellent leur alliance. Quelle voie suivra votre peuple ?",
+  "sage": "L'ancien de Tartessos",
+  "defaultName": "Viriathe",
+  "titles": ["Chef des Sierras", "Seigneur d'Argent", "Défenseur indomptable"],
+  "q": [
+   {
+    "q": "Quelle est la plus grande force des peuples d'Ibérie ?",
+    "a": [
+     { "text": "La guérilla dans les collines et les forêts profondes.", "trait": "Maître des embuscades", "effects": { "def": 2, "militaryMov": 1 } },
+     { "text": "L'argent et le fer tirés de nos montagnes.", "trait": "Seigneur des mines", "effects": { "gold": 2, "prod": 1 } },
+     { "text": "La lame falcata et la bravoure de nos guerriers.", "trait": "Forgeron de falcata", "effects": { "atk": 1, "unitCost": 10 } }
+    ]
+   },
+   {
+    "q": "Comment ferez-vous prospérer vos cités fortifiées ?",
+    "a": [
+     { "text": "En commerçant par mer et par terre depuis nos comptoirs.", "trait": "Marchand de Tartessos", "effects": { "trade": 20, "goldPct": 10 } },
+     { "text": "En érigeant des remparts que nul siège ne fera céder.", "trait": "Héros de Numance", "effects": { "cityDef": 3, "buildingCost": 10 } },
+     { "text": "En cultivant nos vallées d'oliviers et de vignobles.", "trait": "Seigneur de Bétique", "effects": { "food": 2, "hygiene": 1 } }
+    ]
+   },
+   {
+    "q": "Face aux grands empires qui convoitent vos terres, que choisissez-vous ?",
+    "a": [
+     { "text": "Des éclaireurs et des frondeurs à longue portée.", "trait": "Œil des Baléares", "effects": { "range": 1, "atk": 1 } },
+     { "text": "Des ouvriers aguerris pour bâtir routes et mines.", "trait": "Bâtisseur des sierras", "effects": { "workerMov": 1, "prodPct": 10 } },
+     { "text": "L'étude des écritures et des savoirs de la Méditerranée.", "trait": "Scribe d'Emporion", "effects": { "sci": 1, "gold": 1 } }
+    ]
+   }
+  ]
+ },
+ "scythia": {
+  "identity": "Des cavaliers indomptables des steppes, rapides comme le vent et maîtres de l'arc composite.",
+  "story": "Dans les vastes herbes au nord de la mer Noire, les clans scythes rassemblent leurs troupeaux et leurs chevaux. Quelle légende écrirez-vous ?",
+  "sage": "La chamane de Tabiti",
+  "defaultName": "Tomyris",
+  "titles": ["Reine des Steppes", "Flèche du Vent", "Seigneur des Kourganes"],
+  "q": [
+   {
+    "q": "Comment vos guerriers domineront-ils la steppe ?",
+    "a": [
+     { "text": "Par la vitesse de nos chevaux et la pluie de nos flèches.", "trait": "Cavalier du vent", "effects": { "militaryMov": 1, "atk": 1 } },
+     { "text": "Par des raids audacieux qui emplissent nos chariots d'or.", "trait": "Pillard des steppes", "effects": { "captureGold": 25, "upkeep": 15 } },
+     { "text": "Par l'endurance et la solidarité de nos clans.", "trait": "Chef de horde", "effects": { "hp": 3, "food": 1 } }
+    ]
+   },
+   {
+    "q": "Où puisez-vous la richesse de votre peuple ?",
+    "a": [
+     { "text": "Dans les pâturages infinis et les haras royaux.", "trait": "Maître des troupeaux", "effects": { "food": 2, "prod": 1 } },
+     { "text": "Dans l'orfèvrerie d'or et le commerce de la mer Noire.", "trait": "Orfèvre de Koul-Oba", "effects": { "gold": 2, "trade": 15 } },
+     { "text": "Dans la sagesse de nos voyageurs et éclaireurs.", "trait": "Disciple d'Anacharsis", "effects": { "sci": 1, "gold": 1 } }
+    ]
+   },
+   {
+    "q": "Comment protégerez-vous vos kourganes et vos cités ?",
+    "a": [
+     { "text": "En levant vite de nouveaux cavaliers prêts au combat.", "trait": "Appel des clans", "effects": { "unitCost": 15, "prod": 1 } },
+     { "text": "En bâtissant des refuges solides et salubres.", "trait": "Gardien de Néapolis", "effects": { "cityDef": 2, "hygiene": 2 } },
+     { "text": "En aménageant rapidement chaque plaine conquise.", "trait": "Guide nomade", "effects": { "workerMov": 1, "workerCharges": 1 } }
+    ]
+   }
+  ]
+ },
  "persia": {
   "identity": "Un empire de routes royales, de tolérance éclairée et de jardins somptueux reliant les peuples de l'Orient au monde entier.",
   "story": "Sur le haut plateau de Persépolis, les tribus iraniennes se rassemblent au lever du soleil pour bâtir un royaume universel. Quel genre d'empire serons-nous ?",
@@ -3692,7 +3987,7 @@ export function makeFounder(s: SetupFlow): FounderProfile | null {
   const title = f.titles[s.answers[0]] + " — " + chosen[0].trait + ", " + chosen[1].trait + " et " + chosen[2].trait;
   return { name: s.name.trim().slice(0, 32), title, answers: [...s.answers], effects };
 }
-export function startFounderGame(s: SetupFlow, options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string; speed?: GameSpeed; mapSize?: MapSize; difficulty?: Difficulty }): GameState | null {
+export function startFounderGame(s: SetupFlow, options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string; speed?: GameSpeed; mapSize?: MapSize; difficulty?: Difficulty; civCount?: number }): GameState | null {
   const founder = makeFounder(s);
   return founder ? initGame(s.civ, "founder", founder, options) : null;
 }
@@ -4966,6 +5261,47 @@ export const CHOICE_EVENTS: ChoiceEvent[] = [
     { label: "Limiter les privilèges des temples", effect: { gold: 35, loyalty: -10 } },
   ] },
 
+  { id: "macedon_phalanx_drill", family: "civ", civ: "macedon", icon: "☀", title: "Manœuvres de la phalange", text: "Les officiers de {city} proposent de grandes manœuvres à la sarisse pour aguerrir les recrues macédoniennes.", choices: [
+    { label: "Financer les manœuvres royales", effect: { gold: -25, prod: 18, allLoyalty: 6 } },
+    { label: "Rassembler les nobles Hétairoi", effect: { gold: 25, loyalty: 6 } },
+    { label: "Maintenir la discipline sans frais", effect: { prod: 10 } },
+  ] },
+  { id: "macedon_mieza_scholars", family: "civ", civ: "macedon", icon: "📜", title: "Émissaires de Miéza", text: "Des précepteurs venus de Miéza proposent d'instruire les jeunes pages de {city}.", choices: [
+    { label: "Ouvrir une école des pages", effect: { gold: -25, sci: 12, loyalty: 8 } },
+    { label: "Les charger de la gestion du trésor", effect: { gold: 30 } },
+    { label: "Les envoyer recenser les provinces", effect: { food: 14, prod: 8 } },
+  ] },
+  { id: "babylon_euphrates_canals", family: "civ", civ: "babylon", icon: "🌊", title: "Curage des canaux de l'Euphrate", text: "Les ingénieurs de {city} proposent de draguer les canaux d'irrigation avant la saison chaude.", choices: [
+    { label: "Financer le grand curage", effect: { gold: -20, food: 22, hygiene: 1 } },
+    { label: "Mobiliser les corvées municipales", effect: { food: 16, loyalty: -6 } },
+    { label: "Percevoir une taxe d'irrigation", effect: { gold: 30, food: 6 } },
+  ] },
+  { id: "babylon_law_stele", family: "civ", civ: "babylon", icon: "⚖", title: "Stèle de justice royale", text: "Les juges de {city} souhaitent ériger une nouvelle stèle du Code sur la place centrale.", choices: [
+    { label: "Graver la stèle en diorite", effect: { gold: -20, allLoyalty: 10, sci: 8 } },
+    { label: "Simplifier les taxes marchandes", effect: { gold: 32, loyalty: 4 } },
+    { label: "Renforcer les chantiers de la ville", effect: { prod: 18 } },
+  ] },
+  { id: "iberia_silver_vein", family: "civ", civ: "iberia", icon: "⛏", title: "Filon d'argent des sierras", text: "Les mineurs près de {city} ont découvert un riche filon d'argent dans les collines.", choices: [
+    { label: "Exploiter le filon pour le trésor", effect: { gold: 40, prod: 8 } },
+    { label: "Partager les gains avec les clans", effect: { gold: 20, allLoyalty: 10 } },
+    { label: "Forger de nouvelles lames falcata", effect: { prod: 20, loyalty: 4 } },
+  ] },
+  { id: "iberia_mountain_council", family: "civ", civ: "iberia", icon: "🏰", title: "Conseil des castros", text: "Les chefs voisins viennent à {city} discuter de la défense commune des cols de montagne.", choices: [
+    { label: "Sceller le pacte des sierras", effect: { gold: -20, allLoyalty: 10, prod: 12 } },
+    { label: "Exiger un tribut d'argent", effect: { gold: 35, loyalty: -8 } },
+    { label: "Échanger vivres et bétail", effect: { food: 18 } },
+  ] },
+  { id: "scythia_great_kurgan", family: "civ", civ: "scythia", icon: "🐎", title: "Grand rassemblement des clans", text: "Les cavaliers nomades convergent vers {city} pour les courses de chevaux et le conseil des anciens.", choices: [
+    { label: "Organiser un festin royal", effect: { gold: -20, food: 18, allLoyalty: 10 } },
+    { label: "Lever un tribut de chevaux", effect: { prod: 18, gold: 15 } },
+    { label: "Commercer avec les marchands du Pont", effect: { gold: 35 } },
+  ] },
+  { id: "scythia_gold_caravan", family: "civ", civ: "scythia", icon: "🦌", title: "Caravane de la Route de l'Ambre", text: "Une riche caravane traverse la steppe près de {city} avec de l'ambre et de l'or travaillé.", choices: [
+    { label: "Escorter et commercer librement", effect: { gold: 35, sci: 8 } },
+    { label: "Imposer un péage de passage", effect: { gold: 45, loyalty: -6 } },
+    { label: "Recruter ses artisans orfèvres", effect: { prod: 16, loyalty: 6 } },
+  ] },
+
   // Événements propres à certaines ères
   { id: "era1_settlers", family: "economy", era: 1, icon: "🏕", title: "Familles nomades", text: "Des familles nomades demandent à s'établir près de {city}. Elles apportent du bétail et connaissent les terres environnantes.", choices: [
     { label: "Les installer", effect: { gold: -20, pop: 1 } },
@@ -5996,7 +6332,7 @@ export interface CatastropheEffect {
   armyDamage: number; cityDamage: number; turns: number; food: number; prod: number; goldLoss: number;
 }
 
-export const CATASTROPHE_DATA: Record<CivId, string[][]> = {"rome":[["🌊","Crue du Tibre et incendie du Palatin","Le Tibre déborde et les flammes gagnent les maisons de bois. À {city}, les habitants fuient entre l'eau et la fumée.","fire","Financer les secours et la reconstruction","Abandonner les quartiers menacés","Mobiliser les soldats pour éteindre l'incendie"],["⛓","Révolte servile de Spartacus","Des esclaves révoltés marchent sur {city}. Les domaines agricoles sont désertés et les notables réclament une réponse immédiate.","revolt","Racheter la paix et affranchir des captifs","Laisser les insurgés ravager les campagnes","Envoyer l'armée affronter les révoltés"],["🌋","Éruption du Vésuve","Un nuage de cendres obscurcit le ciel. Les retombées volcaniques ensevelissent les champs et menacent {city}.","quake","Organiser l'évacuation et payer des abris","Laisser la population affronter les cendres","Mobiliser les troupes pour évacuer les habitants"],["🤒","Peste antonine / Crise du IIIe siècle","Une épidémie venue des frontières frappe {city}. Le commerce s'effondre et l'autorité de l'État vacille.","plague","Financer médecins et distributions de vivres","Accepter les pertes et laisser la crise suivre son cours","Imposer une quarantaine militaire"]],"carthage":[["🌪","Tempête du détroit de Sicile","Une violente tempête disperse les navires marchands. Les quais de {city} sont endommagés et les cargaisons ont disparu.","sea","Indemniser les armateurs et réparer les quais","Abandonner les cargaisons perdues","Envoyer les soldats secourir les naufragés"],["⚔","Révolte des Mercenaires","Les mercenaires impayés se soulèvent et assiègent les environs de {city}. Ils exigent leur solde sous la menace.","revolt","Verser immédiatement la solde réclamée","Négocier en cédant des terres et des vivres","Opposer les troupes fidèles aux mercenaires"],["☀","Sécheresse du Sahel","Les pluies ont cessé depuis des mois. Autour de {city}, les puits tarissent et les récoltes brûlent au soleil.","farm","Acheter de l'eau et faire creuser des citernes","Rationner sévèrement la population","Mobiliser l'armée pour transporter de l'eau"],["⚓","Blocus maritime et famine","Des flottes ennemies bloquent les routes maritimes. À {city}, les greniers se vident et la faim provoque des émeutes.","sea","Acheter un passage et importer du grain","Subir la famine derrière les murs","Forcer le blocus avec nos forces"]],"greece":[["🏚","Séisme de la mer Égée","La terre tremble violemment. Plusieurs édifices de {city} s'effondrent et des habitants restent prisonniers des décombres.","quake","Payer architectes et équipes de secours","Laisser les citoyens reconstruire eux-mêmes","Mobiliser les soldats pour déblayer les ruines"],["🤒","Peste d'Athènes","Une fièvre mortelle se répand dans les rues bondées de {city}. Les médecins eux-mêmes succombent.","plague","Financer des soins et isoler les malades","Laisser l'épidémie suivre son cours","Faire garder les portes par l'armée"],["🛡","Guerre civile des cités","Les factions rivales prennent les armes à {city}. Les voisins deviennent ennemis et la cité se divise.","revolt","Financer une assemblée de réconciliation","Laisser les factions s'affronter","Rétablir l'ordre avec l'armée"],["🌊","Tsunami de Crète","Une vague immense frappe les côtes et les campagnes proches de {city}. Les survivants cherchent refuge sur les hauteurs.","sea","Financer les digues et l'accueil des survivants","Abandonner les zones submergées","Mobiliser les troupes pour les secours"]],"egypt":[["🏜","Étiage catastrophique du Nil","Le Nil ne monte presque pas cette année. Les terres de {city} restent sèches et la récolte est compromise.","farm","Ouvrir les réserves et acheter du grain","Réduire les rations des habitants","Mobiliser l'armée pour creuser des canaux"],["🦗","Nuée de criquets","Des millions de criquets recouvrent les champs autour de {city}. En quelques jours, il ne reste presque rien à moissonner.","farm","Payer des batteurs pour protéger les récoltes","Subir la destruction des cultures","Envoyer les soldats défendre les champs"],["🌪","Tempête de sable du Sahara","Le vent du désert ensevelit routes, canaux et maisons. À {city}, personne ne peut sortir sans risquer de se perdre.","quake","Financer le déblaiement et protéger les bâtiments","Attendre que le vent retombe","Mobiliser les troupes pour dégager la ville"],["🌊","Crue destructrice du Delta","Le Nil rompt les digues et inonde le territoire de {city}. Les villages sont isolés au milieu des eaux.","flood","Payer la réparation urgente des digues","Laisser les eaux emporter les aménagements","Mobiliser l'armée pour renforcer les digues"]],"gaul":[["❄","Hiver glaciaire de la forêt hercynienne","Un froid sans précédent frappe {city}. Le bois manque et les familles se serrent autour des derniers feux.","farm","Acheter du bois et des provisions","Laisser chaque famille survivre à l'hiver","Envoyer les guerriers chercher du bois"],["🔥","Incendie des oppida","Le feu se propage entre les remparts de bois et les toits de chaume de {city}. Tout l'oppidum est menacé.","fire","Payer des équipes pour arrêter le feu","Sacrifier les quartiers extérieurs","Mobiliser les guerriers contre les flammes"],["🐄","Épizootie des troupeaux","Une maladie décime les troupeaux autour de {city}. Les éleveurs redoutent de perdre tous leurs animaux.","farm","Indemniser les éleveurs et isoler les bêtes","Laisser la maladie décimer les troupeaux","Mobiliser les guerriers pour abattre les bêtes malades"],["🪓","Razzia germanique du Rhin","Des pillards venus d'au-delà du Rhin attaquent les campagnes de {city}. Ils emportent vivres et captifs.","revolt","Payer un tribut pour éloigner les pillards","Se replier et abandonner les campagnes","Rassembler les guerriers pour repousser la razzia"]],"persia":[["⚔","Révolte des satrapies","Des satrapes ambitieux refusent de verser le tribut royal à {city} et lèvent leurs propres garnisons.","revolt","Négocier leur loyauté avec des présents royaux","Tolérer leur autonomie et perdre leurs revenus","Envoyer les Immortels mater la rébellion"],["🏚","Séisme du Zagros","Les montagnes du Zagros tremblent violemment. À {city}, les aqueducs et les palais de briques se fissurent.","quake","Financer les architectes royaux et les secours","Laisser la population reconstruire seule","Mobiliser l'armée pour déblayer les ruines"],["☀","Sécheresse du plateau iranien","Les qanats s'assèchent autour de {city}. Les jardins royaux et les moissons dépérissent sous un soleil implacable.","farm","Creuser de nouveaux canaux et importer du grain","Rationner l'eau et subir de lourdes pertes","Mobiliser les troupes pour acheminer l'eau"],["🔥","Crise dynastique & Invasion macédonienne","Des rivaux se disputent le trône pendant qu'une armée étrangère menace les routes de {city}.","revolt","Acheter l'union des nobles et renforcer les mercenaires","Céder les provinces frontalières pour gagner du temps","Engager toute l'armée impériale dans la bataille"]],"vandals":[["🔥","Incendie du camp des exilés","Un incendie ravage les abris de {city}. Les familles déplacées perdent leurs maigres réserves.","fire","Financer de nouveaux abris","Abandonner les biens aux flammes","Mobiliser les guerriers pour éteindre le feu"],["⚔","Mutinerie des chefs de guerre","Plusieurs chefs contestent l'autorité du roi à {city}. Leurs partisans sont prêts à combattre.","revolt","Distribuer de l'or aux chefs mécontents","Laisser la discorde affaiblir la ville","Réprimer la mutinerie avec les fidèles"],["🤒","Fièvre des grandes migrations","Une maladie contagieuse accompagne les colonnes de voyageurs et atteint {city}.","plague","Financer les guérisseurs","Laisser la fièvre se propager","Isoler les malades avec l'armée"],["🐎","Soulèvement contre le royaume","Les populations soumises se soulèvent à {city} et refusent de livrer leurs récoltes.","revolt","Accorder des compensations aux habitants","Laisser le soulèvement gagner du terrain","Envoyer l'armée rétablir l'autorité"]]};
+export const CATASTROPHE_DATA: Record<CivId, string[][]> = {"rome":[["🌊","Crue du Tibre et incendie du Palatin","Le Tibre déborde et les flammes gagnent les maisons de bois. À {city}, les habitants fuient entre l'eau et la fumée.","fire","Financer les secours et la reconstruction","Abandonner les quartiers menacés","Mobiliser les soldats pour éteindre l'incendie"],["⛓","Révolte servile de Spartacus","Des esclaves révoltés marchent sur {city}. Les domaines agricoles sont désertés et les notables réclament une réponse immédiate.","revolt","Racheter la paix et affranchir des captifs","Laisser les insurgés ravager les campagnes","Envoyer l'armée affronter les révoltés"],["🌋","Éruption du Vésuve","Un nuage de cendres obscurcit le ciel. Les retombées volcaniques ensevelissent les champs et menacent {city}.","quake","Organiser l'évacuation et payer des abris","Laisser la population affronter les cendres","Mobiliser les troupes pour évacuer les habitants"],["🤒","Peste antonine / Crise du IIIe siècle","Une épidémie venue des frontières frappe {city}. Le commerce s'effondre et l'autorité de l'État vacille.","plague","Financer médecins et distributions de vivres","Accepter les pertes et laisser la crise suivre son cours","Imposer une quarantaine militaire"]],"carthage":[["🌪","Tempête du détroit de Sicile","Une violente tempête disperse les navires marchands. Les quais de {city} sont endommagés et les cargaisons ont disparu.","sea","Indemniser les armateurs et réparer les quais","Abandonner les cargaisons perdues","Envoyer les soldats secourir les naufragés"],["⚔","Révolte des Mercenaires","Les mercenaires impayés se soulèvent et assiègent les environs de {city}. Ils exigent leur solde sous la menace.","revolt","Verser immédiatement la solde réclamée","Négocier en cédant des terres et des vivres","Opposer les troupes fidèles aux mercenaires"],["☀","Sécheresse du Sahel","Les pluies ont cessé depuis des mois. Autour de {city}, les puits tarissent et les récoltes brûlent au soleil.","farm","Acheter de l'eau et faire creuser des citernes","Rationner sévèrement la population","Mobiliser l'armée pour transporter de l'eau"],["⚓","Blocus maritime et famine","Des flottes ennemies bloquent les routes maritimes. À {city}, les greniers se vident et la faim provoque des émeutes.","sea","Acheter un passage et importer du grain","Subir la famine derrière les murs","Forcer le blocus avec nos forces"]],"greece":[["🏚","Séisme de la mer Égée","La terre tremble violemment. Plusieurs édifices de {city} s'effondrent et des habitants restent prisonniers des décombres.","quake","Payer architectes et équipes de secours","Laisser les citoyens reconstruire eux-mêmes","Mobiliser les soldats pour déblayer les ruines"],["🤒","Peste d'Athènes","Une fièvre mortelle se répand dans les rues bondées de {city}. Les médecins eux-mêmes succombent.","plague","Financer des soins et isoler les malades","Laisser l'épidémie suivre son cours","Faire garder les portes par l'armée"],["🛡","Guerre civile des cités","Les factions rivales prennent les armes à {city}. Les voisins deviennent ennemis et la cité se divise.","revolt","Financer une assemblée de réconciliation","Laisser les factions s'affronter","Rétablir l'ordre avec l'armée"],["🌊","Tsunami de Crète","Une vague immense frappe les côtes et les campagnes proches de {city}. Les survivants cherchent refuge sur les hauteurs.","sea","Financer les digues et l'accueil des survivants","Abandonner les zones submergées","Mobiliser les troupes pour les secours"]],"egypt":[["🏜","Étiage catastrophique du Nil","Le Nil ne monte presque pas cette année. Les terres de {city} restent sèches et la récolte est compromise.","farm","Ouvrir les réserves et acheter du grain","Réduire les rations des habitants","Mobiliser l'armée pour creuser des canaux"],["🦗","Nuée de criquets","Des millions de criquets recouvrent les champs autour de {city}. En quelques jours, il ne reste presque rien à moissonner.","farm","Payer des batteurs pour protéger les récoltes","Subir la destruction des cultures","Envoyer les soldats défendre les champs"],["🌪","Tempête de sable du Sahara","Le vent du désert ensevelit routes, canaux et maisons. À {city}, personne ne peut sortir sans risquer de se perdre.","quake","Financer le déblaiement et protéger les bâtiments","Attendre que le vent retombe","Mobiliser les troupes pour dégager la ville"],["🌊","Crue destructrice du Delta","Le Nil rompt les digues et inonde le territoire de {city}. Les villages sont isolés au milieu des eaux.","flood","Payer la réparation urgente des digues","Laisser les eaux emporter les aménagements","Mobiliser l'armée pour renforcer les digues"]],"gaul":[["❄","Hiver glaciaire de la forêt hercynienne","Un froid sans précédent frappe {city}. Le bois manque et les familles se serrent autour des derniers feux.","farm","Acheter du bois et des provisions","Laisser chaque famille survivre à l'hiver","Envoyer les guerriers chercher du bois"],["🔥","Incendie des oppida","Le feu se propage entre les remparts de bois et les toits de chaume de {city}. Tout l'oppidum est menacé.","fire","Payer des équipes pour arrêter le feu","Sacrifier les quartiers extérieurs","Mobiliser les guerriers contre les flammes"],["🐄","Épizootie des troupeaux","Une maladie décime les troupeaux autour de {city}. Les éleveurs redoutent de perdre tous leurs animaux.","farm","Indemniser les éleveurs et isoler les bêtes","Laisser la maladie décimer les troupeaux","Mobiliser les guerriers pour abattre les bêtes malades"],["🪓","Razzia germanique du Rhin","Des pillards venus d'au-delà du Rhin attaquent les campagnes de {city}. Ils emportent vivres et captifs.","revolt","Payer un tribut pour éloigner les pillards","Se replier et abandonner les campagnes","Rassembler les guerriers pour repousser la razzia"]],"persia":[["⚔","Révolte des satrapies","Des satrapes ambitieux refusent de verser le tribut royal à {city} et lèvent leurs propres garnisons.","revolt","Négocier leur loyauté avec des présents royaux","Tolérer leur autonomie et perdre leurs revenus","Envoyer les Immortels mater la rébellion"],["🏚","Séisme du Zagros","Les montagnes du Zagros tremblent violemment. À {city}, les aqueducs et les palais de briques se fissurent.","quake","Financer les architectes royaux et les secours","Laisser la population reconstruire seule","Mobiliser l'armée pour déblayer les ruines"],["☀","Sécheresse du plateau iranien","Les qanats s'assèchent autour de {city}. Les jardins royaux et les moissons dépérissent sous un soleil implacable.","farm","Creuser de nouveaux canaux et importer du grain","Rationner l'eau et subir de lourdes pertes","Mobiliser les troupes pour acheminer l'eau"],["🔥","Crise dynastique & Invasion macédonienne","Des rivaux se disputent le trône pendant qu'une armée étrangère menace les routes de {city}.","revolt","Acheter l'union des nobles et renforcer les mercenaires","Céder les provinces frontalières pour gagner du temps","Engager toute l'armée impériale dans la bataille"]],"macedon":[["⚔","Querelle des Diadoques","Les généraux se disputent le commandement autour de {city}. Les garnisons hésitent entre deux factions.","revolt","Acheter la fidélité des officiers","Laisser les factions s'affronter","Imposer l'ordre par la phalange"],["❄","Hiver glacial des Balkans","Des vents glacés bloquent les cols autour de {city} et détruisent les réserves de grains.","famine","Importer des vivres à prix d'or","Rationner la population","Réquisitionner les chariots militaires"],["🌊","Crue de l'Axios","Les eaux en furie submergent les plaines agricoles près de {city}.","flood","Financer les digues et les secours","Laisser la rivière se retirer","Mobiliser l'armée pour renforcer les berges"],["🔥","Incendie des arsenaux de Pella","Un feu ravage les entrepôts de bois et de sarisses à {city}.","fire","Rebâtir aussitôt les arsenaux","Abandonner les quartiers touchés","Envoyer les troupes contenir les flammes"]],"babylon":[["🌊","Grande crue de l'Euphrate","L'Euphrate rompt ses digues et inonde les quartiers bas et les canaux de {city}.","flood","Financer la réparation des digues","Laisser les eaux s'écouler","Mobiliser les soldats aux canaux"],["🏜","Tempête de sable chaldéenne","Un vent brûlant recouvre les champs et assèche les citernes de {city}.","famine","Distribuer les réserves du palais","Laisser les habitants endurer la disette","Rationner et garder les greniers par l'armée"],["🤒","Fièvre des marais","Une épidémie se répand le long des canaux stagnants autour de {city}.","plague","Payer médecins et assainissement","Fermer les quartiers touchés","Établir un cordon militaire"],["⛓","Révolte fiscale des provinces","Des cités tributaires refusent de verser l'impôt dû à {city}.","revolt","Accorder des remises d'impôts","Ignorer la contestation","Envoyer la garde d'Ishtar"]],"iberia":[["⛰","Éboulement des mines d'argent","Des galeries s'effondrent près de {city}, ensevelissant outils et mineurs.","quake","Financer le sauvetage et l'étayage","Abandonner la galerie effondrée","Mobiliser les guerriers pour déblayer"],["🔥","Incendie des sierras","La sécheresse embrase les forêts et menace les castros autour de {city}.","fire","Payer secours et coupe-feu","Laisser le feu s'éteindre seul","Envoyer les troupes protéger les villages"],["🌾","Sécheresse de la Meseta","Des mois sans pluie brûlent les récoltes autour de {city}.","famine","Acheter du blé aux ports côtiers","Laisser les clans se débrouiller","Escorter des convois militaires de vivres"],["⚔","Rivalité entre clans ibères","Deux chefs voisins s'affrontent pour le contrôle des pâturages près de {city}.","revolt","Indemniser les clans pour la paix","Laisser la querelle s'envenimer","Imposer la trêve par les armes"]],"scythia":[["❄","Blizzard de la steppe","Un gel soudain décime les troupeaux et bloque les pistes autour de {city}.","famine","Distribuer fourrage et vivres achetés","Laisser les clans affronter le gel","Organiser des convois militaires"],["🔥","Feu de steppe","Les hautes herbes s'embrasent sous le vent et menacent les campements de {city}.","fire","Dédommager et reloger les clans","Laisser la prairie brûler","Creuser des tranchées avec l'armée"],["🤒","Épizootie des haras","Une maladie frappe les chevaux et affaiblit les troupeaux de {city}.","plague","Isoler les haras et payer des remèdes","Laisser l'épidémie passer","Réquisitionner des montures saines"],["⚔","Scission d'un clan nomade","Un chef ambitieux menace de quitter la confédération près de {city}.","revolt","Offrir de l'or pour sceller l'alliance","Le laisser partir avec ses hommes","Soumettre le clan rebelle"]],"vandals":[["🔥","Incendie du camp des exilés","Un incendie ravage les abris de {city}. Les familles déplacées perdent leurs maigres réserves.","fire","Financer de nouveaux abris","Abandonner les biens aux flammes","Mobiliser les guerriers pour éteindre le feu"],["⚔","Mutinerie des chefs de guerre","Plusieurs chefs contestent l'autorité du roi à {city}. Leurs partisans sont prêts à combattre.","revolt","Distribuer de l'or aux chefs mécontents","Laisser la discorde affaiblir la ville","Réprimer la mutinerie avec les fidèles"],["🤒","Fièvre des grandes migrations","Une maladie contagieuse accompagne les colonnes de voyageurs et atteint {city}.","plague","Financer les guérisseurs","Laisser la fièvre se propager","Isoler les malades avec l'armée"],["🐎","Soulèvement contre le royaume","Les populations soumises se soulèvent à {city} et refusent de livrer leurs récoltes.","revolt","Accorder des compensations aux habitants","Laisser le soulèvement gagner du terrain","Envoyer l'armée rétablir l'autorité"]]};
 export const CATASTROPHES: CatastropheDef[] = ALL_CIVS.flatMap((civ) => CATASTROPHE_DATA[civ].map((x, i) => ({
   id: "cat_" + civ + "_" + (i + 1), civ, era: i + 1, icon: x[0], title: x[1], text: x[2],
   kind: x[3] as CatastropheKind, labels: [x[4], x[5], x[6]] as [string, string, string],
@@ -7319,6 +7655,7 @@ export function resolvePlayerAttack(prev: GameState, attackerId: string, q: numb
       for (const oti of tgtC.ownedTiles) g.tiles[oti].owner = g.playerCiv;
       g.tiles[idx(tgtC.q, tgtC.r)].owner = g.playerCiv;
       if (g.civs[g.playerCiv].leaderId === "caesar") g.civs[g.playerCiv].gold += 25;
+      if (g.civs[g.playerCiv].leaderId === "alex_macedon") g.civs[g.playerCiv].gold += 20;
       if (ud.range === 1) { const prevAtkQ = attacker.q; attacker.q = q; attacker.r = r; recordUnitMove(g, attacker, prevAtkQ, q); }
       g.log.unshift(`🏆 Vous capturez ${tgtC.name} !${g.civs[g.playerCiv].leaderId === "caesar" ? " (+25 Or Jules César)" : ""}`);
       pushMoment(g, "capture", `🏰 ${CIVS[g.playerCiv].name} capture ${tgtC.name} (${CIVS[prevOwner].name}).`, `🏰 ${CIVS[g.playerCiv].name} captures ${tgtC.name} (${CIVS[prevOwner].name}).`, { civ: g.playerCiv, other: prevOwner, name: tgtC.name });
@@ -7867,11 +8204,14 @@ export function checkMeetingsForCiv(g: GameState, cid: CivId, fog: FogState[]): 
 
 export function initMultiplayerGame(
   players: { civ: CivId; name: string; founder?: FounderProfile }[],
-  options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string; speed?: GameSpeed; mapSize?: MapSize; difficulty?: Difficulty }
+  options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string; speed?: GameSpeed; mapSize?: MapSize; difficulty?: Difficulty; civCount?: number }
 ): { game: GameState; fogByCiv: Partial<Record<CivId, FogState[]>> } {
   const ordered = [...players].sort((a, b) => CIV_IDS.indexOf(a.civ) - CIV_IDS.indexOf(b.civ));
   const first = ordered[0];
-  const g = initGame(first.civ, first.founder ? "founder" : CIVS[first.civ].leaders[0].id, first.founder, options);
+  const g = initGame(first.civ, first.founder ? "founder" : CIVS[first.civ].leaders[0].id, first.founder, {
+    ...options,
+    requiredCivs: ordered.map((p) => p.civ),
+  });
   g.humanCivs = ordered.map((p) => p.civ);
   const fogByCiv: Partial<Record<CivId, FogState[]>> = {};
 

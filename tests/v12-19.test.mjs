@@ -152,8 +152,8 @@ test("v12.19: Pericles has zero science bonus (+1 Gold/city, +1 Culture in capit
 
 test("v12.19: version, FR/EN rules, and Earth Pacific seam", () => {
   const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  assert.equal(pkg.version, "12.19.0");
-  assert.ok(fs.readFileSync(new URL("../src/ImperiumRomanum.tsx", import.meta.url), "utf8").includes("v12.19"));
+  assert.equal(pkg.version, "12.20.0");
+  assert.ok(fs.readFileSync(new URL("../src/ImperiumRomanum.tsx", import.meta.url), "utf8").includes("v12.20"));
   const frRules = E.ruleParagraphs("atlantis").join(" ") + " " + E.ruleParagraphs("scores").join(" ");
   assert.ok(frRules.includes("Cartes rondes") && frRules.includes("Premier tour du monde"));
   const earth = E.initGame("rome", "caesar", undefined, { mapType: "earth", mapSeed: 12, mapSize: "normal" });

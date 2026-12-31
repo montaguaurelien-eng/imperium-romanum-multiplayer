@@ -55,6 +55,7 @@ export interface RoomStatePayload {
   mapSize?: MapSize;
   speed?: GameSpeed;
   difficulty?: Difficulty;
+  civCount?: number;
   turnLimitSec?: number;
   turnDeadline?: number | null;
   activeLastActionAt?: number | null;
@@ -69,9 +70,10 @@ export type ClientMessage =
   | { type: "set_map_size"; mapSize: MapSize }
   | { type: "set_speed"; speed: GameSpeed }
   | { type: "set_difficulty"; difficulty: Difficulty }
+  | { type: "set_civ_count"; civCount: number }
   | { type: "set_turn_timer"; seconds: number }
   | { type: "turn_timeout" }
-  | { type: "start_game"; mapType?: MapType; speed?: GameSpeed; mapSize?: MapSize; difficulty?: Difficulty }
+  | { type: "start_game"; mapType?: MapType; speed?: GameSpeed; mapSize?: MapSize; difficulty?: Difficulty; civCount?: number }
   | { type: "end_turn"; game: GameState }
   | { type: "sync_state"; game: GameState }
   | { type: "chat_send"; text: string }
