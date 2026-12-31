@@ -43,7 +43,7 @@ test("culture sources and values", () => {
   c.isCapital = false;
   assert.equal(E.cityCulturePerTurn(c, g.tiles), 1);
   c.buildings = ["monument", "temple", "amphitheater", "library"];
-  assert.equal(E.cityCulturePerTurn(c, g.tiles), 1 + 3 + 3 + 4 + 1);
+  assert.equal(E.cityCulturePerTurn(c, g.tiles), 1 + 3 + 4 + 5 + 1);
   c.buildings = ["w_pyramids", "nat_rome_1"];
   assert.equal(E.cityCulturePerTurn(c, g.tiles), 1 + 4 + 2);
   c.buildings = [];

@@ -38,6 +38,9 @@ import {
 export * from "./espionageCongress";
 export { HANDCRAFTED_MAPS, HANDCRAFTED_MAP_BY_ID, pickRandomHandcraftedMapId, generateHandcraftedMap };
 // ─── TYPES ──────────────────────────────────────────────────────────────────
+import { COMMON_BUILDINGS_V1218, CIV_UNIQUE_BUILDINGS_V1218, UNITS_V1218, LEGACY_BLDG_MIGRATION, isUnitObsoleteForCiv, unitUpgradeInfo, upgradeUnit, migrateV1218 } from "./overhaul";
+export { COMMON_BUILDINGS_V1218, CIV_UNIQUE_BUILDINGS_V1218, UNITS_V1218, LEGACY_BLDG_MIGRATION, isUnitObsoleteForCiv, unitUpgradeInfo, upgradeUnit, migrateV1218 };
+
 export type CivId = "rome" | "carthage" | "gaul" | "greece" | "egypt" | "persia" | "vandals";
 export type MapType = "continents" | "mediterranean" | "pangaea" | "earth" | "archipelago";
 export const MAP_TYPES: MapType[] = ["continents", "mediterranean", "pangaea", "earth", "archipelago"];
@@ -62,12 +65,12 @@ export interface ImpDef { id: ImpId; name: string; icon: string; tech?: string; 
 export interface UnitDef {
   id: string; name: string; icon: string; atk: number; def: number; hp: number; mov: number;
   range: number; cost: number; tech?: string; civ?: CivId; naval?: boolean; civil?: boolean; special?: string;
-}
+ era?: 1 | 2 | 3 | 4; line?: string; obsoleteBy?: string[]; upgradeTo?: string; replaces?: string; nameEn?: string; specialEn?: string; }
 export interface BldgDef {
   id: string; name: string; icon: string; cost: number; tech?: string; civ?: CivId;
   food?: number; prod?: number; gold?: number; sci?: number; def?: number; coastal?: boolean; desc: string;
   wonder?: "world" | "national" | "victory"; era?: 1 | 2 | 3 | 4; greatPersonId?: string; hygiene?: number; upkeep?: number;
-  v11?: boolean; requiresBldg?: string; level?: 2 | 3; upgradeOf?: string;
+  v11?: boolean; requiresBldg?: string; reqBuilding?: string; level?: 2 | 3; upgradeOf?: string; category?: string; common?: boolean; culture?: number; nameEn?: string; descEn?: string;
   geo?: "river" | "horses" | "wine" | "iron" | "marble";
   trade?: number; vision?: number; loyaltyLoss?: number; loyaltyGain?: number; bonusHp?: number;
 }
@@ -332,63 +335,11 @@ export const CIVS: Record<CivId, CivDef> = {
   },
 };
 
-export const UNITS: Record<string, UnitDef> = {
-  settler:        { id: "settler",        name: "Colon",            icon: "⛺", atk: 0, def: 1, hp: 8,  mov: 2, range: 1, cost: 30, civil: true, special: "Fonde une ville (-1 Pop au recrutement)" },
-  worker:         { id: "worker",         name: "Ouvrier",          icon: "🔨", atk: 0, def: 1, hp: 8,  mov: 2, range: 1, cost: 22, civil: true, special: "3 charges d'aménagement de cases" },
-  warrior:        { id: "warrior",        name: "Guerrier",         icon: "⚔",  atk: 3, def: 2, hp: 12, mov: 2, range: 1, cost: 18, special: "Unité de base polyvalente" },
-  archer:         { id: "archer",         name: "Archer",           icon: "🏹", atk: 4, def: 2, hp: 10, mov: 2, range: 2, cost: 24, tech: "archery", special: "Tir à distance (portée 2)" },
-  spearman:       { id: "spearman",       name: "Lancier",          icon: "🛡", atk: 4, def: 4, hp: 14, mov: 2, range: 1, cost: 26, tech: "bronze", special: "Solide en défense" },
-  cavalry:        { id: "cavalry",        name: "Cavalerie",        icon: "🐴", atk: 5, def: 3, hp: 14, mov: 3, range: 1, cost: 32, tech: "husbandry", special: "Rapide (3 MOUV)" },
-  catapult:       { id: "catapult",       name: "Catapulte",        icon: "☄",  atk: 7, def: 2, hp: 10, mov: 1, range: 2, cost: 40, tech: "engineering", special: "Siège portée 2 (+3 ATT vs villes)" },
-  galley:         { id: "galley",         name: "Galère",           icon: "⛵", atk: 4, def: 3, hp: 14, mov: 3, range: 1, cost: 26, tech: "sailing", naval: true, special: "Navire (fouille les épaves)" },
-  // Unique units ★
-  legion:         { id: "legion",         name: "Légionnaire ★",    icon: "🦅", atk: 6, def: 4, hp: 16, mov: 1, range: 1, cost: 34, tech: "iron", civ: "rome", special: "Rome : Attaque boostée & discipline" },
-  elephant:       { id: "elephant",       name: "Éléphant ★",       icon: "🐘", atk: 7, def: 4, hp: 20, mov: 2, range: 1, cost: 42, tech: "iron", civ: "carthage", special: "Carthage : Colosse d'assaut" },
-  gallic_warrior: { id: "gallic_warrior", name: "Guerrier gaul. ★", icon: "🪓", atk: 6, def: 2, hp: 14, mov: 2, range: 1, cost: 30, tech: "iron", civ: "gaul", special: "Gaule : +1 ATT en forêt" },
-  hoplite:        { id: "hoplite",        name: "Hoplite ★",        icon: "🏛", atk: 4, def: 6, hp: 16, mov: 1, range: 1, cost: 32, tech: "bronze", civ: "greece", special: "Grèce : Phalange imprenable" },
-  chariot:        { id: "chariot",        name: "Char de guerre ★", icon: "🛞", atk: 5, def: 2, hp: 13, mov: 3, range: 1, cost: 28, tech: "wheel", civ: "egypt", special: "Égypte : Raid éclair (3 MOUV)" },
-  immortal:       { id: "immortal",       name: "Immortel ★",       icon: "🛡", atk: 6, def: 5, hp: 16, mov: 2, range: 1, cost: 34, tech: "iron", civ: "persia", special: "Perse : Garde d'élite polyvalente (6 ATT, 5 DÉF, 2 MOUV)" },
-  vandal_raider:  { id: "vandal_raider",  name: "Pillard vandale ★", icon: "🪓", atk: 5, def: 3, hp: 14, mov: 2, range: 1, cost: 24, civ: "vandals", special: "Royaume Vandale : pillard agressif" },
-  great_person:   { id: "great_person",   name: "Personnage illustre", icon: "🌟", atk: 0, def: 1, hp: 10, mov: 3, range: 1, cost: 999, civil: true, special: "Fusion unique avec une ville ou, pour certains, une armée" },
-  barb_warrior:   { id: "barb_warrior",   name: "Guerrier barbare", icon: "💀", atk: 3, def: 2, hp: 10, mov: 1, range: 1, cost: 99, special: "Pillard barbare" },
-  barb_warlord:   { id: "barb_warlord",   name: "Chef de guerre barbare", icon: "🔥", atk: 11, def: 9, hp: 34, mov: 2, range: 1, cost: 99, special: "Élite des Invasions Barbares (Ère 4)" },
-  barb_raider:    { id: "barb_raider",    name: "Cavalier des steppes", icon: "🔥", atk: 9, def: 7, hp: 28, mov: 3, range: 1, cost: 99, special: "Pillard lourd des Invasions Barbares (Ère 4)" },
-};
+export const UNITS: Record<string, UnitDef> = UNITS_V1218 as unknown as Record<string, UnitDef>;
 
 export const BUILDINGS: Record<string, BldgDef> = {
-  monument:     { id: "monument",     name: "Monument",      icon: "🗿", cost: 16,                      gold: 1,         desc: "Dès le départ : +1 Or/tour, expansion des frontières +rapide" },
-  granary:      { id: "granary",      name: "Grenier",       icon: "🌾", cost: 20, tech: "agriculture", food: 3,         desc: "+3 Nourriture/tour" },
-  workshop:     { id: "workshop",     name: "Atelier",       icon: "⚒",  cost: 20, tech: "mining",      prod: 3,         desc: "+3 Production/tour" },
-  shrine:       { id: "shrine",       name: "Sanctuaire",    icon: "🕯", cost: 20, tech: "pottery",     gold: 2, food: 1,desc: "+2 Or, +1 Nourriture/tour" },
-  harbor:       { id: "harbor",       name: "Port",          icon: "⚓", cost: 24, tech: "sailing",     gold: 2, food: 1, coastal: true, desc: "+2 Or, +1 Nourr., Galères (ville côtière)" },
-  barracks:     { id: "barracks",     name: "Caserne",       icon: "⚔",  cost: 24, tech: "bronze",      prod: 1, def: 1,  desc: "+1 Prod, +1 DÉF ville, +1 ATT & +2 PV max recrues" },
-  walls:        { id: "walls",        name: "Remparts",      icon: "🧱", cost: 28, tech: "masonry",     def: 4,          desc: "+4 DÉF ville, +8 PV max ville" },
-  library:      { id: "library",      name: "Bibliothèque",  icon: "📜", cost: 26, tech: "writing",     sci: 3,          desc: "+3 Science/tour" },
-  market:       { id: "market",       name: "Marché",        icon: "⚖",  cost: 26, tech: "trade",       gold: 4,         desc: "+4 Or/tour" },
-  temple:       { id: "temple",       name: "Temple",        icon: "🏛", cost: 28, tech: "calendar",    sci: 2, gold: 2, desc: "+2 Science, +2 Or/tour" },
-  forge:        { id: "forge",        name: "Forge",         icon: "🔥", cost: 34, tech: "iron",        prod: 3,         desc: "+3 Production/tour, +1 ATT recrues" },
-  forum:        { id: "forum",        name: "Forum",         icon: "🏟", cost: 38, tech: "currency",    gold: 4, sci: 3, desc: "+4 Or, +3 Science/tour" },
-  amphitheater: { id: "amphitheater", name: "Amphithéâtre",  icon: "🎭", cost: 36, tech: "engineering", food: 3, gold: 3,desc: "+3 Nourriture, +3 Or/tour" },
-  academy:      { id: "academy",      name: "Académie",      icon: "🎓", cost: 40, tech: "philosophy",  sci: 5,          desc: "+5 Science/tour" },
-  // Unique buildings ★
-  aqueduct:     { hygiene: 6, id: "aqueduct",     name: "Aqueduc ★",     icon: "🌉", cost: 34, tech: "engineering", civ: "rome",      food: 4, sci: 2, desc: "Rome : +4 Nourr., +2 Sci, soin ×2 en ville (+8 PV)" },
-  cothon:       { id: "cothon",       name: "Cothon ★",      icon: "⛵", cost: 32, tech: "trade",       civ: "carthage",  gold: 5, prod: 2, coastal: true, desc: "Carthage : +5 Or, +2 Prod, +2 PV aux Galères" },
-  oppidum:      { id: "oppidum",      name: "Oppidum ★",     icon: "🛡", cost: 34, tech: "fortification",civ: "gaul",     def: 4, prod: 2, desc: "Gaule : +4 DÉF ville, +2 Prod, +2 ATT recrues" },
-  acropolis:    { id: "acropolis",    name: "Acropole ★",    icon: "🏺", cost: 34, tech: "philosophy",  civ: "greece",    sci: 5, def: 2, desc: "Grèce : +5 Science/tour, +2 DÉF ville" },
-  nilometer:    { hygiene: 3, id: "nilometer",    name: "Nilomètre ★",   icon: "💧", cost: 30, tech: "calendar",    civ: "egypt",     food: 4, gold: 3, desc: "Égypte : +4 Nourriture, +3 Or/tour" },
-  royal_garden: { hygiene: 4, id: "royal_garden", name: "Jardin royal ★", icon: "🌴", cost: 32, tech: "irrigation",  civ: "persia",    food: 3, gold: 3, desc: "Perse : +3 Nourr., +3 Or/tour, +4 Hygiène (Paradis royal)" },
-  // Hygiène
-  well: { id: "well", name: "Puits / Fontaine", icon: "⛲", cost: 18, hygiene: 2, era: 1, desc: "+2 Hygiène" },
-  public_aqueduct: { id: "public_aqueduct", name: "Aqueduc public", icon: "🌉", cost: 30, tech: "masonry", hygiene: 4, era: 2, desc: "+4 Hygiène" },
-  baths: { id: "baths", name: "Thermes / Bains publics", icon: "♨", cost: 34, tech: "engineering", hygiene: 4, food: 1, era: 3, desc: "+4 Hygiène, +1 Nourriture" },
-  sewers: { id: "sewers", name: "Égouts / Cloaca Maxima", icon: "🌊", cost: 40, tech: "hydraulics", hygiene: 5, era: 3, desc: "+5 Hygiène" },
-  valetudinarium: { id: "valetudinarium", name: "Hospice / Valetudinarium", icon: "✚", cost: 32, tech: "medicine", hygiene: 3, def: 1, era: 3, desc: "+3 Hygiène, +1 DÉF ville" },
-  cistern: { id: "cistern", name: "Citerne", icon: "🏺", cost: 20, tech: "pottery", hygiene: 2, era: 1, desc: "+2 Hygiène" },
-  latrines: { id: "latrines", name: "Latrines publiques", icon: "💧", cost: 28, tech: "irrigation", hygiene: 2, era: 2, desc: "+2 Hygiène" },
-  sanitation: { id: "sanitation", name: "Service de voirie", icon: "🧹", cost: 34, tech: "citizenship", hygiene: 2, era: 3, desc: "+2 Hygiène" },
-  water_tower: { id: "water_tower", name: "Château d'eau", icon: "🏰", cost: 40, tech: "concrete", hygiene: 2, era: 4, desc: "+2 Hygiène" },
-  dispensary: { id: "dispensary", name: "Dispensaire impérial", icon: "🌿", cost: 42, tech: "medicine2", hygiene: 2, era: 4, desc: "+2 Hygiène" },
-  // Merveilles mondiales (24, uniques dans le monde)
+  ...(COMMON_BUILDINGS_V1218 as unknown as Record<string, BldgDef>),
+  ...(CIV_UNIQUE_BUILDINGS_V1218 as unknown as Record<string, BldgDef>),
   w_pyramids: { id: "w_pyramids", name: "Pyramides de Gizeh", icon: "🏛", cost: 55, tech: "agriculture", wonder: "world", era: 1, food: 3, prod: 4, gold: 0, sci: 0, def: 0, desc: "Merveille mondiale : +3 Nourr, +4 Prod, Ouvriers +1 charge" },
   w_stonehenge: { id: "w_stonehenge", name: "Stonehenge", icon: "🏛", cost: 55, tech: "pottery", wonder: "world", era: 1, food: 0, prod: 2, gold: 0, sci: 4, def: 0, desc: "Merveille mondiale : +2 Prod, +4 Sci" },
   w_babylon: { id: "w_babylon", name: "Jardins suspendus de Babylone", icon: "🏛", cost: 55, tech: "husbandry", wonder: "world", era: 1, food: 6, prod: 0, gold: 2, sci: 0, def: 0, desc: "Merveille mondiale : +6 Nourr, +2 Or" },
@@ -1001,18 +952,26 @@ export function awardKillXp(u: Unit, g: GameState): void {
 export function getUpgradeTarget(u: Unit, civ: CivState): string | null {
   if (u.owner === "barbarian") return null;
   const cid = u.owner;
-  if (u.type === "warrior") {
-    if (civ.techs.includes("iron") && (cid === "rome" || cid === "gaul")) return CIVS[cid].uniqueUnit;
-    if (civ.techs.includes("bronze")) return cid === "greece" ? "hoplite" : "spearman";
+  let cur = UNITS[u.type];
+  if (!cur) return null;
+  let best: string | null = null;
+  const seen = new Set<string>([u.type]);
+  while (cur?.upgradeTo && !seen.has(cur.upgradeTo)) {
+    seen.add(cur.upgradeTo);
+    let nextId = cur.upgradeTo;
+    // If this civ has a unique unit replacing nextId and its tech is unlocked, upgrade into the unique unit
+    const uniq = Object.values(UNITS).find((x) => x.civ === cid && x.replaces === nextId && (!x.tech || civ.techs.includes(x.tech)));
+    if (uniq) nextId = uniq.id;
+    const nextDef = UNITS[nextId];
+    if (!nextDef) break;
+    if (!nextDef.tech || civ.techs.includes(nextDef.tech)) {
+      best = nextId;
+      cur = nextDef;
+    } else {
+      break;
+    }
   }
-  if (u.type === "spearman" && civ.techs.includes("iron")) {
-    if (cid === "rome") return "legion";
-    if (cid === "gaul") return "gallic_warrior";
-    if (cid === "carthage") return "elephant";
-  }
-  if (u.type === "archer" && civ.techs.includes("engineering")) return "catapult";
-  if (u.type === "cavalry" && civ.techs.includes("iron") && cid === "carthage") return "elephant";
-  return null;
+  return best;
 }
 
 export function cityWealth(city: City, tiles: Tile[]): number {
@@ -1377,7 +1336,7 @@ export const V11_BUILDINGS: BldgDef[] = [
   {"id":"market_3","name":"Marché III","icon":"⚖","era":4,"tech":"navigation","cost":54,"gold":6,"requiresBldg":"market_2","level":3,"upgradeOf":"market","upkeep":3,"desc":"+6 Or/tour supplémentaires","v11":true},
   {"id":"library_3","name":"Bibliothèque III","icon":"📚","era":4,"tech":"jurisprudence","cost":54,"sci":4,"requiresBldg":"library_2","level":3,"upgradeOf":"library","upkeep":3,"desc":"+4 Science/tour supplémentaires","v11":true},
 ];
-for (const b of V11_BUILDINGS) BUILDINGS[b.id] = b;
+// v12.18: V11_BUILDINGS superseded by COMMON_BUILDINGS_V1218 (28) & CIV_UNIQUE_BUILDINGS_V1218 (112); legacy saves migrated via migrateV1218.
 BUILDINGS.forge.requiresBldg = "workshop";
 BUILDINGS.monument.gold = 2;
 BUILDINGS.monument.desc = BUILDINGS.monument.desc.replace("+1 Or/tour", "+2 Or/tour");
@@ -1600,7 +1559,7 @@ export function cityCultureBreakdown(city: City, tiles: Tile[]): { base: number;
     if (!b) continue;
     if (b.wonder === "world") wonders += WORLD_WONDER_CULTURE;
     else if (b.wonder === "national") wonders += NATIONAL_WONDER_CULTURE;
-    buildings += CULTURE_BUILDINGS[id] ?? 0;
+    buildings += b.culture ?? CULTURE_BUILDINGS[id] ?? 0;
   }
   const workedNatural = new Set(city.workedTiles.filter((ti) => !!tiles[ti]?.naturalWonder && city.ownedTiles.includes(ti)));
   const natural = workedNatural.size;
@@ -3627,7 +3586,7 @@ export function checkVictory(g: GameState): void {
 
 export const DARK_AGE_RULE = "🌑 Âge sombre : une fois par ère (4 ères), à un moment aléatoire selon l'ère la plus avancée du monde, un Âge sombre touche toutes les civilisations pendant 10 tours. Il ne commence jamais avant le tour 12. Pendant cette période, la croissance de toutes les villes est divisée par 2. Pendant l'Ère 1, les hordes de l'Âge sombre s'ajoutent aux Barbares déjà nombreux ; à partir de l'Ère 2, un Âge sombre ne fait plus revenir les Barbares. L'indicateur 🌑 affiche les tours restants. À la fin, tout revient à la normale.";
 
-export type RuleTab = "victory" | "cities" | "army" | "tech" | "trade" | "wonders" | "barbarians" | "atlantis" | "scores";
+export type RuleTab = "victory" | "cities" | "army" | "tech" | "trade" | "wonders" | "barbarians" | "atlantis" | "scores" | "codex";
 export const RULE_TABS: [RuleTab, string][] = [
   ["victory", "🏆 Conditions de victoire"],
   ["cities", "🏛 Villes, Citoyens & Hygiène"],
@@ -3839,9 +3798,8 @@ export function cityMeetsBuildingCondition(city: City, b: BldgDef, tiles: Tile[]
 
 export function buildingRequirementIssue(city: City, b: BldgDef, tiles: Tile[], civ: CivState): string | null {
   if (!cityMeetsBuildingCondition(city, b, tiles)) return buildingCondition(b);
-  if (b.id === "scriptorium") {
-    if (!city.buildings.includes("library") && !city.buildings.includes("school")) return "Prérequis : École ou Bibliothèque";
-  } else if (b.requiresBldg && !city.buildings.includes(b.requiresBldg)) return "Prérequis : " + BUILDINGS[b.requiresBldg].name;
+  const reqId = b.reqBuilding ?? b.requiresBldg;
+  if (reqId && BUILDINGS[reqId] && !city.buildings.includes(reqId)) return "Prérequis : " + BUILDINGS[reqId].name;
   if (b.v11 && (b.era ?? 1) > getCivEra(civ)) return "Ère " + b.era + " requise";
   return null;
 }
@@ -5578,6 +5536,7 @@ export function decodeSave(text: string): SaveData {
   migrateDiplomacy(game);
   migrateV1216(game);
   if (game.difficulty !== "easy" && game.difficulty !== "hard" && game.difficulty !== "emperor") game.difficulty = "normal";
+  migrateV1218(game, BUILDINGS);
   normalizeNaturalWonderCitizens(game);
   for (const c of game.cities) {
     if (c.prod?.kind === "project" && !CITY_PROJECTS[c.prod.id]) c.prod = null;
@@ -6359,7 +6318,12 @@ export function runEndTurn(prev: GameState): GameState {
       const fiscalBuilding = Object.values(BUILDINGS).find((x) => !x.wonder && (!x.civ || x.civ === cid) && (!x.tech || ai.techs.includes(x.tech))
         && (!x.coastal || isCityCoastal(c, g.tiles)) && !buildingRequirementIssue(c, x, g.tiles, ai) && !c.buildings.includes(x.id) && (x.gold ?? 0) > buildingUpkeep(x));
       const needsGarrison = !c.isCapital && !hasFortifiedGarrison(g, c) && !g.units.some((u) => u.owner === cid && u.q === c.q && u.r === c.r && isMilitary(u));
-      const aiBestUnit = () => cid === "vandals" ? "vandal_raider" : ai.techs.includes("iron") ? aiDef.uniqueUnit : ai.techs.includes("bronze") ? "spearman" : "warrior";
+      const aiBestUnit = () => {
+          const cands = Object.values(UNITS).filter((u) => u.atk > 0 && !u.naval && (!u.civ || u.civ === cid) && u.id !== "barb_warrior" && u.id !== "barb_warlord" && u.id !== "steppe_raider" && (!u.tech || ai.techs.includes(u.tech)) && !isUnitObsoleteForCiv(u.id, ai.techs));
+          if (cands.length === 0) return "warrior";
+          cands.sort((a, b) => (b.atk * 2 + b.def + (b.civ === cid ? 3 : 0)) - (a.atk * 2 + a.def + (a.civ === cid ? 3 : 0)));
+          return cands[0].id;
+        };
       if (needsGarrison && cityLoyalty(c) <= 70) {
         const uid = aiBestUnit();
         c.prod = { kind: "unit", id: uid, progress: 0, cost: aiUnitCost(uid) };
@@ -6386,7 +6350,7 @@ export function runEndTurn(prev: GameState): GameState {
       } else if (wonder && (g.turn % 3 === 0)) {
         c.prod = { kind: "bldg", id: wonder.id, progress: 0, cost: effectiveProdCost("bldg", wonder.id, ai, c) };
       } else if (canRecruit) {
-        const uid = ai.gold >= 40 && up.total + 1 < income * 0.6 ? aiBestUnit() : "warrior";
+        const uid = aiBestUnit();
         c.prod = { kind: "unit", id: uid, progress: 0, cost: aiUnitCost(uid) };
       } else {
         const options = Object.values(BUILDINGS).filter((x) => !x.wonder && (!x.civ || x.civ === cid) && (!x.tech || ai.techs.includes(x.tech)) && !buildingRequirementIssue(c, x, g.tiles, ai) && !c.buildings.includes(x.id));

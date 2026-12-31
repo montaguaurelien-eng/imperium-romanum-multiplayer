@@ -72,12 +72,17 @@ export const CityProductionPanel: React.FC<Props> = ({
     }))
     .filter((x) => !!x.def);
 
-  // All units for this civ
+  // All units for this civ (hide standard units replaced by an unlocked civ unique unit)
+  const replacedIds = new Set(
+    Object.values(UNITS)
+      .filter((u) => u.civ === pId && u.replaces && (!u.tech || pCiv.techs.includes(u.tech)))
+      .map((u) => u.replaces as string)
+  );
   const allUnits = Object.values(UNITS).filter(
-    (u) => (!u.civ || u.civ === pId) && !(u as any).barb && u.id !== "barb_warlord" && u.id !== "steppe_raider" && u.id !== "vandal_raider" && u.id !== "great_person"
+    (u) => (!u.civ || u.civ === pId) && !(u as any).barb && u.id !== "barb_warrior" && u.id !== "barb_warlord" && u.id !== "steppe_raider" && u.id !== "great_person" && !replacedIds.has(u.id)
   );
   const availUnits = allUnits.filter(
-    (u) => (!u.tech || pCiv.techs.includes(u.tech)) && (!u.naval || coastal) && !(u as any).obsoleteBy?.some((ot: string) => pCiv.techs.includes(ot))
+    (u) => (!u.tech || pCiv.techs.includes(u.tech)) && (!u.naval || coastal) && !(u.obsoleteBy?.some((ot) => pCiv.techs.includes(ot)))
   );
   const lockedUnits = allUnits.filter((u) => !availUnits.includes(u));
 

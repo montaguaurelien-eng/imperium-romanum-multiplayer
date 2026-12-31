@@ -338,6 +338,7 @@ import {
 } from "./engine";
 import { DiplomacyPanel } from "./DiplomacyPanel";
 import { CityProductionPanel } from "./CityProductionPanel";
+import CodexPanel from "./CodexPanel";
 import { loadSavedLang, saveLang, t, tCiv, tTerrain, tRes, tImp, tUnit, tUnitSpecial, tBldg, tBldgDesc, tProject, tTech, tTechDesc, tSpec, tEra, tGreatPerson, tFounding, tCatastrophe, tMapTypeLabel, tMapTypeDesc, tMapPresetName, tUnitTitle, tEventFamily, tRuleTabLabel, tRuleParagraphs, tText, type Lang } from "./i18n";
 import {
   MultiplayerClient,
@@ -722,7 +723,7 @@ export default function ImperiumRomanum() {
   const [mayorDraft, setMayorDraft] = useState<string[]>([]);
   const setupCiv = setup.civ;
   const [introStep, setIntroStep] = useState<number>(0);
-  const [ruleTab, setRuleTab] = useState<"victory" | "cities" | "army" | "tech" | "trade" | "wonders" | "barbarians" | "atlantis" | "scores">("victory");
+  const [ruleTab, setRuleTab] = useState<RuleTab>("victory");
   const [game, setGame] = useState<GameState | null>(null);
   if (game?.w && game?.h && (game.w !== MAP_W || game.h !== MAP_H)) setMapDimensions(game.w, game.h);
   const [selUnitId, setSelUnitId] = useState<string | null>(null);
@@ -2749,7 +2750,7 @@ export default function ImperiumRomanum() {
           <div style={{ marginBottom: 14, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div style={{ minWidth: 0 }}>
               <div data-testid="version-badge" style={{ fontSize: 12, color: theme.text.secondary, letterSpacing: 1.1, textTransform: "uppercase" }}>
-                {lang === "en" ? "753 BC · Ancient 4X · v12.17" : "753 av. J.-C. · 4X Antique · v12.17"}
+                {lang === "en" ? "753 BC · Ancient 4X · v12.18" : "753 av. J.-C. · 4X Antique · v12.18"}
               </div>
               <h1 style={{ margin: "4px 0 0", fontSize: 26, fontWeight: 700 }}>Imperium Romanum</h1>
             </div>
@@ -4919,6 +4920,7 @@ export default function ImperiumRomanum() {
                 <div role="tabpanel">
                   <h3 style={{ margin: "0 0 8px", fontSize: 16 }}>{tRuleTabLabel(lang, ruleTab, RULE_TABS.find(([id]) => id === ruleTab)?.[1] ?? "")}</h3>
                   {tRuleParagraphs(lang, ruleTab, ruleParagraphs(ruleTab)).map((p, i) => <p key={i} style={{ margin: "0 0 9px" }}>{p}</p>)}
+                  {ruleTab === "codex" && <CodexPanel lang={lang} playerCiv={game.playerCiv} accentColor={pDef.color} />}
                   {ruleTab === "victory" && (
                     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                       {victoryProgress(game).map((v) => (

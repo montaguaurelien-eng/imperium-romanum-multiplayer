@@ -438,11 +438,11 @@ const UNIT_EN: Record<string, [string, string]> = {
 };
 
 export function tUnit(lang: Lang, id: string): string {
-  return lang === "en" ? (UNIT_EN[id]?.[0] ?? UNITS[id]?.name ?? id) : (UNITS[id]?.name ?? id);
+  return lang === "en" ? (UNITS[id]?.nameEn ?? UNIT_EN[id]?.[0] ?? UNITS[id]?.name ?? id) : (UNITS[id]?.name ?? id);
 }
 
 export function tUnitSpecial(lang: Lang, id: string): string {
-  return lang === "en" ? (UNIT_EN[id]?.[1] ?? UNITS[id]?.special ?? "") : (UNITS[id]?.special ?? "");
+  return lang === "en" ? (UNITS[id]?.specialEn ?? UNIT_EN[id]?.[1] ?? UNITS[id]?.special ?? "") : (UNITS[id]?.special ?? "");
 }
 
 const BLDG_EN: Record<string, [string, string]> = {
@@ -480,11 +480,11 @@ const BLDG_EN: Record<string, [string, string]> = {
 };
 
 export function tBldg(lang: Lang, id: string): string {
-  return lang === "en" ? (BLDG_EN[id]?.[0] ?? BUILDINGS[id]?.name ?? id) : (BUILDINGS[id]?.name ?? id);
+  return lang === "en" ? (BUILDINGS[id]?.nameEn ?? BLDG_EN[id]?.[0] ?? BUILDINGS[id]?.name ?? id) : (BUILDINGS[id]?.name ?? id);
 }
 
 export function tBldgDesc(lang: Lang, id: string): string {
-  return lang === "en" ? (BLDG_EN[id]?.[1] ?? BUILDINGS[id]?.desc ?? "") : (BUILDINGS[id]?.desc ?? "");
+  return lang === "en" ? (BUILDINGS[id]?.descEn ?? BLDG_EN[id]?.[1] ?? BUILDINGS[id]?.desc ?? "") : (BUILDINGS[id]?.desc ?? "");
 }
 
 const PROJ_EN: Record<string, string> = {
@@ -897,6 +897,7 @@ export function tRuleTabLabel(lang: Lang, id: string, frLabel: string): string {
   if (lang !== "en") return frLabel;
   const map: Record<string, string> = {
     victory: "🏆 Victories",
+  codex: "📚 Encyclopedia",
     cities: "🏛 Cities & Hygiene",
     army: "⚔ Army & XP",
     tech: "🔬 Technologies",
