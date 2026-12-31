@@ -341,7 +341,7 @@ import {
 import { DiplomacyPanel } from "./DiplomacyPanel";
 import { CityProductionPanel } from "./CityProductionPanel";
 import CodexPanel from "./CodexPanel";
-import { loadSavedLang, saveLang, t, tCiv, tTerrain, tRes, tImp, tUnit, tUnitSpecial, tBldg, tBldgDesc, tProject, tTech, tTechDesc, tSpec, tEra, tGreatPerson, tFounding, tCatastrophe, tMapTypeLabel, tMapTypeDesc, tMapPresetName, tUnitTitle, tEventFamily, tRuleTabLabel, tRuleParagraphs, tText, type Lang } from "./i18n";
+import { loadSavedLang, saveLang, t, tCiv, tTerrain, tRes, tImp, tUnit, tUnitSpecial, tBldg, tBldgDesc, tProject, tTech, tTechDesc, tSpec, tEra, tGreatPerson, tFounding, tFounderEffect, tCatastrophe, tMapTypeLabel, tMapTypeDesc, tMapPresetName, tUnitTitle, tEventFamily, tRuleTabLabel, tRuleParagraphs, tText, type Lang } from "./i18n";
 import {
   MultiplayerClient,
   getSavedToken,
@@ -3520,7 +3520,7 @@ export default function ImperiumRomanum() {
                   {revealed.answers.map((a, i) => (
                     <div key={i} style={{ background: theme.bg.elevated, borderRadius: theme.radius.md, padding: 11 }}>
                       <div style={{ fontSize: 12, color: theme.text.secondary, fontStyle: "italic", marginBottom: 4 }}>« {f.q[i].a[a].text} »</div>
-                      <strong style={{ fontSize: 14 }}>✦ {founderBonusText(f.q[i].a[a])}</strong>
+                      <strong style={{ fontSize: 14 }}>✦ {(lang === "en" ? (Object.keys(f.q[i].a[a].effects) as FounderEffect[]).map((k) => tFounderEffect(lang, k, f.q[i].a[a].effects[k] ?? 0)).join(" · ") : founderBonusText(f.q[i].a[a]))}</strong>
                     </div>
                   ))}
                 </div>
@@ -4902,7 +4902,7 @@ export default function ImperiumRomanum() {
                 <strong>Bonus acquis lors de la fondation</strong>
                 {pCiv.founder.answers.map((a, i) => (
                   <div key={i} style={{ padding: 10, borderRadius: theme.radius.md, background: theme.bg.subtle }}>
-                    <strong>✦ {founderBonusText(FOUNDING[game.playerCiv].q[i].a[a])}</strong>
+                    <strong>✦ {(lang === "en" ? (Object.keys(FOUNDING[game.playerCiv].q[i].a[a].effects) as FounderEffect[]).map((k) => tFounderEffect(lang, k, FOUNDING[game.playerCiv].q[i].a[a].effects[k] ?? 0)).join(" · ") : founderBonusText(FOUNDING[game.playerCiv].q[i].a[a]))}</strong>
                     <div style={{ fontSize: 12, color: theme.text.secondary, marginTop: 3, fontStyle: "italic" }}>« {FOUNDING[game.playerCiv].q[i].a[a].text} »</div>
                   </div>
                 ))}
