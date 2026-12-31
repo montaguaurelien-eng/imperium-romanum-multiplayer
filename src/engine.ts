@@ -3706,9 +3706,12 @@ export const RULE_TABS: [RuleTab, string][] = [
   ["barbarians", "🏴 Barbares & Royaume Vandale"],
   ["atlantis", "🏝 L'Atlantide"],
   ["scores", "🏆 Scores"],
+  ["codex", "📚 Codex"],
 ];
 export function ruleParagraphs(tab: RuleTab): string[] {
   switch (tab) {
+    case "codex":
+      return [];
     case "victory":
       return ["Les cinq conditions sont vérifiées à la fin de chaque tour. La première que vous remplissez vous donne la victoire. Vous perdez si vous n'avez plus aucune ville ni aucun Colon.", DARK_AGE_RULE, INVASION_RULE];
     case "cities":

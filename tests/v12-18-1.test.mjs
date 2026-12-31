@@ -281,6 +281,8 @@ test("v12.18.1: land ruins are halved on every map and size; saved ruins are pre
 });
 
 test("v12.18.1: version", () => {
+  assert.ok(E.RULE_TABS.some(([id]) => id === "codex"));
+  assert.deepEqual(E.ruleParagraphs("codex"), []);
   const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   assert.equal(pkg.version, "12.18.1");
   assert.ok(fs.readFileSync(new URL("../src/ImperiumRomanum.tsx", import.meta.url), "utf8").includes("v12.18.1"));
