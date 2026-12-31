@@ -1,4 +1,6 @@
 import {
+  ensureViableStarts,
+  isContestedMap,
   scaledCount,
   CIV_IDS,
   CIVS,
@@ -360,7 +362,7 @@ function pois(tiles: Tile[], starts: Record<CivId, [number, number]>, atl: Set<n
   place(tiles.filter((t) => TERRAINS[t.terrain].water && (t.terrain === "coast" || (t.q + t.r) % 3 === 0) && far(t.q, t.r, 4) && distAtl(t.q, t.r) >= 3), scaledCount(22, 4), "wreck");
   const land = (t: Tile) => passableLand(t, atl);
   const camps: Tile[] = [];
-  const campFree = (t: Tile, spacing: number) => land(t) && !t.poi && far(t.q, t.r, 5) && camps.every((c) => hexDist(c.q, c.r, t.q, t.r) >= spacing);
+  const campFree = (t: Tile, spacing: number, startDist = 5) => land(t) && !t.poi && far(t.q, t.r, startDist) && camps.every((c) => hexDist(c.q, c.r, t.q, t.r) >= spacing);
   const addCamp = (t: Tile) => { t.poi = "barb_camp"; camps.push(t); };
   for (const cid of active) {
     const [sq, sr] = starts[cid];
@@ -416,7 +418,15 @@ function pois(tiles: Tile[], starts: Record<CivId, [number, number]>, atl: Set<n
   };
   spread(Math.max(0, scaledCount(39, 6) - camps.length), "barb_camp", (t) => campFree(t, 3));
   if (camps.length < scaledCount(39, 6)) spread(scaledCount(39, 6) - camps.length, "barb_camp", (t) => campFree(t, 1));
-  spread(Math.round(scaledCount(82, 12) / 2), "ruin", (t) => land(t) && !t.poi && far(t.q, t.r, 3));
+  const ruinsWanted = Math.round(scaledCount(82, 12) / 2);
+  spread(ruinsWanted, "ruin", (t) => land(t) && !t.poi && far(t.q, t.r, 3));
+  if (isContestedMap(active.length, MAP_W <= 40 ? "tiny" : MAP_W < 80 ? "small" : "normal")) {
+    // Si l'espace manque, réduire progressivement le rayon d'exclusion hors du premier anneau.
+    const floor = Math.min(active.length, scaledCount(39, 6));
+    for (const d of [4, 3, 2]) if (camps.length < floor) spread(floor - camps.length, "barb_camp", (t) => campFree(t, 2, d));
+    const ruins = tiles.filter((t) => t.poi === "ruin" && !atl.has(idx(t.q, t.r))).length;
+    if (ruins < ruinsWanted) spread(ruinsWanted - ruins, "ruin", (t) => land(t) && !t.poi && far(t.q, t.r, 2));
+  }
 }
 
 function polishStarts(tiles: Tile[], starts: Record<CivId, [number, number]>, active: CivId[]): void {
@@ -441,8 +451,8 @@ function assignStarts(points: Pt[], rng: () => number, active: CivId[]): Record<
   }
   const starts = Object.fromEntries(CIV_IDS.map((c) => [c, CIVS[c].start])) as Record<CivId, [number, number]>;
   for (let i = 0; i < civs.length; i++) {
-    const pt = points[i % points.length];
-    starts[civs[i]] = [pt[0], pt[1]];
+    const pt = points[i];
+    if (pt) starts[civs[i]] = [pt[0], pt[1]];
   }
   starts.vandals = CIVS.vandals.start;
   return starts;
@@ -476,11 +486,8 @@ function pickSpaced(cands: { q: number; r: number; score: number; group: number 
     if (chosen.length >= count) break;
     tryPick(false, Math.max(3, dist));
   }
-  while (chosen.length < count && pool.length) {
-    const c = pool.find((p) => !chosen.some((o) => o.q === p.q && o.r === p.r));
-    if (!c) break;
-    chosen.push(c);
-  }
+  // Partage des îles autorisé, sans jamais placer un départ dans le premier anneau d'un autre.
+  tryPick(false, 2);
   return chosen.slice(0, count).map((c) => [c.q, c.r] as Pt);
 }
 
@@ -746,7 +753,8 @@ export function generateWorldMap(kind: WorldMapKind, inputSeed?: number, activeC
 
   const active: CivId[] = activeCivs && activeCivs.length >= 2 ? [...activeCivs] : CIV_IDS.slice(0, 6);
   const points = chooseStarts(kind, tiles, atl, rng, active.length);
-  const starts = assignStarts(points, rng, active);
+  let starts = assignStarts(points, rng, active);
+  starts = ensureViableStarts(tiles, starts, active, atlantisTiles);
   polishStarts(tiles, starts, active);
   resources(tiles, rng);
   pois(tiles, starts, atl, rng, active);

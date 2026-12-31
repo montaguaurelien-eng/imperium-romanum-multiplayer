@@ -55,10 +55,10 @@ test("v12.20: Mediterranean historical starts for all 10 civs are on land and di
   assert.equal(g.civs.vandals.alive, false, "Vandals not counted as active playable civ");
 });
 
-test("v12.20: civ count 2..10 works across all map types and sizes with size caps", () => {
-  assert.deepEqual(E.MAX_CIVS_BY_SIZE, { tiny: 6, small: 8, normal: 10 });
-  assert.equal(E.clampCivCount(10, "tiny"), 6);
-  assert.equal(E.clampCivCount(10, "small"), 8);
+test("v12.20: civ count 2..10 works across all map types and sizes", () => {
+  assert.deepEqual(E.MAX_CIVS_BY_SIZE, { tiny: 10, small: 10, normal: 10 });
+  assert.equal(E.clampCivCount(10, "tiny"), 10);
+  assert.equal(E.clampCivCount(11, "small"), 10);
   assert.equal(E.clampCivCount(10, "normal"), 10);
   assert.equal(E.clampCivCount(1, "normal"), 2);
 
@@ -124,9 +124,9 @@ test("v12.20: multiplayer init preserves all human civs and fills up to civCount
   assert.ok(game.activeCivs.includes("scythia"));
 });
 
-test("v12.20: version 12.20.0 and UI badge v12.20 + civ-count selectors", () => {
+test("v12.20: version 12.20.1 and UI badge v12.20 + civ-count selectors", () => {
   const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  assert.equal(pkg.version, "12.20.0");
+  assert.equal(pkg.version, "12.20.1");
   const ui = fs.readFileSync(new URL("../src/ImperiumRomanum.tsx", import.meta.url), "utf8");
   assert.ok(ui.includes("v12.20"));
   assert.ok(ui.includes('data-testid="civ-count-selector"'));

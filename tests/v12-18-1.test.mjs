@@ -246,7 +246,8 @@ test("v12.18.1: fewer early barbarians, one late era-1 Dark Age lasting until er
     assert.equal(g.darkAge.triggered.filter((e) => e === 1).length, 1);
     assert.ok(barbarians(g).every((u) => u.type === "barb_warrior"));
   }
-  g.civs.gaul.techs = era1.slice(0, 12);
+  // Donner la transition à toutes les civilisations vivantes, car la Gaule peut être éliminée pendant la partie.
+  for (const cid of g.activeCivs) if (g.civs[cid].alive) g.civs[cid].techs = [...era1];
   g = E.runEndTurn(g);
   assert.equal(E.isDarkAge(g), false);
   assert.equal(barbarians(g).filter((u) => !u.rebelFrom).length, 0);
@@ -285,6 +286,6 @@ test("v12.18.1: version", () => {
   assert.ok(E.RULE_TABS.some(([id]) => id === "codex"));
   assert.deepEqual(E.ruleParagraphs("codex"), []);
   const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  assert.equal(pkg.version, "12.20.0");
+  assert.equal(pkg.version, "12.20.1");
   assert.ok(fs.readFileSync(new URL("../src/ImperiumRomanum.tsx", import.meta.url), "utf8").includes("v12.20"));
 });

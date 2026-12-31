@@ -1,4 +1,6 @@
 import {
+  ensureViableStarts,
+  isContestedMap,
   scaledCount,
   CIV_IDS,
   CIVS,
@@ -982,8 +984,10 @@ export function generateHandcraftedMap(presetId?: string, inputSeed?: number, ac
     [shuffledCivs[i], shuffledCivs[j]] = [shuffledCivs[j], shuffledCivs[i]];
   }
   const starts = Object.fromEntries(CIV_IDS.map((c) => [c, CIVS[c].start])) as Record<CivId, [number, number]>;
-  for (let i = 0; i < shuffledCivs.length; i++) starts[shuffledCivs[i]] = chosenPts[i % chosenPts.length];
+  for (let i = 0; i < shuffledCivs.length; i++) if (chosenPts[i]) starts[shuffledCivs[i]] = chosenPts[i];
   starts.vandals = CIVS.vandals.start;
+  const repaired = ensureViableStarts(tiles, starts, active, atlantisTiles);
+  for (const cid of active) starts[cid] = repaired[cid];
 
   // Polish starting tiles & immediate neighbors
   for (const cid of active) {
@@ -1071,7 +1075,24 @@ export function generateHandcraftedMap(presetId?: string, inputSeed?: number, ac
 
   // 82 mainland ruins + 3 Atlantis ruins = 85 total
   const ruinCands = tiles.filter((t) => land(t) && !t.poi && farFromSpawns(t.q, t.r, 3));
-  place(ruinCands, Math.round(scaledCount(82, 12) / 2), "ruin");
+  const ruinsWanted = Math.round(scaledCount(82, 12) / 2);
+  const ruinsBefore = tiles.filter((t) => t.poi === "ruin").length;
+  place(ruinCands, ruinsWanted, "ruin");
+  if (isContestedMap(active.length, MAP_W <= 40 ? "tiny" : MAP_W < 80 ? "small" : "normal")) {
+    const ruinsAdded = tiles.filter((t) => t.poi === "ruin").length - ruinsBefore;
+    if (ruinsAdded < ruinsWanted) {
+      const more = tiles.filter((t) => land(t) && !t.poi && farFromSpawns(t.q, t.r, 2));
+      place(more, ruinsWanted - ruinsAdded, "ruin");
+    }
+    for (const d of [4, 3, 2]) {
+      if (camps.length >= active.length) break;
+      const more = tiles.filter((t) => land(t) && !t.poi && farFromSpawns(t.q, t.r, d) && camps.every((c) => hexDist(c.q, c.r, t.q, t.r) >= 2));
+      while (camps.length < active.length && more.length) {
+        const t = more.splice(Math.floor(rng() * more.length), 1)[0];
+        if (camps.every((c) => hexDist(c.q, c.r, t.q, t.r) >= 2)) addCamp(t);
+      }
+    }
+  }
 
   return { presetId: preset.id, nameFr: preset.nameFr, nameEn: preset.nameEn, tiles, atlantisTiles, starts, seed };
 }

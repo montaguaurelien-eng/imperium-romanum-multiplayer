@@ -647,7 +647,24 @@ export const TECH_MAP: Record<string, TechDef> = Object.fromEntries(TECHS.map((t
 export const CIV_IDS: CivId[] = ["rome", "carthage", "gaul", "greece", "egypt", "persia", "macedon", "babylon", "iberia", "scythia"];
 export const MIN_CIV_COUNT = 2;
 export const MAX_CIV_COUNT = CIV_IDS.length;
-export const MAX_CIVS_BY_SIZE: Record<MapSize, number> = { tiny: 6, small: 8, normal: 10 };
+export const MAX_CIVS_BY_SIZE: Record<MapSize, number> = { tiny: 10, small: 10, normal: 10 };
+// Indicatif seulement : 2 à 10 civilisations sont possibles sur toutes les tailles.
+export const CONTESTED_CIVS_BY_SIZE: Record<MapSize, number> = { tiny: 6, small: 8, normal: 10 };
+export function isContestedMap(count: number | undefined, mapSize: MapSize | undefined = "normal"): boolean {
+  return (count ?? 6) > (CONTESTED_CIVS_BY_SIZE[mapSize ?? "normal"] ?? 10);
+}
+/** Réduction légère des barbares sur les cartes disputées. */
+export function crowdedBarbFactor(count: number | undefined, mapSize: MapSize | undefined): number {
+  const n = count ?? 6;
+  if (!isContestedMap(n, mapSize)) return 1;
+  return mapSize === "tiny" && n >= 9 ? 0.8 : 0.9;
+}
+function gameBarbCap(g: GameState, base: number, min: number): number {
+  const cap = scaledCount(base, min);
+  if (worldEra(g) >= 2 || isInvasion(g)) return cap;
+  const f = crowdedBarbFactor(g.activeCivs?.length ?? g.civCount, g.mapSize);
+  return f === 1 ? cap : Math.max(2, Math.round(cap * f));
+}
 export function clampCivCount(count: number | undefined, mapSize: MapSize = "normal", minRequired = MIN_CIV_COUNT): number {
   const maxForSize = Math.max(minRequired, MAX_CIVS_BY_SIZE[mapSize] ?? MAX_CIV_COUNT);
   const raw = Number.isFinite(count) ? Math.round(count as number) : 6;
@@ -2834,6 +2851,19 @@ export function placeNaturalWonders(g: GameState): void {
         break;
       }
     }
+    if ((chosenId === undefined || chosenTile === undefined) && g.turn <= 1 && g.cities.length === 0 && isContestedMap(g.activeCivs?.length, g.mapSize)) {
+      // Carte disputée : réduire le rayon d'exclusion des merveilles naturelles, sans jamais toucher au départ.
+      const allLand = components.flat();
+      const id = mediterranean ? ids.find((x) => !used.has(x) && !!NATURAL_WONDERS[x].south === (gi === 1)) : ids.find((x) => !used.has(x));
+      for (const d of [3, 2]) {
+        const candidates = allLand.filter((i) => valid(i, d) && placed.every((p) => hexDist(p.q, p.r, g.tiles[i].q, g.tiles[i].r) >= 2));
+        if (id && candidates.length) {
+          chosenId = id;
+          chosenTile = candidates[Math.floor(rng() * candidates.length)];
+          break;
+        }
+      }
+    }
     if (chosenId === undefined || chosenTile === undefined) continue;
     const t = g.tiles[chosenTile];
     t.naturalWonder = chosenId;
@@ -3046,6 +3076,46 @@ export function refreshNaturalWonderState(prev: GameState): GameState {
   return g;
 }
 
+export function ensureViableStarts(tiles: Tile[], starts: Record<CivId, [number, number]>, active: CivId[], atlantisTiles: [number, number][]): Record<CivId, [number, number]> {
+  const atl = new Set(atlantisTiles.map(([q, r]) => r * MAP_W + q));
+  const passable = (q: number, r: number): boolean => {
+    if (!inBounds(q, r)) return false;
+    const t = tiles[idx(q, r)];
+    return !!t && !atl.has(idx(q, r)) && !t.atlantis && !t.naturalWonder && t.poi !== "atlantis" && !TERRAINS[t.terrain].water && !TERRAINS[t.terrain].impassable;
+  };
+  const viable = (p: [number, number] | undefined): p is [number, number] =>
+    !!p && passable(p[0], p[1]) && neighbors(p[0], p[1]).some(([q, r]) => passable(q, r));
+  const out = { ...starts };
+  const fixed: [number, number][] = [];
+  const separated = (p: [number, number], d: number) => fixed.every((o) => hexDist(o[0], o[1], p[0], p[1]) >= d);
+  const pending: CivId[] = [];
+  // Conserver tous les départs déjà valides : la concurrence rapprochée entre civilisations est voulue.
+  for (const cid of active) {
+    const p = starts[cid];
+    if (viable(p) && separated(p, MIN_CITY_DISTANCE)) fixed.push([p[0], p[1]]);
+    else pending.push(cid);
+  }
+  for (const cid of pending) {
+    const origin: [number, number] = starts[cid] && inBounds(starts[cid][0], starts[cid][1]) ? starts[cid] : [Math.floor(MAP_W / 2), Math.floor(MAP_H / 2)];
+    let best: Tile | null = null;
+    for (const d of [MIN_CITY_DISTANCE, 2]) {
+      let bestScore = Infinity;
+      for (const t of tiles) {
+        const p: [number, number] = [t.q, t.r];
+        if (!viable(p) || !separated(p, d)) continue;
+        const score = hexDist(origin[0], origin[1], t.q, t.r);
+        if (score < bestScore) { bestScore = score; best = t; }
+      }
+      if (best) break;
+    }
+    if (!best) throw new Error("Aucun départ terrestre valide disponible sur cette carte.");
+    delete best.poi;
+    out[cid] = [best.q, best.r];
+    fixed.push([best.q, best.r]);
+  }
+  return out;
+}
+
 export function initGame(playerCiv: CivId, playerLeader: string, founder?: FounderProfile, options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string; speed?: GameSpeed; mapSize?: MapSize; difficulty?: Difficulty; civCount?: number; requiredCivs?: CivId[] }): GameState {
   uidCounter = 1;
   const mapSize = applyMapSize(options?.mapSize);
@@ -3116,10 +3186,45 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
       ...(cid === playerCiv && founder ? { founder } : {}),
     };
   }
+  starts = ensureViableStarts(tiles, starts, activeCivs, atlantisTiles);
+  {
+    const crowded = isContestedMap(activeCivs.length, mapSize);
+    const atlInit = new Set(atlantisTiles.map(([q, r]) => r * MAP_W + q));
+    const minStartDist = (t: Tile) => Math.min(...activeCivs.map((c) => hexDist(t.q, t.r, starts[c][0], starts[c][1])));
+    // Libérer seulement les départs occupés par un point d'intérêt et le premier anneau des campements.
+    for (const t of tiles) {
+      if (atlInit.has(idx(t.q, t.r)) || !t.poi || t.poi === "atlantis") continue;
+      const d = minStartDist(t);
+      if (d !== 0 && !(t.poi === "barb_camp" && d <= 1)) continue;
+      const kind = t.poi;
+      delete t.poi;
+      const radii = crowded ? (kind === "barb_camp" ? [3, 2] : [2]) : (kind === "barb_camp" ? [5, 3, 2] : [3, 2]);
+      for (const minD of radii) {
+        const moved = tiles
+          .filter((o) => !o.poi && !o.naturalWonder && !atlInit.has(idx(o.q, o.r)) && !TERRAINS[o.terrain].impassable
+            && (kind === "wreck" ? TERRAINS[o.terrain].water : !TERRAINS[o.terrain].water) && minStartDist(o) >= minD)
+          .sort((a, b) => hexDist(a.q, a.r, t.q, t.r) - hexDist(b.q, b.r, t.q, t.r))[0];
+        if (moved) { moved.poi = kind; break; }
+      }
+    }
+    const factor = crowdedBarbFactor(activeCivs.length, mapSize);
+    if (factor < 1) {
+      const camps = tiles.filter((t) => t.poi === "barb_camp" && !atlInit.has(idx(t.q, t.r)));
+      const target = camps.length ? Math.max(1, Math.round(camps.length * factor)) : 0;
+      const keep = new Set<Tile>();
+      for (let k = 0; k < target; k++) keep.add(camps[Math.floor(k * camps.length / target)]);
+      for (const c of camps) if (!keep.has(c)) delete c.poi;
+    }
+  }
   const units: Unit[] = [];
   for (const cid of activeCivs) {
     const [sq, sr] = starts[cid] ?? CIVS[cid].start;
-    const nb = neighbors(sq, sr).find(([nq, nr]) => !TERRAINS[tiles[idx(nq, nr)].terrain].water && !TERRAINS[tiles[idx(nq, nr)].terrain].impassable) ?? [sq, sr];
+    const walkable = ([nq, nr]: [number, number]) => !TERRAINS[tiles[idx(nq, nr)].terrain].water && !TERRAINS[tiles[idx(nq, nr)].terrain].impassable;
+    const originalNb = neighbors(sq, sr).find(walkable) ?? [sq, sr];
+    const nbConflict = units.some((u) => u.q === originalNb[0] && u.r === originalNb[1]) || activeCivs.some((c) => c !== cid && starts[c][0] === originalNb[0] && starts[c][1] === originalNb[1]);
+    const nb = nbConflict
+      ? (neighbors(sq, sr).find(([nq, nr]) => walkable([nq, nr]) && !atlantisTiles.some(([a, b]) => a === nq && b === nr) && tiles[idx(nq, nr)].poi !== "barb_camp" && !units.some((u) => u.q === nq && u.r === nr) && !activeCivs.some((c) => starts[c][0] === nq && starts[c][1] === nr)) ?? [sq, sr])
+      : originalNb;
     units.push(createUnit("settler", cid, sq, sr, civs[cid]));
     units.push(createUnit("warrior", cid, nb[0], nb[1], civs[cid]));
   }
@@ -5669,7 +5774,7 @@ export function worldCityGrowth(g: GameState, city: City, food: number, civ?: Ci
 
 export function trimEarlyBarbarians(g: GameState): void {
   if (worldEra(g) !== 1 || isDarkAge(g) || isInvasion(g)) return;
-  const cap = scaledCount(EARLY_BARB_CAP, 3);
+  const cap = gameBarbCap(g, EARLY_BARB_CAP, 3);
   let excess = g.units.filter((u) => u.owner === "barbarian").length - cap;
   if (excess <= 0) return;
   const remove = new Set<string>();
@@ -5684,7 +5789,7 @@ export function spawnDarkAgeHorde(g: GameState, early = false): void {
   if (worldEra(g) >= 2) return;
   const cap = early ? EARLY_BARB_CAP : isDarkAge(g) ? ERA1_DARK_AGE_BARB_CAP : DARK_AGE_BARB_CAP;
   let count = g.units.filter((u) => u.owner === "barbarian").length;
-  if (count >= scaledCount(cap, early ? 3 : 4)) return;
+  if (count >= gameBarbCap(g, cap, early ? 3 : 4)) return;
   const occupied = new Set<number>(g.units.map((u) => idx(u.q, u.r)));
   const safe = (q: number, r: number): boolean => {
     if (!inBounds(q, r)) return false;
@@ -5697,7 +5802,7 @@ export function spawnDarkAgeHorde(g: GameState, early = false): void {
   const camps = g.tiles.filter((t) => t.poi === "barb_camp");
   let spawned = 0;
   const wave = Math.max(scaledCount(3, 1), mapAreaScale() < 0.5 ? 2 : 1);
-  while (spawned < wave && count < scaledCount(cap, early ? 3 : 4)) {
+  while (spawned < wave && count < gameBarbCap(g, cap, early ? 3 : 4)) {
     let spot: [number, number] | null = null;
     if (camps.length > 0) {
       const start = Math.floor(Math.random() * camps.length);
@@ -5740,7 +5845,7 @@ export function spawnDarkAgeInvasion(g: GameState): number {
   if (worldEra(g) >= 2) return 0;
   // Une vague modérée au-dessus de la présence barbare habituelle, adaptée à la taille de la carte.
   const current = g.units.filter((u) => u.owner === "barbarian").length;
-  const target = scaledCount(ERA1_DARK_AGE_BARB_CAP, 6);
+  const target = gameBarbCap(g, ERA1_DARK_AGE_BARB_CAP, 6);
   const darkAmount = Math.max(0, target - current);
   const occupied = new Set<number>(g.units.map((u) => idx(u.q, u.r)));
   const regions: Tile[][] = Array.from({ length: 40 }, () => []);
@@ -7208,7 +7313,7 @@ export function runEndTurn(prev: GameState): GameState {
   // 3b. Barbarian camps spawn & patrol/attack
   const barbUnits = g.units.filter((u) => u.owner === "barbarian");
   const earlyBarb = worldEra(g) < 2 && !darkTurn && !isInvasion(g);
-  const barbCap = scaledCount(isInvasion(g) ? INVASION_BARB_CAP : darkTurn ? ERA1_DARK_AGE_BARB_CAP : earlyBarb ? EARLY_BARB_CAP : NORMAL_BARB_CAP, earlyBarb ? 3 : 4);
+  const barbCap = gameBarbCap(g, isInvasion(g) ? INVASION_BARB_CAP : darkTurn ? ERA1_DARK_AGE_BARB_CAP : earlyBarb ? EARLY_BARB_CAP : NORMAL_BARB_CAP, earlyBarb ? 3 : 4);
   if (worldEra(g) < 2 && g.turn >= barbarianGrace(g) && (earlyBarb ? g.turn % barbSpawnInterval(g, 15) === 3 % barbSpawnInterval(g, 15) : g.turn % 15 === 3) && barbUnits.length < barbCap) {
     let campSpawns = 0;
     const camps = g.tiles.filter((t) => t.poi === "barb_camp");

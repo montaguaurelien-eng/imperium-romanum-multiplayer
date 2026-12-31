@@ -1,6 +1,6 @@
 {
   "name": "imperium-romanum-multiplayer",
-  "version": "12.20.0",
+  "version": "12.20.1",
   "private": true,
   "type": "module",
   "engines": {

@@ -43,6 +43,7 @@ import {
   CIV_IDS,
   ALL_CIVS,
   MAX_CIVS_BY_SIZE,
+  isContestedMap,
   clampCivCount,
   ERA_NAMES,
   idx,
@@ -729,7 +730,6 @@ export default function ImperiumRomanum() {
   const [civCountChoice, setCivCountChoice] = useState<number>(6);
   const setMapSizeChoice = useCallback((next: "normal" | "small" | "tiny") => {
     setMapSizeChoiceRaw(next);
-    setCivCountChoice((prev) => clampCivCount(prev, next));
   }, []);
   const [gameSpeedChoice, setGameSpeedChoice] = useState<"normal" | "fast">("normal");
   const [difficultyChoice, setDifficultyChoice] = useState<Difficulty>("normal");
@@ -2816,7 +2816,7 @@ export default function ImperiumRomanum() {
           <div style={{ marginBottom: 14, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div style={{ minWidth: 0 }}>
               <div data-testid="version-badge" style={{ fontSize: 12, color: theme.text.secondary, letterSpacing: 1.1, textTransform: "uppercase" }}>
-                {lang === "en" ? "753 BC · Ancient 4X · v12.20" : "753 av. J.-C. · 4X Antique · v12.20"}
+                {lang === "en" ? "753 BC · Ancient 4X · v12.20.1" : "753 av. J.-C. · 4X Antique · v12.20.1"}
               </div>
               <h1 style={{ margin: "4px 0 0", fontSize: 26, fontWeight: 700 }}>Imperium Romanum</h1>
             </div>
@@ -2997,6 +2997,7 @@ export default function ImperiumRomanum() {
                           );
                         })}
                       </div>
+                      {isContestedMap(clampCivCount(civCountChoice, mapSizeChoice, hsPlayers.length), mapSizeChoice) && <div data-testid="hotseat-civ-count-hint" style={{ marginTop: 7, fontSize: 12, fontWeight: 600, color: theme.text.secondary }}>{lang === "en" ? "⚔ Highly contested map" : "⚔ Carte très disputée"}</div>}
                     </div>
                     <div style={{ marginBottom: 10 }} data-testid="hotseat-speed">
                       <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>{lang === "en" ? "⏳ Game speed" : "⏳ Vitesse de partie"}</div>
@@ -3396,6 +3397,7 @@ export default function ImperiumRomanum() {
                     {mpRoom.civCount ?? 6} {lang === "en" ? "civilizations" : "civilisations"}
                   </div>
                 )}
+                {isContestedMap(clampCivCount(mpRoom.civCount ?? civCountChoice, mpRoom.mapSize ?? "normal", mpRoom.players.length), (mpRoom.mapSize ?? "normal")) && <div data-testid="lobby-civ-count-hint" style={{ marginTop: 7, fontSize: 12, fontWeight: 600, color: theme.text.secondary }}>{lang === "en" ? "⚔ Highly contested map" : "⚔ Carte très disputée"}</div>}
               </div>
 
               <div style={{ ...card }} data-testid="lobby-speed">
@@ -3578,8 +3580,8 @@ export default function ImperiumRomanum() {
                 </div>
                 <div style={{ fontSize: 11, color: theme.text.secondary, marginBottom: 6 }}>
                   {lang === "en"
-                    ? "Your civ + random rivals among 10 playable civs (Vandals separate). Max: 6 Tiny · 8 Small · 10 Normal."
-                    : "Votre civ + adversaires tirés au hasard parmi 10 civs (Vandales à part). Max : 6 Très petite · 8 Petite · 10 Normale."}
+                    ? "Your civ + random rivals among 10 playable civs (Vandals separate). Choose 2 to 10 on every map."
+                    : "Votre civ + adversaires tirés au hasard parmi 10 civs (Vandales à part). Choisissez de 2 à 10 sur toutes les cartes."}
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 5 }}>
                   {[2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => {
@@ -3594,6 +3596,7 @@ export default function ImperiumRomanum() {
                     );
                   })}
                 </div>
+                {isContestedMap(clampCivCount(civCountChoice, mapSizeChoice), mapSizeChoice) && <div data-testid="civ-count-hint" style={{ marginTop: 7, fontSize: 12, fontWeight: 600, color: theme.text.secondary }}>{lang === "en" ? "⚔ Highly contested map" : "⚔ Carte très disputée"}</div>}
               </div>
               <div style={{ ...card }} data-testid="solo-speed">
                 <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>{lang === "en" ? "⏳ Game speed" : "⏳ Vitesse de partie"}</div>
