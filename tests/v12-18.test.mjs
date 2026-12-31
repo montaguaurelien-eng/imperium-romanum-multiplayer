@@ -65,7 +65,7 @@ test("v12.18: warrior becomes obsolete in Era 2 and upgrades via Gold preserving
 
   let g = E.initGame("rome", "caesar", undefined, { mapSeed: 101, mapSize: "medium" });
   const civ = g.civs.rome;
-  civ.techs = [...new Set([...civ.techs, "bronze"])];
+  civ.techs = [...new Set([...civ.techs, ...E.TECHS.filter((t) => t.era === 1).map((t) => t.id).filter((t) => t !== "bronze").slice(0, 12), "bronze"])];
   civ.gold = 500;
   const w = g.units.find((u) => u.owner === "rome" && u.type === "warrior");
   assert.ok(w, "Rome starts with warrior");
@@ -96,7 +96,7 @@ test("v12.18: legacy save migration maps retired buildings cleanly", () => {
 
 test("v12.18: version bump and Codex UI present", () => {
   const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-  assert.equal(pkg.version, "12.18.0");
+  assert.ok(pkg.version >= "12.18.0");
   const ui = fs.readFileSync("src/ImperiumRomanum.tsx", "utf8");
   assert.ok(ui.includes("v12.18"), "UI badge shows v12.18");
   assert.ok(ui.includes("CodexPanel"), "CodexPanel wired in UI");

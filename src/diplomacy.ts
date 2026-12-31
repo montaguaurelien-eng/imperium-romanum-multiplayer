@@ -13,6 +13,7 @@ import {
   canResearch,
   cityYields,
   createUnit,
+  safeGiftUnit,
   getCivEra,
   hexDist,
   idx,
@@ -1130,7 +1131,7 @@ export function runAIChoiceEvents(g: GameState): void {
       addGrievance(g, cid, other, eff.grievance ?? "", eff.otherDiplo);
     }
     if (eff.unitGift) {
-      const ut = UNITS[eff.unitGift.type] ? eff.unitGift.type : "warrior";
+      const ut = safeGiftUnit(civ, eff.unitGift.type, g);
       g.units.push(createUnit(ut, cid, city.q, city.r, civ, city, g));
     }
     if (eff.freeBldg) {
@@ -1166,7 +1167,7 @@ export function applyEventSpecialEffects(
     city.prod.progress = Math.min(city.prod.cost, city.prod.progress + effect.wonderProd);
   }
   if (effect.unitGift) {
-    const ut = UNITS[effect.unitGift.type] ? effect.unitGift.type : "warrior";
+    const ut = safeGiftUnit(civ, effect.unitGift.type, g);
     for (let k = 0; k < effect.unitGift.count; k++) {
       const nb = neighbors(city.q, city.r).find(([nq, nr]) => !TERRAINS[g.tiles[idx(nq, nr)].terrain].water && !TERRAINS[g.tiles[idx(nq, nr)].terrain].impassable && !g.units.some((u) => u.q === nq && u.r === nr));
       const [uq, ur] = nb ?? [city.q, city.r];

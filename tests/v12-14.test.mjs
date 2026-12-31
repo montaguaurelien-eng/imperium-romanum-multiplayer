@@ -75,7 +75,8 @@ test("barbarians are present in era 1 and disperse when the first civ enters era
   assert.equal(E.worldEra(g), 1);
   for (let i = 0; i < 30; i++) g = E.runEndTurn(g);
   assert.equal(E.worldEra(g), 1);
-  assert.ok(g.units.filter((u) => u.owner === "barbarian").length >= 20, "era 1 pressure");
+  assert.ok(g.units.filter((u) => u.owner === "barbarian").length >= 8, "era 1 pressure");
+  assert.ok(g.units.filter((u) => u.owner === "barbarian").length <= E.EARLY_BARB_CAP, "era 1 early cap");
   const era2 = E.TECHS.filter((t) => t.era === 1).map((t) => t.id);
   assert.ok(era2.length >= 12);
   const leader = Object.keys(g.civs).find((c) => g.civs[c].alive && c !== "vandals");

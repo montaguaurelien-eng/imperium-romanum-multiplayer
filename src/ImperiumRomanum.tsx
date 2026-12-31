@@ -75,6 +75,8 @@ import {
   effectiveProdCost,
   unitStats,
   createUnit,
+  canCivBuildUnit,
+  turnSpan,
   RESEARCH_PACE,
   TECH_EXPECTED_SCI,
   researchRate,
@@ -2338,7 +2340,7 @@ export default function ImperiumRomanum() {
             };
             g.log.unshift(`⚔ Vous attaquez ${CIVS[targetOwner].name} — la guerre est déclarée !`);
           }
-          const aStat = unitStats(attacker, g).atk + (g.civs[g.playerCiv].leaderId === "brennus" ? 1 : 0);
+          const aStat = unitStats(attacker, g).atk + (attacker.owner === g.playerCiv && g.civs[g.playerCiv].leaderId === "brennus" ? 1 : 0);
           attacker.moves = 0;
 
           if (enemyUnit) {
@@ -2611,7 +2613,7 @@ export default function ImperiumRomanum() {
     if (kind === "project" && (!CITY_PROJECTS[id] || buyGold)) return;
     if (buyGold && kind === "bldg" && BUILDINGS[id]?.wonder) return;
     const civ = game.civs[game.playerCiv];
-    if (kind === "unit" && (id === "great_person" || id === "barb_warrior" || id === "barb_warlord" || id === "barb_raider")) return;
+    if (kind === "unit" && !canCivBuildUnit(civ, id, game)) return;
     if (kind === "unit" && id === "settler" && selCity.pop < 2) return;
     if (kind === "bldg") {
       const b = BUILDINGS[id];
@@ -2634,6 +2636,7 @@ export default function ImperiumRomanum() {
         log: [...prev.log],
       };
       const city = g.cities.find((c) => c.id === selCity.id)!;
+      if (kind === "unit" && !canCivBuildUnit(g.civs[g.playerCiv], id, g)) return prev;
       if (kind === "bldg" && BUILDINGS[id]?.wonder === "victory" && !canBuildVictoryWonder(g, g.playerCiv, id, city.id)) return prev;
       if (kind === "bldg" && (city.buildings.includes(id) || buildingRequirementIssue(city, BUILDINGS[id], g.tiles, g.civs[g.playerCiv]))) return prev;
       if (!buyGold) {
@@ -2750,7 +2753,7 @@ export default function ImperiumRomanum() {
           <div style={{ marginBottom: 14, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div style={{ minWidth: 0 }}>
               <div data-testid="version-badge" style={{ fontSize: 12, color: theme.text.secondary, letterSpacing: 1.1, textTransform: "uppercase" }}>
-                {lang === "en" ? "753 BC · Ancient 4X · v12.18" : "753 av. J.-C. · 4X Antique · v12.18"}
+                {lang === "en" ? "753 BC · Ancient 4X · v12.18.1" : "753 av. J.-C. · 4X Antique · v12.18.1"}
               </div>
               <h1 style={{ margin: "4px 0 0", fontSize: 26, fontWeight: 700 }}>Imperium Romanum</h1>
             </div>
@@ -3836,7 +3839,7 @@ export default function ImperiumRomanum() {
         {/* DARK AGE INDICATOR */}
         {isDarkAge(game) && (
           <div data-testid="dark-age-indicator" title="Âge sombre : croissance de toutes les villes divisée par 2" style={{ position: "absolute", top: 124, right: 10, zIndex: 13, pointerEvents: "none", padding: "4px 9px", borderRadius: 99, background: "#29243D", color: "#FFF", fontSize: 11, fontWeight: 700, whiteSpace: "nowrap", boxShadow: "0 1px 4px rgba(0,0,0,0.25)" }}>
-            🌑 {lang === "en" ? "Dark Age" : "Âge sombre"} ({game.darkAge!.remaining}t)
+            🌑 {lang === "en" ? "Dark Age" : "Âge sombre"} ({game.darkAge!.activeEra === 1 ? (lang === "en" ? "until Era 2" : "jusqu'à l'Ère 2") : game.darkAge!.remaining + "t"})
           </div>
         )}
 
@@ -4224,7 +4227,7 @@ export default function ImperiumRomanum() {
                 <div style={{ fontSize: 12, marginBottom: 6, color: penalty > 0 ? theme.text.danger : theme.text.primary }}>
                   <strong>🧼 Hygiène : {hygiene} / Pop {selCity.pop}</strong>
                   {" · "}🌱 {fmtGold(selCity.food)}/{needFood} Nourr (+{fmtGold(growth)}/t){penalty >= 1 ? " · Pop suivante : ∞ (Bloquée)" : turnsToGrow ? ` · Pop suivante : ${turnsToGrow} tour${turnsToGrow > 1 ? "s" : ""}` : " · Stagnation"}
-                  {isDarkAge(game) && <div data-testid="dark-age-city" style={{ fontWeight: 700, color: theme.text.warning, marginTop: 3 }}>🌑 Âge sombre : croissance divisée par 2 ({fmtGold(normalGrowth)} → {fmtGold(growth)} Nourr/t), encore {game.darkAge!.remaining} tour{game.darkAge!.remaining > 1 ? "s" : ""}.</div>}
+                  {isDarkAge(game) && <div data-testid="dark-age-city" style={{ fontWeight: 700, color: theme.text.warning, marginTop: 3 }}>🌑 Âge sombre : croissance divisée par 2 ({fmtGold(normalGrowth)} → {fmtGold(growth)} Nourr/t), {game.darkAge!.activeEra === 1 ? "jusqu'à l'Ère 2" : "encore " + game.darkAge!.remaining + (game.darkAge!.remaining > 1 ? " tours" : " tour")}.</div>}
                   <div data-testid="city-hygiene" style={{ fontWeight: penalty > 0 ? 700 : 400 }}>{hygieneLabel(selCity)}{penalty > 0 ? " — construisez un bâtiment d'hygiène ou fusionnez un Illustre qui en apporte." : ""}</div>
                 </div>
                 {nearby.map((gp) => (
@@ -5063,7 +5066,9 @@ export default function ImperiumRomanum() {
             {game.darkAge.notice.kind === "start" ? (
               <>
                 <h2 style={{ margin: "0 0 10px" }}>{lang === "en" ? "🌑 Dark Age Begins" : "🌑 Début de l'Âge sombre"}</h2>
-                <p style={{ margin: "0 0 10px" }}>Un Âge sombre s'abat sur le monde entier pendant <strong>10 tours</strong> ({tEra(lang, game.darkAge.notice.era)}).</p>
+                <p style={{ margin: "0 0 10px" }}>{game.darkAge.notice.era === 1
+                  ? (lang === "en" ? <>A Dark Age falls upon the whole world until <strong>Era 2</strong>. Barbarian hordes are multiplying.</> : <>Un Âge sombre s'abat sur le monde entier jusqu'à l'<strong>Ère 2</strong>. Les hordes barbares se multiplient.</>)
+                  : (lang === "en" ? <>A Dark Age falls upon the whole world for <strong>{turnSpan(game, 10)} turns</strong> ({tEra(lang, game.darkAge.notice.era)}).</> : <>Un Âge sombre s'abat sur le monde entier pendant <strong>{turnSpan(game, 10)} tours</strong> ({tEra(lang, game.darkAge.notice.era)}).</>)}</p>
                 <ul style={{ margin: "0 0 16px", paddingLeft: 20, lineHeight: 1.5 }}>
                   <li>⚔ <strong>Croissance ralentie.</strong> À partir de l'Ère 2, un Âge sombre ne fait plus revenir les Barbares.</li>
                   <li>🌾 La <strong>croissance de toutes les villes est divisée par 2</strong>.</li>
@@ -5072,7 +5077,7 @@ export default function ImperiumRomanum() {
             ) : (
               <>
                 <h2 style={{ margin: "0 0 10px" }}>☀ Fin de l'Âge sombre</h2>
-                <p style={{ margin: "0 0 16px", lineHeight: 1.5 }}>Les 10 tours d'Âge sombre sont terminés. Le monde revient à la normale : toutes les villes retrouvent leur <strong>croissance habituelle</strong> et les Barbares ne reviennent pas avant les Invasions de l'Ère 4, sauf pendant l'Ère 1.</p>
+                <p style={{ margin: "0 0 16px", lineHeight: 1.5 }}>L'Âge sombre est terminé. Le monde revient à la normale : toutes les villes retrouvent leur <strong>croissance habituelle</strong> et les Barbares ne reviennent pas avant les Invasions de l'Ère 4, sauf pendant l'Ère 1.</p>
               </>
             )}
             <button type="button" onClick={() => setGame((p) => p && p.darkAge ? { ...p, darkAge: { ...p.darkAge, notice: null } } : p)} style={{ ...btnStyle(true), width: "100%", minHeight: 42 }}>{lang === "en" ? "Continue" : "Continuer"}</button>

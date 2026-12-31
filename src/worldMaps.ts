@@ -408,7 +408,7 @@ function pois(tiles: Tile[], starts: Record<CivId, [number, number]>, atl: Set<n
   };
   spread(Math.max(0, scaledCount(39, 6) - camps.length), "barb_camp", (t) => campFree(t, 3));
   if (camps.length < scaledCount(39, 6)) spread(scaledCount(39, 6) - camps.length, "barb_camp", (t) => campFree(t, 1));
-  spread(scaledCount(82, 12), "ruin", (t) => land(t) && !t.poi && far(t.q, t.r, 3));
+  spread(Math.round(scaledCount(82, 12) / 2), "ruin", (t) => land(t) && !t.poi && far(t.q, t.r, 3));
 }
 
 function polishStarts(tiles: Tile[], starts: Record<CivId, [number, number]>): void {

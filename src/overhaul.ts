@@ -1,4 +1,4 @@
-import type { BldgDef, CivId, GameState, Unit, UnitDef } from "./engine";
+import { canCivBuildUnit, type BldgDef, type CivId, type GameState, type Unit, type UnitDef } from "./engine";
 
 export type BldgCategory = "science" | "culture" | "gold" | "prod" | "food" | "military" | "hygiene";
 
@@ -289,9 +289,9 @@ export const UNITS_V1218: Record<string, OverhaulUnitDef> = {
   vandal_warlord:     { id: "vandal_warlord",     era: 4, line: "cavalry", civ: "vandals",  replaces: "cuirassier",       name: "Seigneur vandale ★",   nameEn: "Vandal Warlord ★",    icon: "💀", atk: 24, def: 15, hp: 36, mov: 3, range: 1, cost: 62, tech: "logistics", special: "Vandales (Ère 4) : Terreur de la mer", specialEn: "Vandals (Era 4): Terror of the sea" },
 
   // Barbarian specials (kept for Era 1 & Era 4 Invasions)
-  barb_warrior: { id: "barb_warrior", name: "Guerrier barbare", nameEn: "Barbarian Warrior", icon: "🪓", cost: 14, atk: 4, def: 2, mov: 2, hp: 14, range: 1, tech: null, era: 1, line: "melee", special: "Troupe barbare", specialEn: "Barbarian raider" },
-  barb_warlord:       { id: "barb_warlord",       era: 4, line: "melee",   name: "Chef de guerre",      nameEn: "Barbarian Warlord",  icon: "💀", atk: 16, def: 12, hp: 32, mov: 2, range: 1, cost: 99, special: "Chef élite des Invasions Barbares (Ère 4)", specialEn: "Elite Invasion Warlord (Era 4)" },
-  barb_raider:        { id: "barb_raider",        era: 4, line: "cavalry", name: "Cavalier des steppes",nameEn: "Steppe Raider",      icon: "🔥", atk: 17, def: 11, hp: 30, mov: 3, range: 1, cost: 99, special: "Pillard lourd des Invasions Barbares (Ère 4)", specialEn: "Heavy Invasion Raider (Era 4)" },
+  barb_warrior: { id: "barb_warrior", name: "Guerrier barbare", nameEn: "Barbarian Warrior", icon: "🪓", cost: 14, atk: 3, def: 1, mov: 2, hp: 10, range: 1, tech: null, era: 1, line: "melee", barbarianOnly: true, special: "Troupe barbare", specialEn: "Barbarian raider" },
+  barb_warlord:       { id: "barb_warlord",       era: 4, line: "melee",   name: "Chef de guerre",      nameEn: "Barbarian Warlord",  icon: "💀", atk: 16, def: 12, hp: 32, mov: 2, range: 1, cost: 99, barbarianOnly: true, special: "Chef élite des Invasions Barbares (Ère 4)", specialEn: "Elite Invasion Warlord (Era 4)" },
+  barb_raider:        { id: "barb_raider",        era: 4, line: "cavalry", name: "Cavalier des steppes",nameEn: "Steppe Raider",      icon: "🔥", atk: 17, def: 11, hp: 30, mov: 3, range: 1, cost: 99, barbarianOnly: true, special: "Pillard lourd des Invasions Barbares (Ère 4)", specialEn: "Heavy Invasion Raider (Era 4)" },
 };
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -328,10 +328,11 @@ export function unitUpgradeInfo(g: GameState, u: Unit): { toId: string; cost: nu
   const civ = g.civs[u.owner];
   if (!civ) return null;
   // Prefer civ's unique replacement for the target standard unit if unlocked
+  if (def.barbarianOnly) return null;
   const uniq = civUniqueUnitFor(u.owner, def.upgradeTo);
-  const toId = uniq ?? def.upgradeTo;
+  const toId = uniq && canCivBuildUnit(civ, uniq, g, true) ? uniq : def.upgradeTo;
   const target = UNITS_V1218[toId];
-  if (!target || (target.tech && !civ.techs.includes(target.tech))) return null;
+  if (!target || !canCivBuildUnit(civ, toId, g, true)) return null;
   const diff = Math.max(8, target.cost - def.cost);
   const speedScale = g.speed === "fast" ? 0.5 : 1;
   const cost = Math.max(15, Math.round((diff * 2 + 25) * speedScale));

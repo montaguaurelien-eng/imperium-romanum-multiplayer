@@ -916,7 +916,7 @@ export function tRuleParagraphs(lang: Lang, tab: string, frParagraphs: string[])
     case "victory":
       return [
         "All five victory conditions are checked at the end of every turn. The first one you complete grants victory. You lose if you have neither a city nor a Settler left.",
-        "🌑 Dark Age: once per era, a 10-turn global crisis erupts. City growth is halved for all civilizations. From Era 2 onward, a Dark Age no longer brings Barbarians back.",
+        "🌑 Dark Age: once per era. In Era 1, it starts when the most advanced civilization knows 8 of the 12 Era 1 technologies and lasts until Era 2, with many barbarian hordes. From Era 2 onward, it starts randomly, lasts 10 turns (5 in Fast) and no longer brings Barbarians back. City growth is halved for all civilizations.",
         "🔥 Barbarian Invasions: once during Era 4, elite barbarian hordes (Warlords & Steppe Raiders, up to 120 units) invade the map for 20 turns. Captured cities join the Vandal Kingdom.",
       ];
     case "cities":
@@ -963,8 +963,8 @@ export function tRuleParagraphs(lang: Lang, tab: string, frParagraphs: string[])
       ];
     case "barbarians":
       return [
-        "The map starts with 39 barbarian camps and 85 Ancient Ruins (including 3 on Atlantis). Exploring a ruin grants: Regional Map (30%, reveals 6 tiles), small Gold cache (23.3%), Science points (23.3%), or +5 XP (23.3%, attack tiers at 10/30/100 XP). Destroying a camp grants 35 Gold and +5 XP.",
-        "Era 1: Barbarians are very present and harass every civilization, with the aggression of the old Dark Age hordes, after a short grace period. They capture unescorted Settlers and Workers (no military unit on their tile or next to it). When the first civilization enters Era 2, the barbarian tribes disperse: units and camps vanish. Dark Age (10 turns, once per era): city growth is halved; from Era 2 it no longer brings Barbarians back.",
+        "A Normal map starts with up to 39 barbarian camps, about half of them with a warrior, and 44 Ancient Ruins (including 3 on Atlantis). Exploring a ruin grants: Regional Map (30%, reveals 6 tiles), small Gold cache (23.3%), Science points (23.3%), or +5 XP (23.3%, attack tiers at 10/30/100 XP). Destroying a camp grants 35 Gold and +5 XP.",
+        "Era 1: Barbarians harass civilizations in moderate numbers after a short grace period. Barbarian Warriors are slightly weaker than civilization Warriors. Near the end of Era 1, the Dark Age brings a surge of barbarian hordes. They capture unescorted Settlers and Workers (no military unit on their tile or next to it). When the first civilization enters Era 2, the barbarian tribes disperse: units and camps vanish. Dark Age (once per era, until Era 2 during Era 1, then 10 turns in later eras): city growth is halved; from Era 2 it no longer brings Barbarians back.",
         "Barbarian Invasions (20 turns, Era 4): Elite Warlords and Steppe Raiders invade the map. Cities captured by Barbarians form the Vandal Kingdom.",
       ];
     case "scores":

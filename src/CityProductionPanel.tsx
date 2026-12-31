@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import {
   BUILDINGS,
+  canCivBuildUnit,
   CITY_PROJECTS,
   CULTURE_BUILDINGS,
   NATURAL_WONDERS,
@@ -75,14 +76,14 @@ export const CityProductionPanel: React.FC<Props> = ({
   // All units for this civ (hide standard units replaced by an unlocked civ unique unit)
   const replacedIds = new Set(
     Object.values(UNITS)
-      .filter((u) => u.civ === pId && u.replaces && (!u.tech || pCiv.techs.includes(u.tech)))
+      .filter((u) => u.civ === pId && u.replaces && canCivBuildUnit(pCiv, u.id, game, true))
       .map((u) => u.replaces as string)
   );
   const allUnits = Object.values(UNITS).filter(
-    (u) => (!u.civ || u.civ === pId) && !(u as any).barb && u.id !== "barb_warrior" && u.id !== "barb_warlord" && u.id !== "steppe_raider" && u.id !== "great_person" && !replacedIds.has(u.id)
+    (u) => (!u.civ || u.civ === pId) && !u.barbarianOnly && u.id !== "great_person" && !replacedIds.has(u.id)
   );
   const availUnits = allUnits.filter(
-    (u) => (!u.tech || pCiv.techs.includes(u.tech)) && (!u.naval || coastal) && !(u.obsoleteBy?.some((ot) => pCiv.techs.includes(ot)))
+    (u) => canCivBuildUnit(pCiv, u.id, game) && (!u.naval || coastal)
   );
   const lockedUnits = allUnits.filter((u) => !availUnits.includes(u));
 
@@ -336,7 +337,7 @@ export const CityProductionPanel: React.FC<Props> = ({
           {showLocked && lockedUnits.map((u) => (
             <div key={u.id} style={{ padding: "5px 8px", borderRadius: 6, background: theme.bg.subtle, opacity: 0.6, fontSize: 11 }}>
               <strong>🔒 {u.icon} {tUnit(lang, u.id)}</strong> · ATT {u.atk} DÉF {u.def} ·{" "}
-              {u.tech && !pCiv.techs.includes(u.tech) ? ((lang === "en" ? "Tech: " : "Tech : ") + tTech(lang, u.tech)) : u.naval && !coastal ? (lang === "en" ? "Coastal" : "Côtière") : (lang === "en" ? "Obsolete" : "Obsolète")}
+              {u.tech && !pCiv.techs.includes(u.tech) ? ((lang === "en" ? "Tech: " : "Tech : ") + tTech(lang, u.tech)) : !canCivBuildUnit(pCiv, u.id, game, true) ? ((lang === "en" ? "Era " : "Ère ") + (u.era ?? 1)) : u.naval && !coastal ? (lang === "en" ? "Coastal" : "Côtière") : (lang === "en" ? "Obsolete" : "Obsolète")}
             </div>
           ))}
         </div>

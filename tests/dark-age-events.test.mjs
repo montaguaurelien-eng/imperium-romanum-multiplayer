@@ -3,6 +3,7 @@ import {
   initGame,
   initMultiplayerGame,
   runEndTurn,
+  TECHS,
   resolveChoiceEvent,
   resolveCatastrophe,
   projectStateForCiv,
@@ -79,6 +80,9 @@ function foundCapitalIfNeeded(g, civId) {
   };
   g.cityRebellionAlerts = ["Test rebellion alert on turn 12"];
 
+  const era1 = TECHS.filter((t) => t.era === 1).map((t) => t.id);
+  g.civs.rome.techs = [...new Set([...g.civs.rome.techs, ...era1.slice(0, 8)])];
+
   // Advance to turn 13 -> Dark Age + Choice Event + Catastrophe all fire
   g = runEndTurn(g);
   assert.equal(g.turn, 13);
@@ -102,6 +106,10 @@ function foundCapitalIfNeeded(g, civId) {
   let startNotices = 0;
   let endNotices = 0;
   for (let i = 0; i < DARK_AGE_DURATION + 3; i++) {
+    if (i === 2) {
+      assert.equal(isDarkAge(g), true);
+      g.civs.rome.techs = [...new Set([...g.civs.rome.techs, ...era1.slice(0, 12)])];
+    } else if (i < 2) assert.equal(isDarkAge(g), true);
     g = runEndTurn(g);
     if (g.darkAge?.notice?.kind === "start") startNotices++;
     if (g.darkAge?.notice?.kind === "end") endNotices++;
@@ -171,6 +179,9 @@ function foundCapitalIfNeeded(g, civId) {
     notices: [],
   };
 
+  const era1 = TECHS.filter((t) => t.era === 1).map((t) => t.id);
+  master.civs.rome.techs = [...new Set([...master.civs.rome.techs, ...era1.slice(0, 8)])];
+
   // Trigger turn 13
   master = runEndTurn(master);
   for (const hcid of humanCivs) {
@@ -233,6 +244,10 @@ function foundCapitalIfNeeded(g, civId) {
   let endCarthage = 0;
 
   for (let i = 0; i < DARK_AGE_DURATION + 3; i++) {
+    if (i === 2) {
+      assert.equal(isDarkAge(master), true);
+      master.civs.rome.techs = [...new Set([...master.civs.rome.techs, ...era1.slice(0, 12)])];
+    }
     const res = playMpCycle(true);
     if (res.seenNotices.rome === "start") laterStartRome++;
     if (res.seenNotices.carthage === "start") laterStartCarthage++;

@@ -1048,7 +1048,7 @@ export function generateHandcraftedMap(presetId?: string, inputSeed?: number): H
 
   // 82 mainland ruins + 3 Atlantis ruins = 85 total
   const ruinCands = tiles.filter((t) => land(t) && !t.poi && farFromSpawns(t.q, t.r, 3));
-  place(ruinCands, scaledCount(82, 12), "ruin");
+  place(ruinCands, Math.round(scaledCount(82, 12) / 2), "ruin");
 
   return { presetId: preset.id, nameFr: preset.nameFr, nameEn: preset.nameEn, tiles, atlantisTiles, starts, seed };
 }

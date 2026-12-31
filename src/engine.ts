@@ -65,7 +65,7 @@ export interface ImpDef { id: ImpId; name: string; icon: string; tech?: string; 
 export interface UnitDef {
   id: string; name: string; icon: string; atk: number; def: number; hp: number; mov: number;
   range: number; cost: number; tech?: string; civ?: CivId; naval?: boolean; civil?: boolean; special?: string;
- era?: 1 | 2 | 3 | 4; line?: string; obsoleteBy?: string[]; upgradeTo?: string; replaces?: string; nameEn?: string; specialEn?: string; }
+ era?: 1 | 2 | 3 | 4; line?: string; obsoleteBy?: string[]; upgradeTo?: string; replaces?: string; nameEn?: string; specialEn?: string; barbarianOnly?: boolean; }
 export interface BldgDef {
   id: string; name: string; icon: string; cost: number; tech?: string; civ?: CivId;
   food?: number; prod?: number; gold?: number; sci?: number; def?: number; coastal?: boolean; desc: string;
@@ -759,7 +759,7 @@ export function generateMap(seed = 753): Tile[] {
   spread(scaledCount(39, 6) - camps.length, "barb_camp", (t) => campFree(t, 3));
   if (camps.length < scaledCount(39, 6)) spread(scaledCount(39, 6) - camps.length, "barb_camp", (t) => campFree(t, 1));
   // 82 ruines + les 3 ruines d'Atlantide = 85 (divisé par 2 en v12.1).
-  spread(scaledCount(82, 12), "ruin", (t) => land(t) && !t.poi && farFromSpawns(t.q, t.r, 3));
+  spread(Math.round(scaledCount(82, 12) / 2), "ruin", (t) => land(t) && !t.poi && farFromSpawns(t.q, t.r, 3));
   return tiles;
 }
 
@@ -929,6 +929,7 @@ export function unitXpBonus(u: Unit): { title: string; stars: number; atk: numbe
 export const isDiscoverer = (u: Unit): boolean => (u.ruinsFound ?? 0) >= 3;
 
 export function awardUnitXp(u: Unit, amount: number, g?: GameState): { prevBonus: number; nextBonus: number; xp: number; promoted: boolean } {
+  if (u.owner === "barbarian" && u.type === "barb_warrior") return { prevBonus: 0, nextBonus: 0, xp: 0, promoted: false };
   const prevXp = unitXpBonus(u);
   u.xp = getUnitXp(u) + Math.max(0, amount);
   const nextXp = unitXpBonus(u);
@@ -953,18 +954,18 @@ export function getUpgradeTarget(u: Unit, civ: CivState): string | null {
   if (u.owner === "barbarian") return null;
   const cid = u.owner;
   let cur = UNITS[u.type];
-  if (!cur) return null;
+  if (!cur || cur.barbarianOnly) return null;
   let best: string | null = null;
   const seen = new Set<string>([u.type]);
   while (cur?.upgradeTo && !seen.has(cur.upgradeTo)) {
     seen.add(cur.upgradeTo);
     let nextId = cur.upgradeTo;
     // If this civ has a unique unit replacing nextId and its tech is unlocked, upgrade into the unique unit
-    const uniq = Object.values(UNITS).find((x) => x.civ === cid && x.replaces === nextId && (!x.tech || civ.techs.includes(x.tech)));
+    const uniq = Object.values(UNITS).find((x) => x.civ === cid && x.replaces === nextId && canCivBuildUnit(civ, x.id, undefined, true));
     if (uniq) nextId = uniq.id;
     const nextDef = UNITS[nextId];
-    if (!nextDef) break;
-    if (!nextDef.tech || civ.techs.includes(nextDef.tech)) {
+    if (!nextDef || nextDef.barbarianOnly) break;
+    if (canCivBuildUnit(civ, nextId, undefined, true)) {
       best = nextId;
       cur = nextDef;
     } else {
@@ -1377,7 +1378,11 @@ export function unitStats(u: Unit, g: GameState): { atk: number; def: number } {
   let a = def.atk + u.atkBonus + xp.atk;
   let d = def.def + TERRAINS[tile.terrain].def + (u.fortified ? 2 : 0) + xp.def;
   d += u.defBonus ?? 0;
-  if (u.owner === "barbarian") return { atk: a, def: d };
+  if (u.owner === "barbarian") {
+    // Les Guerriers barbares ordinaires ne reçoivent aucun bonus caché (XP, difficulté, Âge sombre).
+    if (u.type === "barb_warrior") return { atk: def.atk, def: def.def + TERRAINS[tile.terrain].def + (u.fortified ? 2 : 0) };
+    return { atk: a, def: d };
+  }
   if (g.civs[u.owner]?.eventBuffs?.length) a = Math.max(1, Math.round(a * civBuffMultiplier(g.civs[u.owner], "atk", g.turn)));
   if (isMilitary(u) && (civHasResourceAccess(g, u.owner, "iron") || civHasResourceAccess(g, u.owner, "horses")) && !g.cities.some((c) => c.owner === u.owner && c.ownedTiles.some((ti) => g.tiles[ti]?.res === "iron" || g.tiles[ti]?.res === "horses"))) a += 1;
   const civ = g.civs[u.owner];
@@ -1406,7 +1411,107 @@ export function unitStats(u: Unit, g: GameState): { atk: number; def: number } {
   return { atk: a, def: d };
 }
 
+// v12.18.1 — règle centrale de recrutement pour toutes les civilisations.
+export function isBarbarianOnlyUnit(id: string): boolean {
+  return !!UNITS[id]?.barbarianOnly;
+}
+
+export function canCivBuildUnit(civ: CivState, id: string, g?: GameState, allowObsolete = false): boolean {
+  const u = Object.prototype.hasOwnProperty.call(UNITS, id) ? UNITS[id] : undefined;
+  if (!u || !civ || u.barbarianOnly || id === "great_person" || !u.era) return false;
+  if (u.civ && u.civ !== civ.id) return false;
+  const era = getCivEra(civ);
+  if (u.era > era) return false;
+  if (g && civ.id === "vandals" && u.era > Math.max(1, worldEra(g))) return false;
+  if (u.tech) {
+    const tech = TECH_MAP[u.tech];
+    if (!tech || !civ.techs.includes(u.tech) || tech.era > era) return false;
+  } else if (u.era > 1) return false;
+  if (!allowObsolete && isUnitObsoleteForCiv(id, civ.techs)) return false;
+  return true;
+}
+
+export function bestCivMilitaryUnit(cid: CivId, civ: CivState, g?: GameState): string {
+  const cands = Object.values(UNITS).filter((u) => u.atk > 0 && !u.civil && !u.naval && (!u.civ || u.civ === cid) && canCivBuildUnit(civ, u.id, g));
+  cands.sort((a, b) => (b.atk * 2 + b.def + (b.civ === cid ? 3 : 0)) - (a.atk * 2 + a.def + (a.civ === cid ? 3 : 0)));
+  return cands[0]?.id ?? "warrior";
+}
+
+export function vandalUnitForEra(g: GameState): string {
+  const ladder = ["vandal_skirmisher", "vandal_skirmisher", "vandal_lancer", "vandal_raider", "vandal_warlord"];
+  return ladder[Math.max(1, Math.min(4, worldEra(g)))];
+}
+
+export function safeGiftUnit(civ: CivState, id: string, g?: GameState): string {
+  if (canCivBuildUnit(civ, id, g, true)) return id;
+  return bestCivMilitaryUnit(civ.id, civ, g);
+}
+
+function convertUnitPreservingHealth(u: Unit, type: string): void {
+  const d = UNITS[type];
+  const ratio = Math.max(0, Math.min(1, u.hp / Math.max(1, u.maxHp)));
+  u.type = type;
+  u.maxHp = d.hp;
+  u.hp = Math.max(1, Math.round(d.hp * ratio));
+  u.maxMoves = type === "barb_warrior" ? 1 : d.mov;
+  u.moves = Math.min(u.moves, u.maxMoves);
+  if (type === "barb_warrior") {
+    u.atkBonus = 0;
+    delete u.defBonus;
+    u.xp = 0;
+    delete u.mergedGreatPeople;
+    delete u.armyMov;
+  }
+}
+
+/** Corrige les unités et chantiers issus des anciennes sauvegardes ou d'un état multijoueur. */
+export function migrateV12181(g: GameState): void {
+  if (!g || !Array.isArray(g.units) || !g.civs) return;
+  const era = worldEra(g);
+  for (const u of g.units) {
+    const d = UNITS[u.type];
+    if (!d) continue;
+    if (u.owner === "barbarian") {
+      // En Ère 1, tout Barbare est un Guerrier barbare. Les unités rebelles ultérieures restent limitées à l'ère mondiale.
+      const valid = era === 1
+        ? u.type === "barb_warrior"
+        : (d.era ?? 1) <= era && (!!d.barbarianOnly || !!u.rebelFrom);
+      if (!valid) convertUnitPreservingHealth(u, "barb_warrior");
+      else if (u.type === "barb_warrior") {
+        u.atkBonus = 0;
+        delete u.defBonus;
+        u.xp = 0;
+        if (u.maxHp > d.hp || u.hp > d.hp) convertUnitPreservingHealth(u, "barb_warrior");
+      }
+      continue;
+    }
+    const civ = g.civs[u.owner];
+    if (!civ) continue;
+    if (u.owner === "vandals") {
+      if (d.barbarianOnly) {
+        if (!(u.type !== "barb_warrior" && d.era && d.era <= era)) convertUnitPreservingHealth(u, vandalUnitForEra(g));
+      } else if (!d.civil && (d.era ?? 1) > era) {
+        convertUnitPreservingHealth(u, vandalUnitForEra(g));
+      }
+    } else if (d.barbarianOnly) {
+      convertUnitPreservingHealth(u, bestCivMilitaryUnit(u.owner, civ, g));
+    }
+  }
+  for (const c of g.cities ?? []) {
+    if (c.prod?.kind !== "unit") continue;
+    const civ = g.civs[c.owner];
+    if (civ && !canCivBuildUnit(civ, c.prod.id, g, true)) {
+      const id = bestCivMilitaryUnit(c.owner, civ, g);
+      const cost = effectiveProdCost("unit", id, civ, c);
+      c.prod = { kind: "unit", id, progress: Math.min(c.prod.progress, Math.max(0, cost - 1)), cost };
+    }
+  }
+}
+
 export function createUnit(type: string, owner: CivId, q: number, r: number, civ: CivState, city?: City, g?: GameState): Unit {
+  // Aucune civilisation ne reçoit d'unité réservée aux Barbares (événements, ruines, achats, etc.).
+  if ((owner as string) !== "barbarian" && UNITS[type]?.barbarianOnly) type = bestCivMilitaryUnit(owner, civ, g);
+  if (owner === "vandals" && g && UNITS[type] && !UNITS[type].civil && (UNITS[type].era ?? 1) > worldEra(g)) type = vandalUnitForEra(g);
   const ud = UNITS[type];
   let mov = ud.mov;
   let maxHp = ud.hp;
@@ -2065,6 +2170,8 @@ export function payMilitaryUpkeep(g: GameState, cid: CivId): void {
       g.loyaltyAlert = "🔥 Rébellion ! " + msg;
       g.discovery = { title: "🔥 Rébellion militaire !", body: msg + " L'unité attaque immédiatement ses anciens alliés." };
     }
+    const rebelEra = worldEra(g);
+    if (rebelEra === 1 || (UNITS[rebel.type].era ?? 1) > rebelEra) convertUnitPreservingHealth(rebel, "barb_warrior");
     rebelAttack(g, rebel, cid);
   }
 }
@@ -2701,9 +2808,11 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
     units.push(createUnit("settler", cid, sq, sr, civs[cid]));
     units.push(createUnit("warrior", cid, nb[0], nb[1], civs[cid]));
   }
+  let initialBarbCamp = 0;
   for (const t of tiles) {
     if (t.poi === "barb_camp" && !units.some((u) => u.q === t.q && u.r === t.r)) {
-      units.push({ id: nextId("b"), type: "barb_warrior", owner: "barbarian", q: t.q, r: t.r, hp: 10, maxHp: 10, moves: 1, maxMoves: 1, atkBonus: 0, kills: 0, ruinsFound: 0, loyalty: 100 });
+      // Seul un camp sur deux est occupé au début de l'Ère 1.
+      if (initialBarbCamp++ % 2 === 0) units.push({ id: nextId("b"), type: "barb_warrior", owner: "barbarian", q: t.q, r: t.r, hp: 10, maxHp: 10, moves: 1, maxMoves: 1, atkBonus: 0, kills: 0, ruinsFound: 0, loyalty: 100 });
     }
   }
   const g: GameState = {
@@ -3584,7 +3693,7 @@ export function checkVictory(g: GameState): void {
 }
 
 
-export const DARK_AGE_RULE = "🌑 Âge sombre : une fois par ère (4 ères), à un moment aléatoire selon l'ère la plus avancée du monde, un Âge sombre touche toutes les civilisations pendant 10 tours. Il ne commence jamais avant le tour 12. Pendant cette période, la croissance de toutes les villes est divisée par 2. Pendant l'Ère 1, les hordes de l'Âge sombre s'ajoutent aux Barbares déjà nombreux ; à partir de l'Ère 2, un Âge sombre ne fait plus revenir les Barbares. L'indicateur 🌑 affiche les tours restants. À la fin, tout revient à la normale.";
+export const DARK_AGE_RULE = "🌑 Âge sombre : une fois par ère (4 ères). En Ère 1, il commence lorsque la civilisation la plus avancée possède 8 des 12 technologies de l’ère et dure jusqu’à l’Ère 2 : de nombreuses hordes barbares apparaissent. À partir de l’Ère 2, il commence à un moment aléatoire, dure 10 tours (5 en Rapide) et ne fait plus revenir les Barbares. Pendant cette période, la croissance de toutes les villes est divisée par 2."
 
 export type RuleTab = "victory" | "cities" | "army" | "tech" | "trade" | "wonders" | "barbarians" | "atlantis" | "scores" | "codex";
 export const RULE_TABS: [RuleTab, string][] = [
@@ -3609,7 +3718,7 @@ export function ruleParagraphs(tab: RuleTab): string[] {
         "Sélectionnez un Colon et fondez une ville sur une terre libre. Une nouvelle ville doit être à au moins 3 cases de toute autre ville et ne peut pas être fondée sur le territoire d'une autre civilisation. Recruter un Colon coûte 1 point de population ; la ville doit avoir au moins 2 habitants.",
         "Une ville nouvellement fondée ne contrôle que son centre et le premier anneau (7 cases). La culture étend ensuite les frontières : 1 Culture/tour, +1 pour la capitale, plus les bâtiments culturels (Monument +2, Temple +2, Amphithéâtre +3, Bibliothèque +1…), +3 par merveille mondiale, +1 par merveille nationale et +1 par merveille naturelle exploitée. La case suivante coûte 8 + 3 × n^1,15 Culture (n = cases déjà acquises), moitié moins en vitesse Rapide. Vous pouvez aussi acheter une case libre adjacente avec de l'Or dans l'onglet Citoyens ou sur la carte : 55 + 22 × n + 4 × n² + 35 × (anneau − 1) Or, moitié moins en Rapide. Les cases d'une autre ville ne sont jamais prises. Chaque ville peut exploiter jusqu'à 36 cases, dans un rayon de 3 cases autour de son centre. Chaque citoyen travaille une case ; les citoyens sans case deviennent des spécialistes et apportent chacun +1 Or et +1 Science. Si les zones de plusieurs villes se chevauchent, chaque case appartient à une seule ville : la première qui l'a acquise la conserve, sauf conquête de cette ville.",
         "La nourriture excédentaire fait grandir la ville. Il faut 12 + 7 × population points de nourriture pour gagner un habitant. Les Ouvriers construisent fermes, mines, routes et autres aménagements.",
-        "Ère 1 : les Barbares sont très présents et harcèlent toutes les civilisations, avec l'agressivité des anciennes hordes d'Âge sombre, après un court répit au début. Ils capturent les Colons et les Ouvriers non escortés (aucun soldat sur leur case ni à côté). Dès que la première civilisation entre dans l'Ère 2, les tribus barbares se dispersent : unités et campements disparaissent. Ils ne reviennent que lors des Invasions Barbares de l'Ère 4.",
+        "Ère 1 : les Barbares harcèlent les civilisations en nombre modéré après un court répit au début. Leurs guerriers sont légèrement plus faibles que les Guerriers des civilisations. À la fin de l'Ère 1, l'Âge sombre déclenche une vague de hordes barbares. Ils capturent les Colons et les Ouvriers non escortés (aucun soldat sur leur case ni à côté). Dès que la première civilisation entre dans l'Ère 2, les tribus barbares se dispersent : unités et campements disparaissent. Ils ne reviennent que lors des Invasions Barbares de l'Ère 4.",
         DARK_AGE_RULE,
         "L'Hygiène de base est de 5. Sans bâtiment d'Hygiène, une ville de 5 habitants ou moins grandit normalement. Avec 6 habitants, la croissance est réduite de 25 % ; avec 7, de 50 % ; avec 8, de 75 %. À partir de 9 habitants, la croissance est totalement bloquée (-100 %) jusqu'à ce que l'Hygiène augmente. Chaque point d'Hygiène supplémentaire décale ces seuils d'un habitant.",
         "Bâtiments d'Hygiène communs à toutes les civilisations : au moins +4 d'Hygiène par ère, hors Merveilles et Personnages illustres.",
@@ -3678,7 +3787,7 @@ export function ruleParagraphs(tab: RuleTab): string[] {
       ];
     case "barbarians":
       return [
-        "La carte contient au départ 39 campements barbares, chacun avec un guerrier, et 85 ruines antiques dont les 3 de l'Atlantide. Explorer une ruine offre au hasard : une Carte de la région (30 %, révèle 6 cases), une petite somme d'Or (23,3 %), des points de Science (23,3 %) ou +5 XP pour l'unité (23,3 %, paliers +1/+2/+3 ATT à 10/30/100 XP). Détruire un campement rapporte 35 Or et +5 XP.",
+        "Sur une carte Normale, il y a au départ jusqu'à 39 campements barbares, dont la moitié environ avec un guerrier, et 44 ruines antiques dont les 3 de l'Atlantide. Explorer une ruine offre au hasard : une Carte de la région (30 %, révèle 6 cases), une petite somme d'Or (23,3 %), des points de Science (23,3 %) ou +5 XP pour l'unité (23,3 %, paliers +1/+2/+3 ATT à 10/30/100 XP). Détruire un campement rapporte 35 Or et +5 XP.",
         DARK_AGE_RULE,
         INVASION_RULE,
         "Les Barbares attaquent les unités proches et, à partir du tour 8, les villes voisines. Les soldats rebelles non payés rejoignent les Barbares.",
@@ -4059,7 +4168,7 @@ export function rebelCity(g: GameState, c: City): void {
     u.fortified = false;
     delete u.plannedPath;
   }
-  const guard = createUnit("vandal_raider", "vandals", c.q, c.r, v, c, g);
+  const guard = createUnit(vandalUnitForEra(g), "vandals", c.q, c.r, v, c, g);
   guard.fortified = true; guard.moves = 0;
   g.units.push(guard);
   const extra = findFreeSpot(g, c, 2);
@@ -5036,6 +5145,8 @@ export function resolveChoiceEvent(prev: GameState, choiceIndex: number): GameSt
 export const DARK_AGE_DURATION = 10;
 export const DARK_AGE_BARB_CAP = 100;
 export const NORMAL_BARB_CAP = 45;
+export const EARLY_BARB_CAP = 22;
+export const ERA1_DARK_AGE_TECHS = 8;
 
 export function initialDarkAge(): DarkAgeState {
   return { era: 1, triggered: [], nextTurn: 12 + Math.floor(Math.random() * 29), remaining: 0, activeEra: 1, cooldownUntil: 0, notice: null };
@@ -5050,9 +5161,24 @@ export function worldCityGrowth(g: GameState, city: City, food: number, civ?: Ci
   return isDarkAge(g) && growth > 0 ? growth * 0.5 : growth;
 }
 
-export function spawnDarkAgeHorde(g: GameState): void {
+export function trimEarlyBarbarians(g: GameState): void {
+  if (worldEra(g) !== 1 || isDarkAge(g) || isInvasion(g)) return;
+  const cap = scaledCount(EARLY_BARB_CAP, 3);
+  let excess = g.units.filter((u) => u.owner === "barbarian").length - cap;
+  if (excess <= 0) return;
+  const remove = new Set<string>();
+  for (let i = g.units.length - 1; i >= 0 && excess > 0; i--) {
+    const u = g.units[i];
+    if (u.owner === "barbarian" && !u.rebelFrom) { remove.add(u.id); excess--; }
+  }
+  g.units = g.units.filter((u) => !remove.has(u.id));
+}
+
+export function spawnDarkAgeHorde(g: GameState, early = false): void {
+  if (worldEra(g) >= 2) return;
+  const cap = early ? EARLY_BARB_CAP : DARK_AGE_BARB_CAP;
   let count = g.units.filter((u) => u.owner === "barbarian").length;
-  if (count >= scaledCount(DARK_AGE_BARB_CAP, 4)) return;
+  if (count >= scaledCount(cap, early ? 3 : 4)) return;
   const occupied = new Set<number>(g.units.map((u) => idx(u.q, u.r)));
   const safe = (q: number, r: number): boolean => {
     if (!inBounds(q, r)) return false;
@@ -5064,8 +5190,8 @@ export function spawnDarkAgeHorde(g: GameState): void {
   };
   const camps = g.tiles.filter((t) => t.poi === "barb_camp");
   let spawned = 0;
-  const wave = scaledCount(3, 1);
-  while (spawned < wave && count < scaledCount(DARK_AGE_BARB_CAP, 4)) {
+  const wave = early ? scaledCount(2, 1) : scaledCount(3, 1);
+  while (spawned < wave && count < scaledCount(cap, early ? 3 : 4)) {
     let spot: [number, number] | null = null;
     if (camps.length > 0) {
       const start = Math.floor(Math.random() * camps.length);
@@ -5105,6 +5231,7 @@ export function spawnDarkAgeHorde(g: GameState): void {
 }
 
 export function spawnDarkAgeInvasion(g: GameState): number {
+  if (worldEra(g) >= 2) return 0;
   const occupied = new Set<number>(g.units.map((u) => idx(u.q, u.r)));
   const regions: Tile[][] = Array.from({ length: 40 }, () => []);
   for (const t of g.tiles) {
@@ -5236,6 +5363,19 @@ export function updateDarkAge(g: GameState, wasActive: boolean): void {
     da.era = era;
     da.nextTurn = g.turn + turnSpan(g, 10 + Math.floor(Math.random() * 71));
   }
+  // Ère 1 : un seul Âge sombre, déclenché vers la fin de l'ère, jusqu'au passage à l'Ère 2.
+  if (wasActive && da.activeEra === 1) {
+    if (worldEra(g) < 2) {
+      da.remaining = Math.max(1, da.remaining);
+      if (!da.triggered.includes(1)) da.triggered.push(1);
+      return;
+    }
+    da.remaining = 0;
+    da.cooldownUntil = g.turn + 3;
+    da.notice = { kind: "end", era: 1 };
+    g.log.unshift("☀ Fin de l'Âge sombre : le monde entre dans une nouvelle ère et les villes retrouvent leur croissance normale.");
+    return;
+  }
   if (wasActive) {
     da.remaining = Math.max(0, da.remaining - 1);
     if (da.remaining === 0) {
@@ -5252,6 +5392,19 @@ export function updateDarkAge(g: GameState, wasActive: boolean): void {
       da.cooldownUntil = g.turn + 5;
       g.log.unshift("☀ Fin de l'Âge sombre : les hordes se dispersent et les villes retrouvent leur croissance normale.");
     }
+    return;
+  }
+  if (worldEra(g) < 2) {
+    if (g.victory || da.triggered.includes(1) || isInvasion(g)) return;
+    const mostAdvanced = Math.max(0, ...ALL_CIVS.filter((cid) => g.civs[cid]?.alive).map((cid) => eraTechCount(g.civs[cid], 1)));
+    if (mostAdvanced < ERA1_DARK_AGE_TECHS) return;
+    da.triggered.push(1);
+    da.activeEra = 1;
+    da.remaining = darkAgeDuration(g);
+    da.notice = { kind: "start", era: 1 };
+    const invaded = spawnDarkAgeInvasion(g);
+    g.fog = recomputeFog(g);
+    g.log.unshift("🌑 Début de l'Âge sombre (" + ERA_NAMES[1] + ") : " + invaded + " guerriers barbares apparaissent partout dans le monde. L'Âge sombre dure jusqu'à l'Ère 2.");
     return;
   }
   if (g.victory || g.turn < 12 || g.turn < da.cooldownUntil || isInvasion(g)) return;
@@ -5287,6 +5440,7 @@ export function initialInvasions(): InvasionState {
 }
 
 export function spawnInvasionElites(g: GameState, amount: number, initial: boolean): number {
+  if (worldEra(g) < 4) return 0;
   const occupied = new Set<number>(g.units.map((u) => idx(u.q, u.r)));
   const regions: Tile[][] = Array.from({ length: 40 }, () => []);
   for (const t of g.tiles) {
@@ -5537,6 +5691,8 @@ export function decodeSave(text: string): SaveData {
   migrateV1216(game);
   if (game.difficulty !== "easy" && game.difficulty !== "hard" && game.difficulty !== "emperor") game.difficulty = "normal";
   migrateV1218(game, BUILDINGS);
+  migrateV12181(game);
+  trimEarlyBarbarians(game);
   normalizeNaturalWonderCitizens(game);
   for (const c of game.cities) {
     if (c.prod?.kind === "project" && !CITY_PROJECTS[c.prod.id]) c.prod = null;
@@ -6030,6 +6186,7 @@ export function runEndTurn(prev: GameState): GameState {
   if (prev.invasions) g.invasions = { ...prev.invasions, notice: null };
   migrateCityTerritories(g);
   migrateNaturalWonders(g);
+  migrateV12181(g);
   syncCapitals(g);
   syncEconomy(g);
 
@@ -6136,6 +6293,7 @@ export function runEndTurn(prev: GameState): GameState {
               }
             }
           } else {
+            if (!canCivBuildUnit(civ, c.prod.id, g, true)) c.prod.id = bestCivMilitaryUnit(cid, civ, g);
             const uDef = UNITS[c.prod.id];
             if (c.prod.id === "settler" && c.pop >= 2) {
               c.pop -= 1;
@@ -6319,7 +6477,7 @@ export function runEndTurn(prev: GameState): GameState {
         && (!x.coastal || isCityCoastal(c, g.tiles)) && !buildingRequirementIssue(c, x, g.tiles, ai) && !c.buildings.includes(x.id) && (x.gold ?? 0) > buildingUpkeep(x));
       const needsGarrison = !c.isCapital && !hasFortifiedGarrison(g, c) && !g.units.some((u) => u.owner === cid && u.q === c.q && u.r === c.r && isMilitary(u));
       const aiBestUnit = () => {
-          const cands = Object.values(UNITS).filter((u) => u.atk > 0 && !u.naval && (!u.civ || u.civ === cid) && u.id !== "barb_warrior" && u.id !== "barb_warlord" && u.id !== "steppe_raider" && (!u.tech || ai.techs.includes(u.tech)) && !isUnitObsoleteForCiv(u.id, ai.techs));
+          const cands = Object.values(UNITS).filter((u) => u.atk > 0 && !u.naval && (!u.civ || u.civ === cid) && canCivBuildUnit(ai, u.id, g));
           if (cands.length === 0) return "warrior";
           cands.sort((a, b) => (b.atk * 2 + b.def + (b.civ === cid ? 3 : 0)) - (a.atk * 2 + a.def + (a.civ === cid ? 3 : 0)));
           return cands[0].id;
@@ -6494,25 +6652,33 @@ export function runEndTurn(prev: GameState): GameState {
 
   // 3b. Barbarian camps spawn & patrol/attack
   const barbUnits = g.units.filter((u) => u.owner === "barbarian");
-  const barbCap = scaledCount(isInvasion(g) ? INVASION_BARB_CAP : darkTurn ? DARK_AGE_BARB_CAP : NORMAL_BARB_CAP, 4);
-  if (worldEra(g) < 2 && g.turn >= barbarianGrace(g) && g.turn % 15 === 3 && barbUnits.length < barbCap) {
+  const earlyBarb = worldEra(g) < 2 && !darkTurn && !isInvasion(g);
+  const barbCap = scaledCount(isInvasion(g) ? INVASION_BARB_CAP : darkTurn ? DARK_AGE_BARB_CAP : earlyBarb ? EARLY_BARB_CAP : NORMAL_BARB_CAP, earlyBarb ? 3 : 4);
+  if (worldEra(g) < 2 && g.turn >= barbarianGrace(g) && (earlyBarb ? g.turn % 30 === 3 : g.turn % 15 === 3) && barbUnits.length < barbCap) {
+    let campSpawns = 0;
     const camps = g.tiles.filter((t) => t.poi === "barb_camp");
     for (let i = camps.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [camps[i], camps[j]] = [camps[j], camps[i]];
     }
     for (const camp of camps) {
+      if (earlyBarb && campSpawns >= scaledCount(3, 1)) break;
       if (g.units.filter((u) => u.owner === "barbarian").length >= barbCap) break;
       const spot = neighbors(camp.q, camp.r).find(([nq, nr]) => {
         const td = TERRAINS[g.tiles[idx(nq, nr)].terrain];
         return !td.water && !td.impassable && !g.units.some((u) => u.q === nq && u.r === nr) && !g.cities.some((c) => c.q === nq && c.r === nr);
       });
       if (spot) {
+        campSpawns++;
         g.units.push({ id: nextId("b"), type: "barb_warrior", owner: "barbarian", q: spot[0], r: spot[1], hp: 10, maxHp: 10, moves: 1, maxMoves: 1, atkBonus: 0, kills: 0, ruinsFound: 0, loyalty: 100 });
       }
     }
   }
-  if (worldEra(g) < 2 && g.turn >= barbarianGrace(g) && g.turn % 2 === 0) spawnDarkAgeHorde(g);
+  if (worldEra(g) < 2 && g.turn >= barbarianGrace(g)) {
+    if (earlyBarb) {
+      if (g.turn % 4 === 0) spawnDarkAgeHorde(g, true);
+    } else if (g.turn % 2 === 0) spawnDarkAgeHorde(g);
+  }
   const barbSiegeDamage = new Map<string, number>();
   let eliteOccupied: Set<number> | null = null;
   for (const bu of g.units.filter((u) => u.owner === "barbarian")) {
@@ -6543,7 +6709,7 @@ export function runEndTurn(prev: GameState): GameState {
           siege.isCapital = true;
           for (const other of g.units) {
             if (other.owner === "barbarian" && (other.id === bu.id || hexDist(other.q, other.r, siege.q, siege.r) <= 8)) {
-              other.owner = "vandals"; if (!isEliteBarbarian(other)) other.type = "vandal_raider";
+              other.owner = "vandals"; if (!isEliteBarbarian(other) || worldEra(g) < 4) convertUnitPreservingHealth(other, vandalUnitForEra(g));
             }
           }
           for (const cid of CIV_IDS) {
@@ -6701,6 +6867,7 @@ export function runEndTurn(prev: GameState): GameState {
   updateDarkAge(g, darkTurn);
   updateInvasions(g, darkTurn && !isDarkAge(g));
   updateBarbarianEra(g);
+  migrateV12181(g);
   updateDiplomacy(g);
   updateEspionage(g);
   updateCongress(g);
@@ -6759,7 +6926,7 @@ function combatModifiers(g: GameState, attacker: Unit, defender: Unit | null, ci
   const xpA = unitXpBonus(attacker);
   if (xpA.atk > 0) out.push({ fr: `XP attaquant : +${xpA.atk} ATT (${xpA.xp} XP)`, en: `Attacker XP: +${xpA.atk} ATK (${xpA.xp} XP)` });
   if (attacker.atkBonus) out.push({ fr: `Bonus d'attaque de l'unité : +${attacker.atkBonus} ATT`, en: `Unit attack bonus: +${attacker.atkBonus} ATK` });
-  if (g.civs[g.playerCiv]?.leaderId === "brennus") out.push({ fr: "Brennus : +1 ATT en attaque", en: "Brennus: +1 ATK when attacking" });
+  if (attacker.owner === g.playerCiv && g.civs[g.playerCiv]?.leaderId === "brennus") out.push({ fr: "Brennus : +1 ATT en attaque", en: "Brennus: +1 ATK when attacking" });
   if (attacker.type === "catapult" && city) out.push({ fr: "Catapulte contre une ville : +3 ATT", en: "Catapult vs city: +3 ATK" });
   if (defender) {
     const tile = g.tiles[idx(defender.q, defender.r)];
@@ -6813,7 +6980,7 @@ export function previewCombat(g: GameState, attackerId: string, targetQ: number,
   const enemyCity = g.cities.find((c) => c.q === targetQ && c.r === targetR && c.owner !== attacker.owner);
   if (!enemyUnit && !enemyCity) return null;
   if (hexDist(attacker.q, attacker.r, targetQ, targetR) > unitRange(attacker, g)) return null;
-  const aStat = unitStats(attacker, g).atk + (g.civs[g.playerCiv].leaderId === "brennus" ? 1 : 0);
+  const aStat = unitStats(attacker, g).atk + (attacker.owner === g.playerCiv && g.civs[g.playerCiv].leaderId === "brennus" ? 1 : 0);
   const ranged = ud.range !== 1;
   const targetOwner = enemyUnit ? enemyUnit.owner : enemyCity!.owner;
   const declaresWar = targetOwner !== "barbarian" && attacker.owner !== "barbarian"
@@ -6893,7 +7060,7 @@ export function resolvePlayerAttack(prev: GameState, attackerId: string, q: numb
     };
     g.log.unshift(`⚔ Vous attaquez ${CIVS[targetOwner].name} — la guerre est déclarée !`);
   }
-  const aStat = unitStats(attacker, g).atk + (g.civs[g.playerCiv].leaderId === "brennus" ? 1 : 0);
+  const aStat = unitStats(attacker, g).atk + (attacker.owner === g.playerCiv && g.civs[g.playerCiv].leaderId === "brennus" ? 1 : 0);
   attacker.moves = 0;
 
   if (enemyUnit) {
@@ -7150,8 +7317,8 @@ export type MayorGoal = "growth" | "production" | "science" | "gold" | "defense"
  */
 export const NORMAL_PACE = 1.5;
 /** Facteur appliqué uniquement au coût des technologies, pour viser ~400 tours (Normal) et ~200 (Rapide). */
-export const TECH_COST_SCALE = 0.78;
-export const FAST_TECH_COST_SCALE = 0.80;
+export const TECH_COST_SCALE = 0.90;
+export const FAST_TECH_COST_SCALE = 1.00;
 
 export function migrateSpeed(g: GameState): void {
   if (g.speed !== "fast") g.speed = "normal";
@@ -7295,6 +7462,10 @@ export function chooseMayorProduction(g: GameState, city: City): void {
   const strained = income - up.total < 0 && civ.gold < 80;
 
   const setProd = (kind: "unit" | "bldg" | "project", id: string, cost: number) => {
+    if (kind === "unit" && !canCivBuildUnit(civ, id, g)) {
+      id = bestCivMilitaryUnit(city.owner, civ, g);
+      cost = effectiveProdCost("unit", id, civ);
+    }
     city.prod = { kind, id, progress: 0, cost };
     const label = kind === "unit" ? UNITS[id]?.name ?? id : kind === "bldg" ? BUILDINGS[id]?.name ?? id : (CITY_PROJECTS[id]?.name ?? id);
     g.log.unshift("🎩 " + city.name + " : le maire lance " + label + ".");
@@ -7530,6 +7701,7 @@ export function projectStateForCiv(
 ): { view: GameState; visibleUnitIds: string[]; visibleCityIds: string[]; fog: FogState[] } {
   migrateCityTerritories(master);
   migrateNaturalWonders(master);
+  migrateV12181(master);
   syncNaturalWonders(master);
   const fog = recomputeFogForCiv(master, cid, prevFog);
   const myUnits = master.units.filter((u) => u.owner === cid);
@@ -7862,6 +8034,7 @@ export function mergePlayerTurn(
   }
   g.fog = fogByCiv[g.playerCiv] ?? g.fog;
   syncNaturalWonders(g);
+  migrateV12181(g);
   return g;
 }
 

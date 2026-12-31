@@ -25,7 +25,8 @@ export default function CodexPanel({ lang, playerCiv, accentColor }: Props) {
 
   const commonList = Object.values(COMMON_BUILDINGS_V1218);
   const uniqBldgs = Object.values(CIV_UNIQUE_BUILDINGS_V1218).filter((b) => b.civ === civ);
-  const stdUnits = Object.values(UNITS).filter((u) => !u.civ && u.id !== "barb_warrior" && u.id !== "barb_warlord" && u.id !== "steppe_raider" && u.id !== "great_person");
+  const stdUnits = Object.values(UNITS).filter((u) => !u.civ && !u.barbarianOnly && u.id !== "great_person");
+  const barbarianUnits = Object.values(UNITS).filter((u) => u.barbarianOnly);
   const uniqUnits = Object.values(UNITS).filter((u) => u.civ === civ);
 
   const tabBtn = (active: boolean): React.CSSProperties => ({
@@ -140,6 +141,19 @@ export default function CodexPanel({ lang, playerCiv, accentColor }: Props) {
               ))}
             </div>
           ))}
+          <div data-testid="codex-barbarians" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <div style={{ fontWeight: 700, fontSize: 13, marginTop: 4 }}>{lang === "en" ? "Barbarians" : "Barbares"}</div>
+            <div style={{ opacity: 0.78, fontSize: 11 }}>{lang === "en" ? "Barbarian-only units: civilizations cannot build, buy or upgrade to these units." : "Unités réservées aux Barbares : aucune civilisation ne peut les construire, les acheter ni améliorer une unité vers celles-ci."}</div>
+            {barbarianUnits.map((u) => (
+              <div key={u.id} style={{ padding: "6px 8px", borderRadius: 8, background: "rgba(128,128,128,0.08)", fontSize: 12 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 6, flexWrap: "wrap" }}>
+                  <strong>{u.icon} {tUnit(lang, u.id)} ({lang === "en" ? "Era" : "Ère"} {u.era})</strong>
+                  <span style={{ fontSize: 11 }}>⚔{u.atk} 🛡{u.def} 👣{u.mov} ❤{u.hp}</span>
+                </div>
+                <div style={{ opacity: 0.78, fontSize: 11, marginTop: 2 }}>{tUnitSpecial(lang, u.id)}</div>
+              </div>
+            ))}
+          </div>
         </>
       )}
     </div>
