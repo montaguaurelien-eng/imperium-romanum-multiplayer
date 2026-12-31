@@ -92,7 +92,12 @@ export interface Unit {
   plannedPath?: [number, number][]; pathKnownThreats?: string[]; pathTurn?: number; aiGarrisonTurn?: number;
   exploring?: boolean;
   naturalNavalBonus?: boolean;
-  loyalty?: number; greatPersonId?: string; mergedGreatPeople?: string[]; defBonus?: number; armyMov?: number;   rebelFrom?: CivId; rebelTurn?: number;
+  loyalty?: number; greatPersonId?: string; mergedGreatPeople?: string[]; defBonus?: number; armyMov?: number; rebelFrom?: CivId; rebelTurn?: number;
+  /** Déplacement net est-ouest en colonnes pour le Premier tour du monde (v12.19). */
+  circNavNet?: number;
+  circumnavBonus?: boolean;
+  aiNavDir?: 1 | -1;
+  aiPrevTile?: number;
 }
 export interface City {
   id: string; name: string; owner: CivId; q: number; r: number; isCapital: boolean;
@@ -185,11 +190,35 @@ export interface GameState {
   congress?: CongressState;
   culturalStats?: CulturalStats;
   difficulty?: Difficulty;
+  /** Carte ronde rebouclable est-ouest (cylindre, v12.19). Absent = false (anciennes sauvegardes). */
+  wrapX?: boolean;
+  /** Premier tour du monde 🌍 (v12.19). Uniquement sur les cartes rebouclables. */
+  circumnavigation?: CircumnavigationRecord | null;
+}
+export interface CircumnavigationRecord {
+  civ: CivId;
+  turn: number;
+  unitType?: string;
+  era: number;
+  goldBonus: number;
+  sciBonus: number;
 }
 
 // ─── COMPACT DATA TABLES ────────────────────────────────────────────────────
 export let MAP_W = 80;
 export let MAP_H = 52;
+export let MAP_WRAP_X = false;
+export function setMapWrapX(wrap: boolean): void {
+  MAP_WRAP_X = !!wrap;
+}
+export function isWrappingMapType(mapType?: MapType): boolean {
+  return mapType === "continents" || mapType === "pangaea" || mapType === "earth" || mapType === "archipelago";
+}
+export function syncMapState(g?: { w?: number; h?: number; wrapX?: boolean } | null): void {
+  if (!g) return;
+  if (g.w && g.h && (g.w !== MAP_W || g.h !== MAP_H)) setMapDimensions(g.w, g.h);
+  setMapWrapX(!!g.wrapX);
+}
 export type MapSize = "normal" | "small" | "tiny";
 export const MAP_SIZE_DIMS: Record<MapSize, [number, number]> = {
   normal: [80, 52],
@@ -302,7 +331,7 @@ export const CIVS: Record<CivId, CivDef> = {
     uniqueUnit: "hoplite", uniqueBldg: "acropolis", start: [58, 27],
     cities: ["Athènes","Sparte","Corinthe","Thèbes","Argos","Delphes","Thessalonique","Rhodes","Cnossos","Milet"],
     leaders: [
-      { id: "pericles",  name: "Périclès",  title: "Stratège d'Athènes", bonus: "+1 Sci dans la capitale, +1 Or par ville" },
+      { id: "pericles",  name: "Périclès",  title: "Stratège d'Athènes", bonus: "+1 Or par ville, +1 Culture dans la capitale" },
       { id: "alexander", name: "Alexandre", title: "Conquérant",         bonus: "+1 ATT & +1 MOUV Hoplite et Cavalerie" },
     ],
   },
@@ -530,23 +559,81 @@ export const ERA_NAMES: Record<number, string> = { 1: "Ère I — Archaïque", 2
 // ─── HEX GEOMETRY (odd-r offset, pointy-top) ────────────────────────────────
 export const idx = (q: number, r: number): number => r * MAP_W + q;
 export const inBounds = (q: number, r: number): boolean => q >= 0 && q < MAP_W && r >= 0 && r < MAP_H;
+export const wrapQ = (q: number, w = MAP_W): number => ((q % w) + w) % w;
+export const wrappedDeltaQ = (q1: number, q2: number, wrap = MAP_WRAP_X, w = MAP_W): number => {
+  let dq = q2 - q1;
+  if (!wrap) return dq;
+  if (dq > w / 2) dq -= w;
+  else if (dq < -w / 2) dq += w;
+  return dq;
+};
+export const worldWidthPx = (w = MAP_W): number => w * HEX_R * Math.sqrt(3);
 export const hexToPixel = (q: number, r: number): [number, number] => {
   const x = HEX_R * Math.sqrt(3) * (q + 0.5 * (r & 1));
   const y = HEX_R * 1.5 * r;
   return [x, y];
 };
-export const hexDist = (q1: number, r1: number, q2: number, r2: number): number => {
+const hexDistFlat = (q1: number, r1: number, q2: number, r2: number): number => {
   const x1 = q1 - ((r1 - (r1 & 1)) >> 1), z1 = r1, y1 = -x1 - z1;
   const x2 = q2 - ((r2 - (r2 & 1)) >> 1), z2 = r2, y2 = -x2 - z2;
   return Math.max(Math.abs(x1 - x2), Math.abs(y1 - y2), Math.abs(z1 - z2));
 };
-export const neighbors = (q: number, r: number): [number, number][] => {
+export const hexDist = (q1: number, r1: number, q2: number, r2: number, wrap = MAP_WRAP_X, w = MAP_W): number => {
+  const d0 = hexDistFlat(q1, r1, q2, r2);
+  if (!wrap) return d0;
+  const d1 = hexDistFlat(q1, r1, q2 + w, r2);
+  const d2 = hexDistFlat(q1, r1, q2 - w, r2);
+  return d0 <= d1 ? (d0 <= d2 ? d0 : d2) : (d1 <= d2 ? d1 : d2);
+};
+export const neighbors = (q: number, r: number, wrap = MAP_WRAP_X): [number, number][] => {
   const odd = r & 1;
   const d: [number, number][] = odd
     ? [[1,0],[1,-1],[0,-1],[-1,0],[0,1],[1,1]]
     : [[1,0],[0,-1],[-1,-1],[-1,0],[-1,1],[0,1]];
-  return d.map(([dq, dr]): [number, number] => [q + dq, r + dr]).filter(([nq, nr]) => inBounds(nq, nr));
+  const out: [number, number][] = [];
+  for (const [dq, dr] of d) {
+    const nr = r + dr;
+    if (nr < 0 || nr >= MAP_H) continue;
+    const nq = wrap ? wrapQ(q + dq) : q + dq;
+    if (nq >= 0 && nq < MAP_W) out.push([nq, nr]);
+  }
+  return out;
 };
+export function forEachHexInRadius(
+  cq: number,
+  cr: number,
+  radius: number,
+  fn: (q: number, r: number, dist: number) => boolean | void,
+  w = MAP_W,
+  h = MAP_H,
+  wrap = MAP_WRAP_X,
+): void {
+  const rMin = Math.max(0, cr - radius);
+  const rMax = Math.min(h - 1, cr + radius);
+  for (let r = rMin; r <= rMax; r++) {
+    if (wrap) {
+      if (radius * 2 + 1 <= w) {
+        for (let dq = -radius; dq <= radius; dq++) {
+          const q = wrapQ(cq + dq, w);
+          const d = hexDist(cq, cr, q, r, true, w);
+          if (d <= radius && fn(q, r, d) === false) return;
+        }
+      } else {
+        for (let q = 0; q < w; q++) {
+          const d = hexDist(cq, cr, q, r, true, w);
+          if (d <= radius && fn(q, r, d) === false) return;
+        }
+      }
+    } else {
+      const qMin = Math.max(0, cq - radius);
+      const qMax = Math.min(w - 1, cq + radius);
+      for (let q = qMin; q <= qMax; q++) {
+        const d = hexDist(cq, cr, q, r, false, w);
+        if (d <= radius && fn(q, r, d) === false) return;
+      }
+    }
+  }
+}
 
 // ─── MEDITERRANEAN MAP GENERATOR (56×36) ────────────────────────────────────
 export function seededRand(seed: number): () => number {
@@ -800,17 +887,15 @@ export function grantGreatPerson(g: GameState, cid: CivId, id: string, origin?: 
   if (!anchor) return;
   let spot: [number, number] | null = null;
   for (let radius = 0; radius <= 4 && !spot; radius++) {
-    for (let r = anchor.r - radius; r <= anchor.r + radius && !spot; r++) {
-      for (let q = anchor.q - radius; q <= anchor.q + radius; q++) {
-        if (!inBounds(q, r) || hexDist(anchor.q, anchor.r, q, r) !== radius) continue;
-        const t = g.tiles[idx(q, r)];
-        if (TERRAINS[t.terrain].water || TERRAINS[t.terrain].impassable) continue;
-        if (g.units.some((u) => u.q === q && u.r === r)) continue;
-        if (g.cities.some((c) => c.q === q && c.r === r && c.owner !== cid)) continue;
-        spot = [q, r];
-        break;
-      }
-    }
+    forEachHexInRadius(anchor.q, anchor.r, radius, (q, r, d) => {
+      if (d !== radius) return;
+      const t = g.tiles[idx(q, r)];
+      if (TERRAINS[t.terrain].water || TERRAINS[t.terrain].impassable) return;
+      if (g.units.some((u) => u.q === q && u.r === r)) return;
+      if (g.cities.some((c) => c.q === q && c.r === r && c.owner !== cid)) return;
+      spot = [q, r];
+      return false;
+    }, g.w, g.h, !!g.wrapX);
   }
   if (!spot) spot = [anchor.q, anchor.r];
   const unit = createUnit("great_person", cid, spot[0], spot[1], civ);
@@ -1047,7 +1132,6 @@ export function cityScienceBreakdown(city: City, tiles: Tile[], civ: CivState): 
   for (const bid of city.buildings) bldgSci += BUILDINGS[bid]?.sci ?? 0;
   let bonuses = 0;
   if (civ.techs.includes("philosophy")) bonuses += 2;
-  if (civ.leaderId === "pericles" && city.isCapital) bonuses += 1;
   if (civ.leaderId === "cleopatra" && city.isCapital) bonuses += 2;
   for (const id of city.greatPeople ?? []) bonuses += GREAT_PEOPLE[id]?.sci ?? 0;
   for (const id of civ.techs) bonuses += TECH_MAP[id]?.bonus?.[3] ?? 0;
@@ -1223,7 +1307,7 @@ export function cityYields(city: City, tiles: Tile[], civ: CivState, g?: GameSta
     if (isCityCoastal(city, tiles)) gold += 3;
     if (city.buildings.includes("market") || city.buildings.includes("cothon") || city.buildings.includes("harbor")) gold += 2;
   }
-  if (civ.leaderId === "pericles") { if (city.isCapital) sci += 1; gold += 1; }
+  if (civ.leaderId === "pericles") { gold += 1; }
   if (civ.leaderId === "cleopatra") {
     if (city.isCapital) sci += 2;
     if (city.buildings.includes("market") || city.buildings.includes("forum")) gold += 3;
@@ -1484,6 +1568,53 @@ function normalizeGreekFounder(civ: CivState): void {
   }
 }
 
+export const CIRCUMNAV_SCORE_BONUS = 40;
+export function circumnavigationBonuses(era: number): { gold: number; sci: number } {
+  const e = Math.max(1, Math.min(4, Math.round(era || 1)));
+  return { gold: 80 + e * 40, sci: 40 + e * 25 };
+}
+export function applyCircumnavNavalBonus(g: GameState, cid: CivId): void {
+  for (const u of g.units) {
+    if (u.owner === cid && UNITS[u.type]?.naval && !u.circumnavBonus) {
+      u.maxMoves += 1;
+      u.moves += 1;
+      u.circumnavBonus = true;
+    }
+  }
+}
+export function awardCircumnavigation(g: GameState, u: Unit): boolean {
+  if (!g.wrapX || g.circumnavigation || u.owner === "barbarian") return false;
+  const cid = u.owner as CivId;
+  const civ = g.civs[cid];
+  if (!civ || !civ.alive) return false;
+  const era = getCivEra(civ);
+  const { gold: goldBonus, sci: sciBonus } = circumnavigationBonuses(era);
+  civ.gold += goldBonus;
+  civ.techProgress += sciBonus;
+  applyCircumnavNavalBonus(g, cid);
+  g.circumnavigation = { civ: cid, turn: g.turn, unitType: u.type, era, goldBonus, sciBonus };
+  const civNameFr = CIVS[cid].name;
+  const title = "🌍 Premier tour du monde !";
+  const titleEn = "🌍 First Circumnavigation!";
+  const body = `${civNameFr} est la première civilisation à faire le tour du monde ! Bonus : +1 MOUV permanent à tous ses navires, +${goldBonus} Or, +${sciBonus} Science et +${CIRCUMNAV_SCORE_BONUS} points de score.`;
+  const bodyEn = `${civNameFr} is the first civilization to circumnavigate the globe! Bonus: +1 permanent MOV for all ships, +${goldBonus} Gold, +${sciBonus} Science, and +${CIRCUMNAV_SCORE_BONUS} score.`;
+  g.discovery = { title, body, titleEn, bodyEn };
+  g.log.unshift(`🌍 ${civNameFr} réussit le Premier tour du monde (+1 MOUV naval, +${goldBonus} Or, +${sciBonus} Sci, +${CIRCUMNAV_SCORE_BONUS} score) !`);
+  pushMoment(g, "circumnavigation", `🌍 ${civNameFr} réussit le Premier tour du monde !`, `🌍 ${civNameFr} completes the First Circumnavigation!`, { civ: cid });
+  return true;
+}
+export function recordUnitMove(g: GameState, u: Unit, fromQ: number, toQ: number): void {
+  if (!g.wrapX || g.circumnavigation || u.owner === "barbarian") return;
+  const dq = wrappedDeltaQ(fromQ, toQ, true, g.w);
+  if (dq === 0) return;
+  u.circNavNet = (u.circNavNet ?? 0) + dq;
+  if (Math.abs(u.circNavNet) >= g.w) awardCircumnavigation(g, u);
+}
+export function migrateV1219(g: GameState): void {
+  if (g.wrapX === undefined) g.wrapX = false;
+  syncMapState(g);
+  if (g.circumnavigation?.civ) applyCircumnavNavalBonus(g, g.circumnavigation.civ);
+}
 export function migrateV12181(g: GameState): void {
   if (!g || !Array.isArray(g.units) || !g.civs) return;
   normalizeGreekFounder(g.civs.greece);
@@ -1540,6 +1671,8 @@ export function createUnit(type: string, owner: CivId, q: number, r: number, civ
   if (civ.leaderId === "alexander" && (type === "hoplite" || type === "cavalry")) mov += 1;
   if (ud.naval && civ.techs.includes("navigation")) mov += 1;
   if (ud.naval && g?.worldWondersBuilt["w_lighthouse"] === owner) mov += 1;
+  const hasCircumnav = !!ud.naval && g?.circumnavigation?.civ === owner;
+  if (hasCircumnav) mov += 1;
   if (ud.naval && city?.buildings.includes("cothon")) maxHp += 2;
   if (!ud.civil && city?.buildings.includes("barracks")) { atkBonus += 1; maxHp += 2; }
   if (!ud.civil && city?.buildings.includes("forge")) atkBonus += 1;
@@ -1565,6 +1698,7 @@ export function createUnit(type: string, owner: CivId, q: number, r: number, civ
     moves: mov + (ud.civil && civ.spec === "explore" ? 1 : 0), maxMoves: mov + (ud.civil && civ.spec === "explore" ? 1 : 0),
     logistics: !!ud.civil && civ.spec === "explore",
     atkBonus, charges: workerCharges, xp: startingKills * 5, kills: startingKills, ruinsFound: 0, loyalty: 100,
+    ...(hasCircumnav ? { circumnavBonus: true } : {}),
   };
 }
 
@@ -1645,11 +1779,9 @@ function territoryClaims(g: GameState): Map<number, City> {
 function nearbyCityTiles(g: GameState, q: number, r: number): number[] {
   const out: number[] = [];
   for (let radius = 1; radius <= CITY_RADIUS; radius++) {
-    for (let tr = Math.max(0, r - radius); tr <= Math.min(g.h - 1, r + radius); tr++) {
-      for (let tq = Math.max(0, q - radius); tq <= Math.min(g.w - 1, q + radius); tq++) {
-        if (hexDist(q, r, tq, tr) === radius) out.push(tr * g.w + tq);
-      }
-    }
+    forEachHexInRadius(q, r, radius, (tq, tr, d) => {
+      if (d === radius) out.push(tr * g.w + tq);
+    }, g.w, g.h, !!g.wrapX);
   }
   return out;
 }
@@ -1694,6 +1826,7 @@ export function cityCultureBreakdown(city: City, tiles: Tile[]): { base: number;
 export function cityCulturePerTurn(city: City, tiles: Tile[], g?: GameState): number {
   let total = cityCultureBreakdown(city, tiles).total;
   if (g) {
+    if (city.isCapital && g.civs[city.owner]?.leaderId === "pericles") total += 1;
     if (hasActiveResolution(g, "wonder_protection")) {
       total += city.buildings.filter((b) => BUILDINGS[b]?.wonder).length * 2;
     }
@@ -1829,7 +1962,7 @@ function borderMessage(g: GameState, city: City, ti: number, bought: boolean): v
 /** Accumulation de culture et extension automatique. */
 export function growCityBorders(g: GameState, city: City): void {
   if (city.cultureBase === undefined) city.cultureBase = Math.min(city.ownedTiles.length, 6);
-  city.culture = (city.culture ?? 0) + cityCulturePerTurn(city, g.tiles);
+  city.culture = (city.culture ?? 0) + cityCulturePerTurn(city, g.tiles, g);
   let guard = 0;
   while (guard++ < 5) {
     const cost = cultureTileCost(g, city);
@@ -2268,13 +2401,10 @@ export function applyLogistics(g: GameState, u: Unit): void {
 }
 
 export function recomputeFog(g: GameState): FogState[] {
+  syncMapState(g);
   const fog: FogState[] = g.fog.map((f) => (f === 2 ? 1 : f));
   const reveal = (cq: number, cr: number, rad: number) => {
-    for (let r = Math.max(0, cr - rad); r <= Math.min(MAP_H - 1, cr + rad); r++) {
-      for (let q = Math.max(0, cq - rad); q <= Math.min(MAP_W - 1, cq + rad); q++) {
-        if (hexDist(cq, cr, q, r) <= rad) fog[idx(q, r)] = 2;
-      }
-    }
+    forEachHexInRadius(cq, cr, rad, (q, r) => { fog[idx(q, r)] = 2; }, g.w, g.h, !!g.wrapX);
   };
   for (const u of g.units) if (u.owner === g.playerCiv) reveal(u.q, u.r, (UNITS[u.type].naval ? 3 : 2) + (isDiscoverer(u) ? 1 : 0) + (g.civs[g.playerCiv].spec === "explore" ? 1 : 0));
   for (const c of g.cities) if (c.owner === g.playerCiv) reveal(c.q, c.r, 3 + c.buildings.reduce((a, id) => a + (BUILDINGS[id]?.vision ?? 0), 0));
@@ -2764,6 +2894,8 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
   uidCounter = 1;
   const mapSize = applyMapSize(options?.mapSize);
   const mapType: MapType = options?.mapType ?? "continents";
+  const wrapX = isWrappingMapType(mapType);
+  setMapWrapX(wrapX);
   const difficulty: Difficulty = options?.difficulty === "easy" || options?.difficulty === "hard" || options?.difficulty === "emperor" ? options.difficulty : "normal";
   let tiles: Tile[];
   let atlantisTiles: [number, number][] = ATLANTIS.map(([q, r]) => [q, r] as [number, number]);
@@ -2844,7 +2976,7 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
     darkAge: initialDarkAge(),
     log: [`🏛 753 av. J.-C. — Vous guidez ${CIVS[playerCiv].name}. Fondez votre capitale avec votre Colon !`, "🗺 Explorez le brouillard : ruines antiques sur terre et épaves en mer."],
     discovery: null, warAlert: null, victory: null,
-    mapType, mapSeed, mapPresetId, atlantisTiles, mapSize, territoryVersion: 3, diplomacy: initialDiplomacy(), espionage: initialEspionage(), congress: initialCongress(), culturalStats: { flips: 0, warnings: 0 }, difficulty,
+    mapType, mapSeed, mapPresetId, atlantisTiles, mapSize, wrapX, circumnavigation: null, territoryVersion: 3, diplomacy: initialDiplomacy(), espionage: initialEspionage(), congress: initialCongress(), culturalStats: { flips: 0, warnings: 0 }, difficulty,
   };
   g.log.unshift("🗺 Carte : " + mapLabelFr + ".");
   if (founder) normalizeGreekFounder(g.civs[playerCiv]);
@@ -2940,9 +3072,9 @@ export function triggerPoi(g: GameState, u: Unit, tile: Tile): void {
   if (reward === "map") {
     const radius = 6;
     if (u.owner === g.playerCiv) {
-      for (let r = Math.max(0, u.r - radius); r <= Math.min(MAP_H - 1, u.r + radius); r++)
-        for (let q = Math.max(0, u.q - radius); q <= Math.min(MAP_W - 1, u.q + radius); q++)
-          if (hexDist(u.q, u.r, q, r) <= radius && g.fog[idx(q, r)] === 0) g.fog[idx(q, r)] = 1;
+      forEachHexInRadius(u.q, u.r, radius, (q, r) => {
+        if (g.fog[idx(q, r)] === 0) g.fog[idx(q, r)] = 1;
+      }, g.w, g.h, !!g.wrapX);
     }
     body = `Carte de la région découverte ! Le brouillard se dissipe sur ${radius} cases autour de la ruine.`;
     bodyEn = `Regional map discovered! Fog of war is cleared across ${radius} tiles around the ruin.`;
@@ -3821,23 +3953,27 @@ export function ruleParagraphs(tab: RuleTab): string[] {
       return [
         "L'Atlantide est une île de 6 cases terrestres en océan profond. Chaque case porte une ressource forte (Blé, Or, Marbre, Fer, Vignoble, Chevaux) et +2 Nourriture, +2 Production, +2 Or et +1 Science. L'île conserve 3 ruines et 1 sanctuaire.",
         "La Navigation côtière permet aux unités terrestres de s'embarquer en mer côtière. La Construction navale ou la Haute mer permet de traverser la haute mer.",
+        "Cartes rondes : toutes les cartes mondiales (Continents, Pangée, Terre, Archipel) rebouclent d'est en ouest. Seule la Méditerranée historique reste bornée. La première civilisation dont une unité fait le tour complet du monde reçoit +1 MOUV permanent pour tous ses navires, un gros bonus d'Or et de Science selon son ère, et +40 points de score !",
         "Les ruines donnent des récompenses. Le sanctuaire recrute Atlas d'Atlantide, un Personnage illustre qui apporte +4 Production, +4 Or, +4 Science et +4 Hygiène à une ville, ou peut rejoindre une armée. Une Galère adjacente peut explorer ces lieux depuis la mer.",
         "Un Colon embarqué peut débarquer sur n'importe laquelle des 6 cases et y fonder une ville, même si la ruine ou le sanctuaire a déjà été ramassé. L'île est trop petite pour accueillir une deuxième ville.",
         "Faites atteindre 30 habitants à votre ville d'Atlantide pour remporter la victoire de l'Atlantide. Construisez suffisamment de bâtiments d'Hygiène pour soutenir sa croissance."
       ];
     case "scores":
       return [
-        "Le score d'une civilisation = population × 2 + villes × 10 + technologies × 3 + unités militaires × 3 + Merveilles × 12 + Or ÷ 5 (arrondi) + revenu des routes commerciales × 2.",
+        "Le score d'une civilisation = population × 2 + villes × 10 + technologies × 3 + unités militaires × 3 + Merveilles × 12 + Or ÷ 5 (arrondi) + revenu des routes commerciales × 2 (+40 points pour le Premier tour du monde 🌍).",
         "Le classement est recalculé à chaque tour et consultable dans ☰ → 🏆 Scores. Les civilisations que vous n'avez pas encore rencontrées apparaissent comme « Civilisation inconnue » : leur score reste visible, mais leur nom est masqué.",
         "L'historique (score, population, science, armée, villes) est enregistré à chaque fin de tour. Les graphiques et la chronologie des grands moments sont disponibles depuis l'onglet Scores et à la fin de la partie.",
       ];
   }
 }
 
-export function safeCamera(c: { x: number; y: number; zoom: number }): { x: number; y: number; zoom: number } {
+export function safeCamera(c: { x: number; y: number; zoom: number }, wrap = MAP_WRAP_X): { x: number; y: number; zoom: number } {
   const [maxX, maxY] = hexToPixel(MAP_W - 1, MAP_H - 1);
   const zoom = Number.isFinite(c.zoom) && c.zoom > 0 ? Math.max(0.45, Math.min(2, c.zoom)) : 1;
-  const x = Number.isFinite(c.x) ? Math.max(-100, Math.min(maxX + 100, c.x)) : maxX / 2;
+  const ww = worldWidthPx();
+  const x = Number.isFinite(c.x)
+    ? (wrap ? ((c.x % ww) + ww) % ww : Math.max(-100, Math.min(maxX + 100, c.x)))
+    : maxX / 2;
   const y = Number.isFinite(c.y) ? Math.max(-100, Math.min(maxY + 100, c.y)) : maxY / 2;
   return { x, y, zoom };
 }
@@ -4089,16 +4225,17 @@ export function syncCapitals(g: GameState): void {
 
 export function findFreeSpot(g: GameState, anchor: { q: number; r: number }, maxRadius = 5): [number, number] | null {
   for (let radius = 1; radius <= maxRadius; radius++) {
-    for (let r = anchor.r - radius; r <= anchor.r + radius; r++) {
-      for (let q = anchor.q - radius; q <= anchor.q + radius; q++) {
-        if (!inBounds(q, r) || hexDist(anchor.q, anchor.r, q, r) !== radius) continue;
-        const td = TERRAINS[g.tiles[idx(q, r)].terrain];
-        if (td.water || td.impassable) continue;
-        if (g.units.some((u) => u.q === q && u.r === r)) continue;
-        if (g.cities.some((c) => c.q === q && c.r === r)) continue;
-        return [q, r];
-      }
-    }
+    let found: [number, number] | null = null;
+    forEachHexInRadius(anchor.q, anchor.r, radius, (q, r, d) => {
+      if (d !== radius) return;
+      const td = TERRAINS[g.tiles[idx(q, r)].terrain];
+      if (td.water || td.impassable) return;
+      if (g.units.some((u) => u.q === q && u.r === r)) return;
+      if (g.cities.some((c) => c.q === q && c.r === r)) return;
+      found = [q, r];
+      return false;
+    }, g.w, g.h, !!g.wrapX);
+    if (found) return found;
   }
   return null;
 }
@@ -4310,12 +4447,14 @@ export function reachableThisTurn(g: GameState, u: Unit): Map<number, { left: nu
 }
 
 export function findUnitPath(g: GameState, u: Unit, q: number, r: number): [number, number][] | null {
+  syncMapState(g);
   if (!inBounds(q, r) || !Number.isFinite(u.moves) || u.moves <= 0) return null;
   if (u.q === q && u.r === r) return null;
   return reachableThisTurn(g, u).get(idx(q, r))?.path ?? null;
 }
 
 export function findLongPath(g: GameState, u: Unit, q: number, r: number): [number, number][] | null {
+  syncMapState(g);
   if (!inBounds(q, r) || (u.q === q && u.r === r)) return null;
   const map = movementMap(g, u);
   if (!map.pass(q, r) || g.fog[idx(q, r)] === 0) return null;
@@ -4396,9 +4535,12 @@ export function cancelPlannedPath(g: GameState, u: Unit, reason: string): void {
 }
 
 export function stepUnit(g: GameState, u: Unit, q: number, r: number): boolean {
+  syncMapState(g);
   const t = g.tiles[idx(q, r)];
   const cost = stepMoveCost(t, u.moves);
+  const prevQ = u.q;
   u.q = q; u.r = r;
+  recordUnitMove(g, u, prevQ, q);
   u.moves = Math.max(0, Math.round((u.moves - cost) * 100) / 100);
   u.acted = true; u.fortified = false; u.skipped = false;
   const naval = UNITS[u.type].naval;
@@ -5060,9 +5202,9 @@ export function updateChoiceEvents(g: GameState): void {
 }
 
 export function revealEventArea(g: GameState, cq: number, cr: number, radius: number): void {
-  for (let r = Math.max(0, cr - radius); r <= Math.min(MAP_H - 1, cr + radius); r++)
-    for (let q = Math.max(0, cq - radius); q <= Math.min(MAP_W - 1, cq + radius); q++)
-      if (hexDist(cq, cr, q, r) <= radius && g.fog[idx(q, r)] === 0) g.fog[idx(q, r)] = 1;
+  forEachHexInRadius(cq, cr, radius, (q, r) => {
+    if (g.fog[idx(q, r)] === 0) g.fog[idx(q, r)] = 1;
+  }, g.w, g.h, !!g.wrapX);
 }
 
 export function resolveChoiceEvent(prev: GameState, choiceIndex: number): GameState {
@@ -5235,7 +5377,7 @@ export function spawnDarkAgeHorde(g: GameState, early = false): void {
       const wild: [number, number][] = [];
       for (const t of g.tiles) {
         if (t.owner || TERRAINS[t.terrain].water || TERRAINS[t.terrain].impassable) continue;
-        if (t.q <= 2 || t.r <= 2 || t.q >= MAP_W - 3 || t.r >= MAP_H - 3) wild.push([t.q, t.r]);
+        if (t.r <= 2 || t.r >= MAP_H - 3 || (!g.wrapX && (t.q <= 2 || t.q >= MAP_W - 3))) wild.push([t.q, t.r]);
       }
       const offset = wild.length ? Math.floor(Math.random() * wild.length) : 0;
       for (let k = 0; k < wild.length && !spot; k++) {
@@ -5724,6 +5866,7 @@ export function decodeSave(text: string): SaveData {
   if (game.difficulty !== "easy" && game.difficulty !== "hard" && game.difficulty !== "emperor") game.difficulty = "normal";
   migrateV1218(game, BUILDINGS);
   migrateV12181(game);
+  migrateV1219(game);
   trimEarlyBarbarians(game);
   normalizeNaturalWonderCitizens(game);
   for (const c of game.cities) {
@@ -6182,6 +6325,7 @@ export function transferCity(g: GameState, city: City, owner: CivId): void {
 }
 
 export function runEndTurn(prev: GameState): GameState {
+  syncMapState(prev);
   const g: GameState = {
     ...prev,
     turn: prev.turn + 1,
@@ -6219,6 +6363,7 @@ export function runEndTurn(prev: GameState): GameState {
   migrateCityTerritories(g);
   migrateNaturalWonders(g);
   migrateV12181(g);
+  migrateV1219(g);
   syncCapitals(g);
   syncEconomy(g);
 
@@ -6523,6 +6668,11 @@ export function runEndTurn(prev: GameState): GameState {
         else c.prod = { kind: "project", id: "project_fair", progress: 0, cost: projectCost("project_fair", ai) };
       } else if (hygieneBuilding) {
         c.prod = { kind: "bldg", id: hygieneBuilding.id, progress: 0, cost: effectiveProdCost("bldg", hygieneBuilding.id, ai, c) };
+      } else if (g.wrapX && !g.circumnavigation && ai.techs.includes("shipbuilding") && isCityCoastal(c, g.tiles)
+        && (g.cities.filter((x) => x.owner === cid).length >= 2 || g.turn >= 45)
+        && !g.units.some((u) => u.owner === cid && UNITS[u.type]?.naval) && Math.random() < 0.45) {
+        const navCands = Object.values(UNITS).filter((u) => u.naval && (!u.civ || u.civ === cid) && canCivBuildUnit(ai, u.id, g)).sort((a, b) => b.mov - a.mov || a.cost - b.cost);
+        if (navCands.length > 0) c.prod = { kind: "unit", id: navCands[0].id, progress: 0, cost: aiUnitCost(navCands[0].id) };
       } else if (!c.buildings.includes("monument") && BUILDINGS.monument && !buildingRequirementIssue(c, BUILDINGS.monument, g.tiles, ai)) {
         c.prod = { kind: "bldg", id: "monument", progress: 0, cost: effectiveProdCost("bldg", "monument", ai, c) };
       } else if (cityMood(c, g.tiles, g).kind === "unhappy" && Object.values(BUILDINGS).some((b) => !b.wonder && (CULTURE_BUILDINGS[b.id] ?? 0) > 0 && (!b.civ || b.civ === cid) && (!b.tech || ai.techs.includes(b.tech)) && !buildingRequirementIssue(c, b, g.tiles, ai) && !c.buildings.includes(b.id))) {
@@ -6603,10 +6753,45 @@ export function runEndTurn(prev: GameState): GameState {
             return canEnterTile(u, t, g) && !TERRAINS[t.terrain].water && canPassUnits(g, u, nq, nr) && !g.cities.some((c) => c.q === nq && c.r === nr && c.owner !== cid);
           }).sort((a, b) => hexDist(a[0], a[1], tg.q, tg.r) - hexDist(b[0], b[1], tg.q, tg.r))[0];
           if (step && hexDist(step[0], step[1], tg.q, tg.r) < hexDist(u.q, u.r, tg.q, tg.r)) {
+            const prevQ = u.q;
             u.q = step[0]; u.r = step[1];
+            recordUnitMove(g, u, prevQ, u.q);
             u.aiGarrisonTurn = g.turn;
           }
         }
+      }
+    }
+    // AI naval exploration & circumnavigation (v12.19)
+    for (const u of g.units.filter((x) => x.owner === cid && UNITS[x.type]?.naval)) {
+      if (!u.aiNavDir) u.aiNavDir = Math.random() < 0.5 ? 1 : -1;
+      const steps = Math.max(1, Math.round(u.maxMoves));
+      for (let st = 0; st < steps; st++) {
+        const curIdx = idx(u.q, u.r);
+        const nbs = neighbors(u.q, u.r).filter(([nq, nr]) => {
+          const nt = g.tiles[idx(nq, nr)];
+          return canEnterTile(u, nt, g) && canPassUnits(g, u, nq, nr) && !g.cities.some((c) => c.q === nq && c.r === nr && c.owner !== cid);
+        });
+        if (!nbs.length) break;
+        const dir = u.aiNavDir;
+        const scoreNb = ([nq, nr]: [number, number]) => {
+          const ni = idx(nq, nr);
+          const dq = wrappedDeltaQ(u.q, nq, !!g.wrapX, g.w);
+          let sc = dq * dir * 4;
+          if (ni === u.aiPrevTile) sc -= 3.5;
+          if (g.tiles[ni].poi === "wreck") sc += 2.5;
+          if (nr <= 1 || nr >= g.h - 2) sc -= 1.2;
+          return sc + Math.random() * 0.6;
+        };
+        nbs.sort((a, b) => scoreNb(b) - scoreNb(a));
+        const pick = nbs[0];
+        const prevQ = u.q;
+        const dqStep = wrappedDeltaQ(prevQ, pick[0], !!g.wrapX, g.w);
+        if (dqStep * dir <= 0 && Math.random() < 0.12) u.aiNavDir = (dir === 1 ? -1 : 1);
+        u.aiPrevTile = curIdx;
+        u.q = pick[0]; u.r = pick[1];
+        recordUnitMove(g, u, prevQ, u.q);
+        const aiPoi = g.tiles[idx(u.q, u.r)].poi;
+        if (aiPoi === "wreck") triggerPoi(g, u, g.tiles[idx(u.q, u.r)]);
       }
     }
     // AI military movement / combat
@@ -6675,7 +6860,9 @@ export function runEndTurn(prev: GameState): GameState {
           const pCity = g.cities.find((c) => c.owner === g.playerCiv);
           if (pCity) pick = [...nbs].sort((a, b) => hexDist(a[0], a[1], pCity.q, pCity.r) - hexDist(b[0], b[1], pCity.q, pCity.r))[0];
         }
+        const prevQ = u.q;
         u.q = pick[0]; u.r = pick[1];
+        recordUnitMove(g, u, prevQ, u.q);
         const aiPoi = g.tiles[idx(u.q, u.r)].poi;
         if (aiPoi === "ruin" || aiPoi === "atlantis") triggerPoi(g, u, g.tiles[idx(u.q, u.r)]);
       }
@@ -6899,6 +7086,7 @@ export function runEndTurn(prev: GameState): GameState {
   updateInvasions(g, darkTurn && !isDarkAge(g));
   updateBarbarianEra(g);
   migrateV12181(g);
+  migrateV1219(g);
   updateDiplomacy(g);
   updateEspionage(g);
   updateCongress(g);
@@ -7108,7 +7296,7 @@ export function resolvePlayerAttack(prev: GameState, attackerId: string, q: numb
       awardKillXp(attacker, g);
       g.log.unshift(`⚔ ${ud.name} élimine ${UNITS[defU.type].name} (${factionName(defU.owner)}) !`);
       if (ud.range === 1 && !enemyCity) {
-        attacker.q = q; attacker.r = r;
+        const prevAtkQ = attacker.q; attacker.q = q; attacker.r = r; recordUnitMove(g, attacker, prevAtkQ, q);
         if (g.tiles[idx(q, r)].poi === "barb_camp") triggerPoi(g, attacker, g.tiles[idx(q, r)]);
       }
     }
@@ -7131,7 +7319,7 @@ export function resolvePlayerAttack(prev: GameState, attackerId: string, q: numb
       for (const oti of tgtC.ownedTiles) g.tiles[oti].owner = g.playerCiv;
       g.tiles[idx(tgtC.q, tgtC.r)].owner = g.playerCiv;
       if (g.civs[g.playerCiv].leaderId === "caesar") g.civs[g.playerCiv].gold += 25;
-      if (ud.range === 1) { attacker.q = q; attacker.r = r; }
+      if (ud.range === 1) { const prevAtkQ = attacker.q; attacker.q = q; attacker.r = r; recordUnitMove(g, attacker, prevAtkQ, q); }
       g.log.unshift(`🏆 Vous capturez ${tgtC.name} !${g.civs[g.playerCiv].leaderId === "caesar" ? " (+25 Or Jules César)" : ""}`);
       pushMoment(g, "capture", `🏰 ${CIVS[g.playerCiv].name} capture ${tgtC.name} (${CIVS[prevOwner].name}).`, `🏰 ${CIVS[g.playerCiv].name} captures ${tgtC.name} (${CIVS[prevOwner].name}).`, { civ: g.playerCiv, other: prevOwner, name: tgtC.name });
     }
@@ -7160,6 +7348,7 @@ export interface CivScore {
   wonderCount: number;
   gold: number;
   trade: number;
+  circumnavigation: number;
 }
 
 /**
@@ -7183,12 +7372,13 @@ export function computeScore(g: GameState, civ: CivId): CivScore {
   const army = armyCount * 3;
   const wonders = wonderCount * 12;
   const economy = Math.round(gold / 5) + trade * 2;
+  const circumnavigation = g.circumnavigation?.civ === civ ? CIRCUMNAV_SCORE_BONUS : 0;
   const viewer = g.playerCiv;
   const known = civ === viewer || civ === "vandals" || !!cs?.diplo?.[viewer]?.met || !!g.civs[viewer]?.diplo?.[civ]?.met;
   return {
     civ, alive: !!cs?.alive || cities.length > 0, known,
-    total: population + cityPts + science + army + wonders + economy,
-    population, cities: cityPts, science, army, wonders, economy,
+    total: population + cityPts + science + army + wonders + economy + circumnavigation,
+    population, cities: cityPts, science, army, wonders, economy, circumnavigation,
     pop, techCount, armyCount, wonderCount, gold, trade,
   };
 }
@@ -7642,12 +7832,9 @@ export function isHumanCiv(g: GameState, cid: CivId): boolean {
 export function recomputeFogForCiv(g: GameState, cid: CivId, prevFog?: FogState[]): FogState[] {
   const base = prevFog && prevFog.length === MAP_W * MAP_H ? prevFog : new Array<FogState>(MAP_W * MAP_H).fill(0);
   const fog: FogState[] = base.map((f) => (f === 2 ? 1 : f));
+  syncMapState(g);
   const reveal = (cq: number, cr: number, rad: number) => {
-    for (let r = Math.max(0, cr - rad); r <= Math.min(MAP_H - 1, cr + rad); r++) {
-      for (let q = Math.max(0, cq - rad); q <= Math.min(MAP_W - 1, cq + rad); q++) {
-        if (hexDist(cq, cr, q, r) <= rad) fog[idx(q, r)] = 2;
-      }
-    }
+    forEachHexInRadius(cq, cr, rad, (q, r) => { fog[idx(q, r)] = 2; }, g.w, g.h, !!g.wrapX);
   };
   for (const u of g.units) {
     if (u.owner === cid) {
@@ -7734,6 +7921,7 @@ export function projectStateForCiv(
   migrateCityTerritories(master);
   migrateNaturalWonders(master);
   migrateV12181(master);
+  migrateV1219(master);
   syncNaturalWonders(master);
   const fog = recomputeFogForCiv(master, cid, prevFog);
   const myUnits = master.units.filter((u) => u.owner === cid);
@@ -7972,6 +8160,18 @@ export function mergePlayerTurn(
     if (st.road && !mt.road && !mt.naturalWonder) mt.road = true;
     if (mt.poi && !st.poi && (submitted.fog?.[i] ?? 0) > 0) mt.poi = undefined;
   }
+  if (!master.circumnavigation && submitted.circumnavigation && submitted.circumnavigation.civ === cid && g.wrapX) {
+    g.circumnavigation = { ...submitted.circumnavigation };
+    applyCircumnavNavalBonus(g, cid);
+    const { goldBonus, sciBonus } = g.circumnavigation;
+    const civNameFr = CIVS[cid].name;
+    g.discovery = {
+      title: "🌍 Premier tour du monde !",
+      titleEn: "🌍 First Circumnavigation!",
+      body: `${civNameFr} est la première civilisation à faire le tour du monde ! Bonus : +1 MOUV permanent à tous ses navires, +${goldBonus} Or, +${sciBonus} Science et +${CIRCUMNAV_SCORE_BONUS} points de score.`,
+      bodyEn: `${civNameFr} is the first civilization to circumnavigate the globe! Bonus: +1 permanent MOV for all ships, +${goldBonus} Gold, +${sciBonus} Science, and +${CIRCUMNAV_SCORE_BONUS} score.`,
+    };
+  }
   if (master.naturalWonders) {
     g.naturalWonders = master.naturalWonders.map((nw) => {
       const sub = submitted.naturalWonders?.find((n) => n.id === nw.id && n.q === nw.q && n.r === nw.r);
@@ -8067,6 +8267,7 @@ export function mergePlayerTurn(
   g.fog = fogByCiv[g.playerCiv] ?? g.fog;
   syncNaturalWonders(g);
   migrateV12181(g);
+  migrateV1219(g);
   return g;
 }
 

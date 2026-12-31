@@ -5,10 +5,14 @@ import {
   MAP_H,
   MAP_W,
   TERRAINS,
+  forEachHexInRadius,
   hexDist,
   idx,
   inBounds,
   neighbors,
+  setMapWrapX,
+  wrapQ,
+  wrappedDeltaQ,
   atlantisCluster,
   seededRand,
   type CivId,
@@ -41,21 +45,27 @@ function hash2(x: number, y: number, seed: number): number {
   return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
 }
 
-function valueNoise(x: number, y: number, seed: number): number {
+function valueNoise(x: number, y: number, seed: number, periodX = 0): number {
   const x0 = Math.floor(x), y0 = Math.floor(y);
   const fx = x - x0, fy = y - y0;
   const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
-  const a = hash2(x0, y0, seed), b = hash2(x0 + 1, y0, seed);
-  const c = hash2(x0, y0 + 1, seed), d = hash2(x0 + 1, y0 + 1, seed);
+  const wx0 = periodX > 0 ? ((x0 % periodX) + periodX) % periodX : x0;
+  const wx1 = periodX > 0 ? (((x0 + 1) % periodX) + periodX) % periodX : x0 + 1;
+  const a = hash2(wx0, y0, seed), b = hash2(wx1, y0, seed);
+  const c = hash2(wx0, y0 + 1, seed), d = hash2(wx1, y0 + 1, seed);
   return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
 }
 
-function fbm(x: number, y: number, seed: number): number {
-  return valueNoise(x, y, seed) * 0.55 + valueNoise(x * 2.1, y * 2.1, seed + 19) * 0.3 + valueNoise(x * 4.3, y * 4.3, seed + 47) * 0.15;
+function fbm(x: number, y: number, seed: number, periodX = 0): number {
+  const p1 = periodX > 0 ? Math.max(2, Math.round(periodX)) : 0;
+  const p2 = p1 > 0 ? p1 * 2 : 0;
+  const p3 = p1 > 0 ? p1 * 4 : 0;
+  return valueNoise(x, y, seed, p1) * 0.55 + valueNoise(x * 2, y * 2, seed + 19, p2) * 0.3 + valueNoise(x * 4, y * 4, seed + 47, p3) * 0.15;
 }
 
-function inEllipse(q: number, r: number, cx: number, cy: number, rx: number, ry: number, ang = 0): boolean {
-  const dx = q - cx, dy = r - cy, c = Math.cos(ang), s = Math.sin(ang);
+function inEllipse(q: number, r: number, cx: number, cy: number, rx: number, ry: number, ang = 0, wrap = true): boolean {
+  const dx = wrap ? wrappedDeltaQ(cx, q, true, MAP_W) : q - cx;
+  const dy = r - cy, c = Math.cos(ang), s = Math.sin(ang);
   const x = dx * c + dy * s, y = -dx * s + dy * c;
   return (x * x) / (rx * rx) + (y * y) / (ry * ry) <= 1;
 }
@@ -70,13 +80,13 @@ function pointInPoly(x: number, y: number, poly: Pt[]): boolean {
 }
 
 function lonLatToTile(lon: number, lat: number): Pt {
-  const q = ((lon + 180) / 360) * (MAP_W - 1);
+  const q = wrapQ(Math.round(((lon + 180) / 360) * MAP_W), MAP_W);
   const r = ((84 - lat) / 142) * (MAP_H - 1);
   return [q, r];
 }
 
 function tileLonLat(q: number, r: number): Pt {
-  const lon = (q / Math.max(1, MAP_W - 1)) * 360 - 180;
+  const lon = (q / Math.max(1, MAP_W)) * 360 - 180;
   const lat = 84 - (r / Math.max(1, MAP_H - 1)) * 142;
   return [lon, lat];
 }
@@ -227,11 +237,9 @@ function passableLand(t: Tile, atl: Set<number>): boolean {
 
 function nearbyLand(tiles: Tile[], q: number, r: number, radius: number, atl: Set<number>): number {
   let n = 0;
-  for (let rr = Math.max(0, r - radius); rr <= Math.min(MAP_H - 1, r + radius); rr++) {
-    for (let qq = Math.max(0, q - radius); qq <= Math.min(MAP_W - 1, q + radius); qq++) {
-      if (hexDist(q, r, qq, rr) <= radius && passableLand(tiles[idx(qq, rr)], atl)) n++;
-    }
-  }
+  forEachHexInRadius(q, r, radius, (qq, rr) => {
+    if (passableLand(tiles[idx(qq, rr)], atl)) n++;
+  }, MAP_W, MAP_H, true);
   return n;
 }
 
@@ -309,7 +317,7 @@ function addRivers(tiles: Tile[], paths: Pt[][], atl: Set<number>): void {
           t.river = true;
         }
         if (x === Math.round(bx) && y === Math.round(by)) break;
-        const next = neighbors(x, y).sort((a, b) => Math.hypot(a[0] - bx, a[1] - by) - Math.hypot(b[0] - bx, b[1] - by))[0];
+        const next = neighbors(x, y).sort((a, b) => hexDist(a[0], a[1], Math.round(bx), Math.round(by)) - hexDist(b[0], b[1], Math.round(bx), Math.round(by)))[0];
         if (!next) break;
         [x, y] = next;
       }
@@ -481,7 +489,7 @@ function buildPangaea(rng: () => number, seed: number): { tiles: Tile[]; land: U
   for (let r = 0; r < MAP_H; r++) {
     for (let q = 0; q < MAP_W; q++) {
       const nx = (q - cx) / rx, ny = (r - cy) / ry;
-      const wobble = (fbm(q / 9, r / 7, seed) - 0.5) * 0.55;
+      const wobble = (fbm((q / MAP_W) * 8, r / 7, seed, 8) - 0.5) * 0.55;
       const d = Math.hypot(nx, ny) + wobble;
       const edge = q < 2 || r < 2 || q > MAP_W - 3 || r > MAP_H - 3;
       const isLand = !edge && d < 1;
@@ -521,7 +529,7 @@ function buildEarth(): { tiles: Tile[]; land: Uint8Array } {
   for (let r = 0; r < MAP_H; r++) {
     for (let q = 0; q < MAP_W; q++) {
       const [lon, lat] = tileLonLat(q, r);
-      const isLand = earthLand(lon, lat) && q > 0 && r > 0 && q < MAP_W - 1 && r < MAP_H - 1;
+      const isLand = earthLand(lon, lat) && r > 0 && r < MAP_H - 1;
       land[idx(q, r)] = isLand ? 1 : 0;
       tiles.push({ q, r, terrain: isLand ? "plains" : "ocean" });
     }
@@ -546,7 +554,7 @@ function buildArchipelago(rng: () => number, seed: number): { tiles: Tile[]; lan
   const smallCount = MAP_W <= 40 ? 8 : MAP_W < 80 ? 12 : 16;
   for (let i = 0; i < smallCount; i++) {
     centers.push({
-      q: 3 + Math.floor(rng() * (MAP_W - 6)),
+      q: Math.floor(rng() * MAP_W),
       r: 3 + Math.floor(rng() * (MAP_H - 6)),
       rx: 1.3 + rng() * 1.6,
       ry: 1.1 + rng() * 1.4,
@@ -556,9 +564,9 @@ function buildArchipelago(rng: () => number, seed: number): { tiles: Tile[]; lan
   for (const c of centers) {
     const ang = rng() * Math.PI;
     for (const t of tiles) {
-      const wobble = (fbm(t.q / 4, t.r / 3, seed + 3) - 0.5) * 0.45;
-      if (inEllipse(t.q, t.r, c.q, c.r, c.rx, c.ry, ang) || (c.big && inEllipse(t.q, t.r, c.q + c.rx * 0.4, c.r, c.rx * 0.7, c.ry * 0.7, ang))) {
-        if (t.q > 0 && t.r > 0 && t.q < MAP_W - 1 && t.r < MAP_H - 1 && wobble > -0.35) {
+      const wobble = (fbm((t.q / MAP_W) * 16, t.r / 3, seed + 3, 16) - 0.5) * 0.45;
+      if (inEllipse(t.q, t.r, c.q, c.r, c.rx, c.ry, ang, true) || (c.big && inEllipse(t.q, t.r, wrapQ(c.q + Math.round(c.rx * 0.4)), c.r, c.rx * 0.7, c.ry * 0.7, ang, true))) {
+        if (t.r > 0 && t.r < MAP_H - 1 && wobble > -0.35) {
           land[idx(t.q, t.r)] = 1;
           t.terrain = "plains";
         }
@@ -604,7 +612,7 @@ function connectShallowSeas(tiles: Tile[], atl: Set<number>): void {
         }
       }
       if (x === bx && y === by) break;
-      const next = neighbors(x, y).sort((a, b) => Math.hypot(a[0] - bx, a[1] - by) - Math.hypot(b[0] - bx, b[1] - by))[0];
+      const next = neighbors(x, y).sort((a, b) => hexDist(a[0], a[1], bx, by) - hexDist(b[0], b[1], bx, by))[0];
       if (!next) break;
       [x, y] = next;
     }
@@ -616,7 +624,7 @@ function paintTerrain(kind: WorldMapKind, tiles: Tile[], land: Uint8Array, rng: 
     const i = idx(t.q, t.r);
     if (!land[i]) continue;
     const n = rng();
-    const elev = fbm(t.q / 6, t.r / 5, seed + 80);
+    const elev = fbm((t.q / MAP_W) * 12, t.r / 5, seed + 80, 12);
     if (kind === "earth") {
       const [lon, lat] = tileLonLat(t.q, t.r);
       if ((nearChain(lon, lat, EARTH_RANGES, 3.4) || inAny(lon, lat, EARTH_MOUNTAINS)) && n < 0.82) t.terrain = "mountains";
@@ -647,16 +655,28 @@ function paintTerrain(kind: WorldMapKind, tiles: Tile[], land: Uint8Array, rng: 
   }
 }
 
-function riverPaths(kind: WorldMapKind, rng: () => number): Pt[][] {
+function riverPaths(kind: WorldMapKind, rng: () => number, land?: Uint8Array): Pt[][] {
   if (kind === "earth") {
     return EARTH_RIVERS.map((path) => path.map(([lon, lat]) => lonLatToTile(lon, lat)));
+  }
+  const landCoords: Pt[] = [];
+  if (land) {
+    for (let r = 2; r < MAP_H - 2; r++) {
+      for (let q = 0; q < MAP_W; q++) {
+        if (land[idx(q, r)]) landCoords.push([q, r]);
+      }
+    }
   }
   const paths: Pt[][] = [];
   const n = kind === "pangaea" ? 5 : 4;
   for (let i = 0; i < n; i++) {
-    const q = 6 + rng() * (MAP_W - 12);
-    const r = 5 + rng() * (MAP_H - 10);
-    paths.push([[q, r], [q + (rng() - 0.5) * 10, r + 4 + rng() * 6], [q + (rng() - 0.5) * 14, r + 8 + rng() * 6]]);
+    const start: Pt = landCoords.length
+      ? landCoords[Math.floor(rng() * landCoords.length)]
+      : [6 + rng() * (MAP_W - 12), 5 + rng() * (MAP_H - 10)];
+    const [q, r] = start;
+    const mid: Pt = [wrapQ(Math.round(q + (rng() - 0.5) * 8)), Math.max(1, Math.min(MAP_H - 2, Math.round(r + (rng() - 0.5) * 6)))];
+    const end: Pt = [wrapQ(Math.round(mid[0] + (rng() - 0.5) * 8)), Math.max(1, Math.min(MAP_H - 2, Math.round(mid[1] + (rng() - 0.5) * 6)))];
+    paths.push([start, mid, end]);
   }
   return paths;
 }
@@ -669,7 +689,7 @@ function chooseStarts(kind: WorldMapKind, tiles: Tile[], atl: Set<number>, rng: 
   const cands: { q: number; r: number; score: number; group: number }[] = [];
   for (const t of tiles) {
     if (!passableLand(t, atl)) continue;
-    if (t.q < 2 || t.r < 2 || t.q >= MAP_W - 2 || t.r >= MAP_H - 2) continue;
+    if (t.r < 2 || t.r >= MAP_H - 2) continue;
     const near = nearbyLand(tiles, t.q, t.r, 4, atl);
     if (near < minLand) continue;
     const group = groupOf[idx(t.q, t.r)];
@@ -694,12 +714,13 @@ function chooseStarts(kind: WorldMapKind, tiles: Tile[], atl: Set<number>, rng: 
 }
 
 export function generateWorldMap(kind: WorldMapKind, inputSeed?: number): WorldMapResult {
+  setMapWrapX(true);
   const seed = inputSeed ?? (1000 + Math.floor(Math.random() * 900000));
   const rng = seededRand((seed ^ (kind === "pangaea" ? 0x51a9 : kind === "earth" ? 0xe471 : 0xa4c1)) >>> 0);
   const built = kind === "pangaea" ? buildPangaea(rng, seed) : kind === "earth" ? buildEarth() : buildArchipelago(rng, seed);
   const { tiles, land } = built;
   paintTerrain(kind, tiles, land, rng, seed);
-  addRivers(tiles, riverPaths(kind, rng), new Set());
+  addRivers(tiles, riverPaths(kind, rng, land), new Set());
 
   const prefer: Pt[] = kind === "earth"
     ? [lonLatToTile(-30, -20), lonLatToTile(-150, 0), lonLatToTile(160, -30)]

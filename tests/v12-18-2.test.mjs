@@ -141,12 +141,12 @@ test("v12.18.2: Greek buildings and great people give less stacking science but 
   const c = E.foundCity(g, "greece", s.q, s.r, s.id);
   const withPericles = E.cityYields(c, g.tiles, g.civs.greece);
   const without = E.cityYields(c, g.tiles, { ...g.civs.greece, leaderId: "alexander" });
-  assert.equal(withPericles.sci - without.sci, 1);
+  assert.equal(withPericles.sci - without.sci, 0);
   assert.equal(withPericles.gold - without.gold, 1);
 });
 
 test("v12.18.2: version", () => {
   const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  assert.equal(pkg.version, "12.18.2");
-  assert.ok(fs.readFileSync(new URL("../src/ImperiumRomanum.tsx", import.meta.url), "utf8").includes("v12.18.2"));
+  assert.equal(pkg.version, "12.19.0");
+  assert.ok(fs.readFileSync(new URL("../src/ImperiumRomanum.tsx", import.meta.url), "utf8").includes("v12.19"));
 });

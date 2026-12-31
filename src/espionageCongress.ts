@@ -760,7 +760,7 @@ export function computeCityCulturalPressure(g: GameState, city: City): CityCultu
     if (other.owner === city.owner || other.owner === "vandals") continue;
     const dist = hexDist(city.q, city.r, other.q, other.r);
     if (dist > 10) continue;
-    const otherCulture = cityCulturePerTurn(other, g.tiles);
+    const otherCulture = cityCulturePerTurn(other, g.tiles, g);
     const otherWonders = other.buildings.filter((b) => BUILDINGS[b]?.wonder).length;
     const p = (otherCulture + otherWonders * 3) / Math.max(1, dist * 0.65);
     byCiv[other.owner] = (byCiv[other.owner] ?? 0) + p;
@@ -777,7 +777,7 @@ export function computeCityCulturalPressure(g: GameState, city: City): CityCultu
   foreignPressure = Math.round(foreignPressure * 10) / 10;
 
   // Local cultural defense: own culture + garrison + mayor + loyalty/culture buildings
-  const ownCulture = cityCulturePerTurn(city, g.tiles);
+  const ownCulture = cityCulturePerTurn(city, g.tiles, g);
   const garrisonBonus = hasFortifiedGarrison(g, city) ? 7 : 0;
   const mayorBonus = city.mayor ? 3 : 0;
   const loyaltyBldgs = city.buildings.filter((b) => ["monument", "temple", "forum", "amphitheater", "courthouse", "baths"].includes(b)).length;

@@ -98,7 +98,7 @@ test("v12.18: version bump and Codex UI present", () => {
   const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
   assert.ok(pkg.version >= "12.18.0");
   const ui = fs.readFileSync("src/ImperiumRomanum.tsx", "utf8");
-  assert.ok(ui.includes("v12.18"), "UI badge shows v12.18");
+  assert.ok(ui.includes("v12.19"), "UI badge shows v12.18");
   assert.ok(ui.includes("CodexPanel"), "CodexPanel wired in UI");
   assert.ok(fs.existsSync("src/CodexPanel.tsx"), "CodexPanel component exists");
 });

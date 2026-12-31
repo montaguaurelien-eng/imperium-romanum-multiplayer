@@ -22,6 +22,10 @@ import {
   toggleCityCitizen,
   refreshNaturalWonderState,
   setMapDimensions,
+  syncMapState,
+  wrapQ,
+  wrappedDeltaQ,
+  worldWidthPx,
   MAP_H,
   ATLANTIS,
   isAtlantis,
@@ -727,7 +731,7 @@ export default function ImperiumRomanum() {
   const [introStep, setIntroStep] = useState<number>(0);
   const [ruleTab, setRuleTab] = useState<RuleTab>("victory");
   const [game, setGame] = useState<GameState | null>(null);
-  if (game?.w && game?.h && (game.w !== MAP_W || game.h !== MAP_H)) setMapDimensions(game.w, game.h);
+  if (game) syncMapState(game);
   const [selUnitId, setSelUnitId] = useState<string | null>(null);
   const [selCityId, setSelCityId] = useState<string | null>(null);
   const [citizenMode, setCitizenMode] = useState<boolean>(false);
@@ -1623,15 +1627,27 @@ export default function ImperiumRomanum() {
         return [cx + rad * Math.cos(a), cy + rad * Math.sin(a)];
       });
 
-    // Strict viewport culling
+    // Strict viewport culling (with seamless east-west wraparound when game.wrapX is true)
+    const wrap = !!game.wrapX;
+    const ww = worldWidthPx();
+    const wrapShifts: number[] = [];
+    if (!wrap) wrapShifts.push(0);
+    else {
+      const kMin = Math.floor((cam.x - vw / (2 * z) - HEX_R * 4) / ww);
+      const kMax = Math.ceil((cam.x + vw / (2 * z) + HEX_R * 4) / ww);
+      for (let k = kMin; k <= kMax; k++) wrapShifts.push(k * ww);
+    }
     const pad = hr * 2.2;
     const rMin = Math.max(0, Math.floor((-pad - oy) / z / (HEX_R * 1.5)) - 1);
     const rMax = Math.min(MAP_H - 1, Math.ceil((vh + pad - oy) / z / (HEX_R * 1.5)) + 1);
-    const qMin = Math.max(0, Math.floor((-pad - ox) / z / (HEX_R * Math.sqrt(3))) - 2);
-    const qMax = Math.min(MAP_W - 1, Math.ceil((vw + pad - ox) / z / (HEX_R * Math.sqrt(3))) + 1);
+    const rawQMin = Math.floor((-pad - ox) / z / (HEX_R * Math.sqrt(3))) - 2;
+    const rawQMax = Math.ceil((vw + pad - ox) / z / (HEX_R * Math.sqrt(3))) + 1;
+    const qMin = wrap ? rawQMin : Math.max(0, rawQMin);
+    const qMax = wrap ? rawQMax : Math.min(MAP_W - 1, rawQMax);
     for (let r = rMin; r <= rMax; r++) {
-      for (let q = qMin; q <= qMax; q++) {
-        const [wx, wy] = hexToPixel(q, r);
+      for (let qRaw = qMin; qRaw <= qMax; qRaw++) {
+        const q = wrap ? wrapQ(qRaw) : qRaw;
+        const [wx, wy] = hexToPixel(qRaw, r);
         const sx = wx * z + ox, sy = wy * z + oy;
         if (sx < -pad || sx > vw + pad || sy < -pad || sy > vh + pad) continue;
         const ti = idx(q, r);
@@ -1751,7 +1767,7 @@ export default function ImperiumRomanum() {
             if (game.fog[ni] === 0) continue;
             const nt = game.tiles[ni];
             if (!nt.road && !nt.cityId) continue;
-            const [nwx, nwy] = hexToPixel(nq, nr);
+            const [nwx, nwy] = hexToPixel(qRaw + wrappedDeltaQ(q, nq, wrap), nr);
             const nsx = nwx * z + ox, nsy = nwy * z + oy;
             ctx.strokeStyle = "#5C4033";
             ctx.lineWidth = Math.max(3, 5.2 * z);
@@ -1869,8 +1885,11 @@ export default function ImperiumRomanum() {
         const t = game.tiles[ti];
         if (tileCitizenCapacity(t) !== 2 || game.fog[ti] === 0) continue;
         const [wx, wy] = hexToPixel(t.q, t.r);
-        const sx = wx * z + ox, sy = wy * z + oy;
-        if (sx < -100 || sy < -100 || sx > vw + 100 || sy > vh + 100) continue;
+        const sy = wy * z + oy;
+        if (sy < -100 || sy > vh + 100) continue;
+        for (const shiftX of wrapShifts) {
+        const sx = (wx + shiftX) * z + ox;
+        if (sx < -100 || sx > vw + 100) continue;
         const n = citizensOnTile(selCity, ti);
         const fs = Math.max(10, Math.min(14, Math.round(11 * z)));
         const label = n + "/2";
@@ -1890,6 +1909,7 @@ export default function ImperiumRomanum() {
         ctx.arc(sx, sy, hr * 0.72, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
+        }
       }
     }
 
@@ -1899,8 +1919,11 @@ export default function ImperiumRomanum() {
         if (game.fog[ti] === 0) continue;
         const t = game.tiles[ti];
         const [wx, wy] = hexToPixel(t.q, t.r);
-        const sx = wx * z + ox, sy = wy * z + oy;
-        if (sx < -100 || sy < -100 || sx > vw + 100 || sy > vh + 100) continue;
+        const sy = wy * z + oy;
+        if (sy < -100 || sy > vh + 100) continue;
+        for (const shiftX of wrapShifts) {
+        const sx = (wx + shiftX) * z + ox;
+        if (sx < -100 || sx > vw + 100) continue;
         const cost = tilePurchaseCost(game, selCity, ti);
         const afford = game.civs[selCity.owner].gold + 0.000001 >= cost;
         const fs = Math.max(9, Math.min(13, Math.round(10 * z)));
@@ -1921,6 +1944,7 @@ export default function ImperiumRomanum() {
         ctx.arc(sx, sy, hr * 0.72, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
+        }
       }
     }
 
@@ -1931,8 +1955,11 @@ export default function ImperiumRomanum() {
         if (game.fog[ti] === 0 || !game.tiles[ti]?.naturalWonder) continue;
         const nw = NATURAL_WONDERS[site.id];
         const [wx, wy] = hexToPixel(site.q, site.r);
-        const sx = wx * z + ox, sy = wy * z + oy;
-        if (sx < -100 || sy < -100 || sx > vw + 100 || sy > vh + 100) continue;
+        const sy = wy * z + oy;
+        if (sy < -100 || sy > vh + 100) continue;
+        for (const shiftX of wrapShifts) {
+        const sx = (wx + shiftX) * z + ox;
+        if (sx < -100 || sx > vw + 100) continue;
         const label = lang === "en" ? nw.nameEn : nw.nameFr;
         const radius = Math.max(9, Math.min(hr * 0.72, 19 * z));
         const fs = Math.max(9, Math.min(13, Math.round(11 * z)));
@@ -1946,6 +1973,7 @@ export default function ImperiumRomanum() {
         ctx.fillStyle = "#FFF4C2";
         ctx.fillText(label, sx, sy + radius + fs * 0.65);
         ctx.restore();
+        }
       }
     }
 
@@ -1963,8 +1991,11 @@ export default function ImperiumRomanum() {
       for (const [nq, nr] of candidates.values()) {
         const enemy = game.units.find((u) => u.q === nq && u.r === nr && u.owner !== game.playerCiv);
         const [wx, wy] = hexToPixel(nq, nr);
-        const sx = wx * z + ox, sy = wy * z + oy;
-        if (sx < -60 || sx > vw + 60 || sy < -60 || sy > vh + 60) continue;
+        const sy = wy * z + oy;
+        if (sy < -60 || sy > vh + 60) continue;
+        for (const shiftX of wrapShifts) {
+        const sx = (wx + shiftX) * z + ox;
+        if (sx < -60 || sx > vw + 60) continue;
         ctx.beginPath();
         ctx.arc(sx, sy, hr * 0.72, 0, Math.PI * 2);
         ctx.fillStyle = enemy ? "rgba(231,76,60,0.28)" : "rgba(241,196,15,0.32)";
@@ -1972,13 +2003,15 @@ export default function ImperiumRomanum() {
         ctx.strokeStyle = enemy ? "#E74C3C" : "#F1C40F";
         ctx.lineWidth = 3;
         ctx.stroke();
+        }
       }
     }
 
     // Contour discret de la case sélectionnée
     if (selTilePos && game.fog[idx(selTilePos[0], selTilePos[1])] !== 0) {
       const [wx, wy] = hexToPixel(selTilePos[0], selTilePos[1]);
-      const pts = corners(wx * z + ox, wy * z + oy, hr - 1);
+      for (const shiftX of wrapShifts) {
+      const pts = corners((wx + shiftX) * z + ox, wy * z + oy, hr - 1);
       ctx.save();
       ctx.beginPath();
       ctx.moveTo(pts[0][0], pts[0][1]);
@@ -1988,14 +2021,18 @@ export default function ImperiumRomanum() {
       ctx.lineWidth = 2;
       ctx.stroke();
       ctx.restore();
+      }
     }
 
     // Draw cities + Civilization-style banners
     for (const c of game.cities) {
       if (game.fog[idx(c.q, c.r)] === 0) continue;
       const [wx, wy] = hexToPixel(c.q, c.r);
-      const sx = wx * z + ox, sy = wy * z + oy;
-      if (sx < -120 || sx > vw + 120 || sy < -80 || sy > vh + 80) continue;
+      const sy = wy * z + oy;
+      if (sy < -80 || sy > vh + 80) continue;
+      for (const shiftX of wrapShifts) {
+      const sx = (wx + shiftX) * z + ox;
+      if (sx < -120 || sx > vw + 120) continue;
       const col = CIVS[c.owner].color;
       // City icon
       ctx.fillStyle = col;
@@ -2042,6 +2079,7 @@ export default function ImperiumRomanum() {
         ctx.fillStyle = "#333"; ctx.fillRect(bx, by + 19, tw, 3);
         ctx.fillStyle = "#2ECC71"; ctx.fillRect(bx, by + 19, tw * (c.hp / c.maxHp), 3);
       }
+      }
     }
 
     // Draw units as medallions
@@ -2049,8 +2087,11 @@ export default function ImperiumRomanum() {
     for (const u of drawOrder) {
       if (game.fog[idx(u.q, u.r)] !== 2) continue;
       const [wx, wy] = hexToPixel(u.q, u.r);
-      const sx = wx * z + ox, sy = wy * z + oy + hr * 0.16;
-      if (sx < -60 || sx > vw + 60 || sy < -60 || sy > vh + 60) continue;
+      const sy = wy * z + oy + hr * 0.16;
+      if (sy < -60 || sy > vh + 60) continue;
+      for (const shiftX of wrapShifts) {
+      const sx = (wx + shiftX) * z + ox;
+      if (sx < -60 || sx > vw + 60) continue;
       const col = factionColor(u.owner);
       const rad = Math.max(10, hr * 0.44);
       ctx.fillStyle = u.type === "great_person" ? "#F4C430" : col;
@@ -2139,6 +2180,7 @@ export default function ImperiumRomanum() {
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.fillText(String(stackCount), sx + rad * 0.8, sy);
       }
+      }
     }
 
     // Trajets programmés
@@ -2148,13 +2190,19 @@ export default function ImperiumRomanum() {
       for (const u of routed) {
         const selected = u.id === selUnitId;
         const path = u.plannedPath!;
+        let curQ = u.q;
+        const pts: [number, number][] = [hexToPixel(curQ, u.r)];
+        for (const [pq, pr] of path) {
+          curQ += wrappedDeltaQ(wrap ? wrapQ(curQ) : curQ, pq, wrap);
+          pts.push(hexToPixel(curQ, pr));
+        }
+        const pathShifts = wrap ? [...wrapShifts, wrapShifts[0] - ww, wrapShifts[wrapShifts.length - 1] + ww] : [0];
+        for (const shiftX of pathShifts) {
         ctx.save();
         ctx.beginPath();
-        const [x0, y0] = hexToPixel(u.q, u.r);
-        ctx.moveTo(x0 * z + ox, y0 * z + oy);
-        for (const [q, r] of path) {
-          const [x, y] = hexToPixel(q, r);
-          ctx.lineTo(x * z + ox, y * z + oy);
+        ctx.moveTo((pts[0][0] + shiftX) * z + ox, pts[0][1] * z + oy);
+        for (let pi = 1; pi < pts.length; pi++) {
+          ctx.lineTo((pts[pi][0] + shiftX) * z + ox, pts[pi][1] * z + oy);
         }
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
@@ -2169,9 +2217,8 @@ export default function ImperiumRomanum() {
         ctx.lineWidth = selected ? 3 : 1.6;
         ctx.stroke();
         ctx.setLineDash([]);
-        const dest = path[path.length - 1];
-        const [dx, dy] = hexToPixel(dest[0], dest[1]);
-        const bx = dx * z + ox, by = dy * z + oy;
+        const [dx, dy] = pts[pts.length - 1];
+        const bx = (dx + shiftX) * z + ox, by = dy * z + oy;
         const turns = plannedTurns(game, u);
         const text = turns + (turns > 1 ? " tours" : " tour");
         ctx.font = selected ? "bold 12px sans-serif" : "bold 10px sans-serif";
@@ -2186,6 +2233,7 @@ export default function ImperiumRomanum() {
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.fillText(text, bx, by);
         ctx.restore();
+        }
       }
     }
   }, [game, cam, viewSize, selUnit, selCity, selUnitId, selCityId, selTilePos, citizenMode, theme.kind]);
@@ -2214,11 +2262,16 @@ export default function ImperiumRomanum() {
     }
     // Viewport indicator
     const [maxX, maxY] = hexToPixel(MAP_W - 1, MAP_H - 1);
-    const vx = (cam.x / maxX) * mw, vy = (cam.y / maxY) * mh;
-    const vw = ((viewSize.w / cam.zoom) / maxX) * mw, vh = ((viewSize.h / cam.zoom) / maxY) * mh;
+    const spanX = game.wrapX ? worldWidthPx() : maxX;
+    const vx = (cam.x / spanX) * mw, vy = (cam.y / maxY) * mh;
+    const vw = ((viewSize.w / cam.zoom) / spanX) * mw, vh = ((viewSize.h / cam.zoom) / maxY) * mh;
     ctx.strokeStyle = "#FFFFFF";
     ctx.lineWidth = 1.2;
     ctx.strokeRect(vx - vw / 2, vy - vh / 2, vw, vh);
+    if (game.wrapX) {
+      if (vx - vw / 2 < 0) ctx.strokeRect(vx - vw / 2 + mw, vy - vh / 2, vw, vh);
+      if (vx + vw / 2 > mw) ctx.strokeRect(vx - vw / 2 - mw, vy - vh / 2, vw, vh);
+    }
   }, [game, cam, viewSize, modal]);
 
   // ─── MAP INTERACTIONS ─────────────────────────────────────────────────────
@@ -2236,11 +2289,14 @@ export default function ImperiumRomanum() {
     let bestD = (HEX_R * 1.15) ** 2;
     const approxR = Math.round(wy / (HEX_R * 1.5));
     const approxQ = Math.round(wx / (HEX_R * Math.sqrt(3)));
+    const wrap = !!game?.wrapX;
+    const qStart = wrap ? approxQ - 2 : Math.max(0, approxQ - 2);
+    const qEnd = wrap ? approxQ + 2 : Math.min(MAP_W - 1, approxQ + 2);
     for (let r = Math.max(0, approxR - 2); r <= Math.min(MAP_H - 1, approxR + 2); r++) {
-      for (let q = Math.max(0, approxQ - 2); q <= Math.min(MAP_W - 1, approxQ + 2); q++) {
-        const [hx, hy] = hexToPixel(q, r);
+      for (let qRaw = qStart; qRaw <= qEnd; qRaw++) {
+        const [hx, hy] = hexToPixel(qRaw, r);
         const d = (hx - wx) ** 2 + (hy - wy) ** 2;
-        if (d < bestD) { bestD = d; best = [q, r]; }
+        if (d < bestD) { bestD = d; best = [wrap ? wrapQ(qRaw) : qRaw, r]; }
       }
     }
     return best;
@@ -2753,7 +2809,7 @@ export default function ImperiumRomanum() {
           <div style={{ marginBottom: 14, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div style={{ minWidth: 0 }}>
               <div data-testid="version-badge" style={{ fontSize: 12, color: theme.text.secondary, letterSpacing: 1.1, textTransform: "uppercase" }}>
-                {lang === "en" ? "753 BC · Ancient 4X · v12.18.2" : "753 av. J.-C. · 4X Antique · v12.18.2"}
+                {lang === "en" ? "753 BC · Ancient 4X · v12.19" : "753 av. J.-C. · 4X Antique · v12.19"}
               </div>
               <h1 style={{ margin: "4px 0 0", fontSize: 26, fontWeight: 700 }}>Imperium Romanum</h1>
             </div>
@@ -5244,18 +5300,29 @@ export default function ImperiumRomanum() {
             </div>
             {modal === "scores" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {game.wrapX && (
+                  <div data-testid="circumnav-banner" style={{ padding: "6px 10px", borderRadius: 8, background: theme.bg.subtle, border: "1px solid " + theme.border.default, fontSize: 12 }}>
+                    {game.circumnavigation
+                      ? (lang === "en"
+                        ? `🌍 First Circumnavigation: ${tCiv(lang, game.circumnavigation.civ)} (turn ${game.circumnavigation.turn}, +1 naval MOV, +${game.circumnavigation.goldBonus} Gold, +${game.circumnavigation.sciBonus} Sci, +40 score)`
+                        : `🌍 Premier tour du monde : ${tCiv(lang, game.circumnavigation.civ)} (tour ${game.circumnavigation.turn}, +1 MOUV naval, +${game.circumnavigation.goldBonus} Or, +${game.circumnavigation.sciBonus} Sci, +40 score)`)
+                      : (lang === "en"
+                        ? "🌍 First Circumnavigation: unclaimed (+1 naval MOV, Gold & Science by era, +40 score)"
+                        : "🌍 Premier tour du monde : non remporté (+1 MOUV naval, Or & Science selon l'ère, +40 score)")}
+                  </div>
+                )}
                 {scoreboard(game).map((s, i) => {
                   const known = s.known || s.civ === game.playerCiv;
                   return (
                     <div key={s.civ} data-testid={"score-row-" + s.civ} style={{ padding: 8, borderRadius: 10, background: theme.bg.subtle, border: "1px solid " + (s.civ === game.playerCiv ? CIVS[s.civ].color : theme.border.default) }}>
                       <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontWeight: 700 }}>
-                        <span>{i + 1}. {known ? tCiv(lang, s.civ) : (lang === "en" ? "Unknown civilization" : "Civilisation inconnue")}</span>
+                        <span>{i + 1}. {known ? tCiv(lang, s.civ) : (lang === "en" ? "Unknown civilization" : "Civilisation inconnue")}{s.circumnavigation > 0 ? " 🌍" : ""}</span>
                         <span>{s.total}</span>
                       </div>
                       <div style={{ fontSize: 11, color: theme.text.secondary, marginTop: 3, lineHeight: 1.45 }}>
                         {lang === "en"
-                          ? `Pop ${s.pop} (+${s.population}) · Cities ${s.cities / 10} (+${s.cities}) · Techs ${s.techCount} (+${s.science}) · Army ${s.armyCount} (+${s.army}) · Wonders ${s.wonderCount} (+${s.wonders}) · Gold/trade +${s.economy}`
-                          : `Pop ${s.pop} (+${s.population}) · Villes ${s.cities / 10} (+${s.cities}) · Techs ${s.techCount} (+${s.science}) · Armée ${s.armyCount} (+${s.army}) · Merveilles ${s.wonderCount} (+${s.wonders}) · Or/commerce +${s.economy}`}
+                          ? `Pop ${s.pop} (+${s.population}) · Cities ${s.cities / 10} (+${s.cities}) · Techs ${s.techCount} (+${s.science}) · Army ${s.armyCount} (+${s.army}) · Wonders ${s.wonderCount} (+${s.wonders}) · Gold/trade +${s.economy}${s.circumnavigation > 0 ? ` · Circumnavigation +${s.circumnavigation}` : ""}`
+                          : `Pop ${s.pop} (+${s.population}) · Villes ${s.cities / 10} (+${s.cities}) · Techs ${s.techCount} (+${s.science}) · Armée ${s.armyCount} (+${s.army}) · Merveilles ${s.wonderCount} (+${s.wonders}) · Or/commerce +${s.economy}${s.circumnavigation > 0 ? ` · Tour du monde +${s.circumnavigation}` : ""}`}
                       </div>
                     </div>
                   );
@@ -5361,7 +5428,14 @@ export default function ImperiumRomanum() {
           <div style={{ width: "100%", maxWidth: 440, background: theme.bg.elevated, borderRadius: theme.radius.xl, border: `2px solid ${pDef.color}`, padding: 22, textAlign: "center" }}>
             <div style={{ fontSize: 36 }}>{game.victory === "win" ? "🏆" : "💀"}</div>
             <h2 style={{ margin: "8px 0" }}>{game.victory === "win" ? (lang === "en" ? "Imperial Victory!" : "Victoire impériale !") : (lang === "en" ? "Defeat" : "Défaite")}</h2>
-            <p style={{ fontSize: 14, color: theme.text.secondary, marginBottom: 16 }}>{tText(lang, game.victoryMsg ?? "")}</p>
+            <p style={{ fontSize: 14, color: theme.text.secondary, marginBottom: 12 }}>{tText(lang, game.victoryMsg ?? "")}</p>
+            {game.circumnavigation && (
+              <p data-testid="endgame-circumnav" style={{ fontSize: 12, color: theme.text.primary, marginBottom: 14, padding: "6px 10px", borderRadius: 8, background: theme.bg.subtle }}>
+                {lang === "en"
+                  ? `🌍 First Circumnavigation: ${tCiv(lang, game.circumnavigation.civ)} (turn ${game.circumnavigation.turn})`
+                  : `🌍 Premier tour du monde : ${tCiv(lang, game.circumnavigation.civ)} (tour ${game.circumnavigation.turn})`}
+              </p>
+            )}
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               <button type="button" data-testid="endgame-charts-btn" onClick={() => setModal("charts")} style={{ padding: "10px 20px", borderRadius: 8, border: "none", background: theme.fill.primary, color: "#FFF", fontWeight: 700, cursor: "pointer" }}>
                 {lang === "en" ? "📈 Charts & timeline" : "📈 Graphiques & chronologie"}

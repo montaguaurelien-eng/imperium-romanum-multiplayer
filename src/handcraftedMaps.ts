@@ -9,6 +9,7 @@ import {
   idx,
   inBounds,
   neighbors,
+  setMapWrapX,
   atlantisCluster,
   type CivId,
   type TerrainId,
@@ -754,6 +755,7 @@ function tracePolyline(pts: [number, number][]): [number, number][] {
 }
 
 export function generateHandcraftedMap(presetId?: string, inputSeed?: number): HandcraftedMapResult {
+  setMapWrapX(true);
   const seed = ((inputSeed ?? Math.floor(Math.random() * 0x7fffffff)) >>> 0) || 7532026;
   let rs = seed;
   const rng = (): number => {
