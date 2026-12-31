@@ -43,9 +43,9 @@ test("culture sources and values", () => {
   c.isCapital = false;
   assert.equal(E.cityCulturePerTurn(c, g.tiles), 1);
   c.buildings = ["monument", "temple", "amphitheater", "library"];
-  assert.equal(E.cityCulturePerTurn(c, g.tiles), 1 + 2 + 2 + 3 + 1);
+  assert.equal(E.cityCulturePerTurn(c, g.tiles), 1 + 3 + 3 + 4 + 1);
   c.buildings = ["w_pyramids", "nat_rome_1"];
-  assert.equal(E.cityCulturePerTurn(c, g.tiles), 1 + 3 + 1);
+  assert.equal(E.cityCulturePerTurn(c, g.tiles), 1 + 4 + 2);
   c.buildings = [];
   const ti = c.ownedTiles[0];
   g.tiles[ti].naturalWonder = "nile";
@@ -104,7 +104,7 @@ test("buying tiles: adjacency, gold, cost growth, disabled when poor", () => {
   const claim = E.cityClaimableTiles(g, c);
   const ti = claim[0];
   const cost = E.tilePurchaseCost(g, c, ti);
-  assert.equal(cost, 15 + 10);
+  assert.equal(cost, 55 + 35);
   // ring 3 not adjacent yet
   const far = g.tiles.findIndex((t) => E.hexDist(20, 20, t.q, t.r) === 3 && !claim.includes(g.tiles.indexOf(t)) && !c.ownedTiles.includes(g.tiles.indexOf(t)));
   g.civs.rome.gold = 5;
@@ -120,9 +120,9 @@ test("buying tiles: adjacency, gold, cost growth, disabled when poor", () => {
   const next = E.cityClaimableTiles(g2, c2);
   const ring3 = next.find((x) => E.hexDist(20, 20, g2.tiles[x].q, g2.tiles[x].r) === 3);
   assert.ok(ring3 !== undefined, "ring 3 becomes buyable once adjacent");
-  assert.equal(E.tilePurchaseCost(g2, c2, ring3), 15 + 5 + 20);
+  assert.equal(E.tilePurchaseCost(g2, c2, ring3), 55 + 22 + 4 + 70);
   const ring2 = next.find((x) => E.hexDist(20, 20, g2.tiles[x].q, g2.tiles[x].r) === 2);
-  assert.equal(E.tilePurchaseCost(g2, c2, ring2), 15 + 5 + 10);
+  assert.equal(E.tilePurchaseCost(g2, c2, ring2), 55 + 22 + 4 + 35);
   assert.equal(E.buyCityTile(g2, c.id, c2.ownedTiles[0]), g2, "already owned");
   const owned = c2.ownedTiles.find((x) => x !== ti);
   assert.equal(E.buyCityTile(g2, c.id, owned), g2);

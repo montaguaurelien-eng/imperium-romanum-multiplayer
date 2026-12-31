@@ -122,6 +122,7 @@ export interface CivState {
   spec?: SpecId; greatPeople: string[]; raceMod: number; econTurn?: number; econCities?: number;
   founder?: FounderProfile;
   eventBuffs?: CivBuff[];
+  tradeVictoryStreak?: number;
 }
 export interface WarAlert { civId: CivId; leaderName: string; reason: string; }
 export interface AttackAlert {
@@ -180,6 +181,7 @@ export interface GameState {
   espionage?: EspionageState;
   congress?: CongressState;
   culturalStats?: CulturalStats;
+  difficulty?: Difficulty;
 }
 
 // ─── COMPACT DATA TABLES ────────────────────────────────────────────────────
@@ -452,7 +454,7 @@ export const BUILDINGS: Record<string, BldgDef> = {
   nat_egypt_2_ill: { id: "nat_egypt_2_ill", name: "Salle des Scribes", icon: "⭐", cost: 44, civ: "egypt", wonder: "national", era: 2, food: 3, prod: 1, gold: 0, sci: 1, greatPersonId: "gp_egypt_2", desc: "Merveille Illustre Égypte (Ère 2) : +3 Nourr, +1 Prod, +1 Sci + invoque Néfertiti" },
   nat_egypt_3_ill: { id: "nat_egypt_3_ill", name: "Observatoire de Thèbes", icon: "⭐", cost: 58, civ: "egypt", wonder: "national", era: 3, food: 3, prod: 1, gold: 0, sci: 1, greatPersonId: "gp_egypt_3", desc: "Merveille Illustre Égypte (Ère 3) : +3 Nourr, +1 Prod, +1 Sci + invoque Manéthon" },
   w_victory_science: { id: "w_victory_science", name: "Grand Observatoire Universel", icon: "🔬", cost: 120, wonder: "victory", food: 0, prod: 0, gold: 0, sci: 0, def: 0, desc: "Merveille Scientifique : débloquée après les 48 technologies. Offre la victoire scientifique." },
-  w_victory_trade: { id: "w_victory_trade", name: "Grand Emporium du Monde", icon: "🪙", cost: 120, wonder: "victory", food: 0, prod: 0, gold: 0, sci: 0, def: 0, desc: "Merveille du Commerce : constructible tant que vous générez au moins 80 % du commerce mondial." },
+  w_victory_trade: { id: "w_victory_trade", name: "Grand Emporium du Monde", icon: "🪙", cost: 360, wonder: "victory", era: 4, food: 0, prod: 0, gold: 0, sci: 0, def: 0, desc: "Merveille du Commerce (Ère 4) : débloquée en Ère 4 avec ≥ 45 Or/t de routes commerciales et ≥ 60 % du commerce mondial pendant 20 tours (10 en Rapide), avec des routes vers ≥ 3 civilisations." },
   nat_egypt_4_ill: { id: "nat_egypt_4_ill", name: "Sérapéum", icon: "⭐", cost: 72, civ: "egypt", wonder: "national", era: 4, food: 4, prod: 1, gold: 0, sci: 1, greatPersonId: "gp_egypt_4", desc: "Merveille Illustre Égypte (Ère 4) : +4 Nourr, +1 Prod, +1 Sci + invoque Hypatie" },
   nat_persia_1:     { id: "nat_persia_1",     name: "Route Royale",              icon: "👑", cost: 34, civ: "persia", wonder: "national", era: 1, prod: 2, gold: 5, desc: "Merveille nat. Perse (Ère 1) : +2 Prod, +5 Or" },
   nat_persia_2:     { id: "nat_persia_2",     name: "Porte de toutes les Nations", icon: "👑", cost: 48, civ: "persia", wonder: "national", era: 2, sci: 4, gold: 4, desc: "Merveille nat. Perse (Ère 2) : +4 Sci, +4 Or" },
@@ -1271,6 +1273,13 @@ export function cityYields(city: City, tiles: Tile[], civ: CivState, g?: GameSta
   if (civ.spec === "agri") food = Math.round(food * 1.15);
   if (civ.spec === "trade") gold = Math.round(gold * 1.2);
   if (civ.spec === "learn") sci = Math.round(sci * 1.15);
+  {
+    const mood = cityMood(city, tiles, g);
+    if (mood.yieldMult !== 1) {
+      prod = Math.max(1, Math.round(prod * mood.yieldMult));
+      sci = Math.max(0, Math.round(sci * mood.yieldMult));
+    }
+  }
   if (civ.eventBuffs?.length) {
     food = Math.max(0, Math.round(food * civBuffMultiplier(civ, "food")));
     prod = Math.max(1, Math.round(prod * civBuffMultiplier(civ, "prod")));
@@ -1278,6 +1287,12 @@ export function cityYields(city: City, tiles: Tile[], civ: CivState, g?: GameSta
     sci = Math.max(0, Math.round(sci * civBuffMultiplier(civ, "sci")));
   }
   if (g) {
+    if (!isHumanCiv(g, city.owner) && city.owner !== "vandals") {
+      const db = aiDifficultyBonus(g);
+      prod = Math.max(1, Math.round(prod * db.prod));
+      sci = Math.max(1, Math.round(sci * db.sci));
+      gold = Math.max(0, Math.round(gold * db.gold));
+    }
     if (hasActiveResolution(g, "sci_festival")) sci = Math.round(sci * 1.2);
     if (hasActiveResolution(g, "wonder_protection") && city.prod?.kind === "bldg" && BUILDINGS[city.prod.id]?.wonder) prod = Math.round(prod * 1.25);
     if (hasActiveResolution(g, "peace_dividend") && !CIV_IDS.some((o) => o !== city.owner && civ.diplo[o]?.status === "war")) {
@@ -1570,11 +1585,11 @@ function collectCityTiles(g: GameState, q: number, r: number, limit: number): nu
 // ─── v12.13 : CULTURE ET ACHAT DE CASES ─────────────────────────────────────
 /** Culture par tour apportée par les bâtiments religieux, culturels ou de loisirs. */
 export const CULTURE_BUILDINGS: Record<string, number> = {
-  monument: 2, shrine: 1, temple: 2, library: 1, amphitheater: 3, forum: 1, academy: 1, baths: 1,
-  royal_garden: 2, acropolis: 2, scriptorium: 1, library_2: 1, library_3: 1, observatory: 1, ancient_university: 1,
+  monument: 3, shrine: 1, temple: 3, library: 1, amphitheater: 4, forum: 2, academy: 2, baths: 1,
+  royal_garden: 3, acropolis: 3, scriptorium: 1, library_2: 2, library_3: 2, observatory: 2, ancient_university: 2,
 };
-export const WORLD_WONDER_CULTURE = 3;
-export const NATIONAL_WONDER_CULTURE = 1;
+export const WORLD_WONDER_CULTURE = 4;
+export const NATIONAL_WONDER_CULTURE = 2;
 
 export function cityCultureBreakdown(city: City, tiles: Tile[]): { base: number; capital: number; buildings: number; wonders: number; natural: number; total: number } {
   const base = 1;
@@ -1605,6 +1620,42 @@ export function cityCulturePerTurn(city: City, tiles: Tile[], g?: GameState): nu
   return total;
 }
 
+export interface CityMoodInfo {
+  need: number;
+  culture: number;
+  ratio: number;
+  pct: number;
+  kind: "happy" | "neutral" | "unhappy";
+  icon: "😊" | "😐" | "😠";
+  labelFr: string;
+  labelEn: string;
+  yieldMult: number;
+  loyaltyDelta: number;
+}
+
+/** Besoin culturel par tour : ceil(pop / 3), minimum 1. */
+export function cityCultureNeed(city: City): number {
+  return Math.max(1, Math.ceil(city.pop / 3));
+}
+
+/** Humeur de la ville selon la satisfaction culturelle (culture/tour ÷ besoin). */
+export function cityMood(city: City, tiles: Tile[], g?: GameState): CityMoodInfo {
+  const need = cityCultureNeed(city);
+  const culture = cityCulturePerTurn(city, tiles, g);
+  const ratio = culture / need;
+  const pct = Math.round(ratio * 100);
+  if (ratio >= 1.5) {
+    return { need, culture, ratio, pct, kind: "happy", icon: "😊", labelFr: "Heureuse", labelEn: "Happy", yieldMult: 1.10, loyaltyDelta: 1 };
+  }
+  if (ratio >= 1.0) {
+    return { need, culture, ratio, pct, kind: "neutral", icon: "😐", labelFr: "Neutre", labelEn: "Neutral", yieldMult: 1.00, loyaltyDelta: 0 };
+  }
+  const shortfall = Math.max(0, 1 - ratio);
+  const yieldMult = Math.round((1 - 0.30 * shortfall) * 1000) / 1000;
+  const loyaltyDelta = ratio < 0.5 ? -2 : -1;
+  return { need, culture, ratio, pct, kind: "unhappy", icon: "😠", labelFr: "Mécontente", labelEn: "Unhappy", yieldMult, loyaltyDelta };
+}
+
 function cultureSpeedScale(g: GameState | null | undefined): number {
   return paceFactor(g) / NORMAL_PACE;
 }
@@ -1621,11 +1672,12 @@ export function cultureTileCost(g: GameState | null | undefined, city: City): nu
   return Math.max(1, Math.round((8 + 3 * Math.pow(n, 1.15)) * cultureSpeedScale(g)));
 }
 
-/** Prix d'achat d'une case : (15 + 5 × cases acquises + 10 × (anneau − 1)), divisé par 2 en Rapide. */
+/** Prix d'achat d'une case (v12.17) : (55 + 22×n + 4×n² + 35×(anneau − 1)), divisé par 2 en Rapide. */
 export function tilePurchaseCost(g: GameState | null | undefined, city: City, ti: number): number {
   const t = g?.tiles[ti] ?? null;
   const ring = t ? hexDist(city.q, city.r, t.q, t.r) : 2;
-  return Math.max(1, Math.round((15 + 5 * cityAcquiredTiles(city) + 10 * (ring - 1)) * cultureSpeedScale(g)));
+  const n = cityAcquiredTiles(city);
+  return Math.max(1, Math.round((55 + 22 * n + 4 * n * n + 35 * (ring - 1)) * cultureSpeedScale(g)));
 }
 
 function tileAdjacentToCity(g: GameState, city: City, ti: number): boolean {
@@ -1748,10 +1800,9 @@ export function autoBuyTiles(g: GameState, cid: CivId): void {
     const goals = city.mayor?.goals ?? [];
     const valuable = !!t.naturalWonder || !!t.res;
     const wantsGrowth = goals.includes("growth") && tileYields(t, civ)[0] >= 3;
-    if (!valuable && !wantsGrowth && city.ownedTiles.length >= 12) continue;
-    if (!valuable && !wantsGrowth && human) continue;
+    if (!valuable) continue;
     const cost = tilePurchaseCost(g, city, ti);
-    const reserve = valuable ? 40 : 80;
+    const reserve = t.naturalWonder ? 80 : 140;
     if (civ.gold < cost + reserve) continue;
     if (city.cultureBase === undefined) city.cultureBase = Math.min(city.ownedTiles.length, 6);
     civ.gold = roundGold(civ.gold - cost);
@@ -2623,10 +2674,11 @@ export function refreshNaturalWonderState(prev: GameState): GameState {
   return g;
 }
 
-export function initGame(playerCiv: CivId, playerLeader: string, founder?: FounderProfile, options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string; speed?: GameSpeed; mapSize?: MapSize }): GameState {
+export function initGame(playerCiv: CivId, playerLeader: string, founder?: FounderProfile, options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string; speed?: GameSpeed; mapSize?: MapSize; difficulty?: Difficulty }): GameState {
   uidCounter = 1;
   const mapSize = applyMapSize(options?.mapSize);
   const mapType: MapType = options?.mapType ?? "continents";
+  const difficulty: Difficulty = options?.difficulty === "easy" || options?.difficulty === "hard" || options?.difficulty === "emperor" ? options.difficulty : "normal";
   let tiles: Tile[];
   let atlantisTiles: [number, number][] = ATLANTIS.map(([q, r]) => [q, r] as [number, number]);
   let starts: Record<CivId, [number, number]> = Object.fromEntries(ALL_CIVS.map((c) => [c, CIVS[c].start])) as Record<CivId, [number, number]>;
@@ -2706,7 +2758,7 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
     darkAge: initialDarkAge(),
     log: [`🏛 753 av. J.-C. — Vous guidez ${CIVS[playerCiv].name}. Fondez votre capitale avec votre Colon !`, "🗺 Explorez le brouillard : ruines antiques sur terre et épaves en mer."],
     discovery: null, warAlert: null, victory: null,
-    mapType, mapSeed, mapPresetId, atlantisTiles, mapSize, territoryVersion: 3, diplomacy: initialDiplomacy(), espionage: initialEspionage(), congress: initialCongress(), culturalStats: { flips: 0, warnings: 0 },
+    mapType, mapSeed, mapPresetId, atlantisTiles, mapSize, territoryVersion: 3, diplomacy: initialDiplomacy(), espionage: initialEspionage(), congress: initialCongress(), culturalStats: { flips: 0, warnings: 0 }, difficulty,
   };
   g.log.unshift("🗺 Carte : " + mapLabelFr + ".");
   if (founder) g.log.unshift("👑 " + founder.name + ", " + founder.title + ", prend la tête de " + CIVS[playerCiv].name + ".");
@@ -2715,6 +2767,25 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
   discoverNaturalWonders(g);
   applyGameSpeed(g, options?.speed === "fast" ? "fast" : "normal");
   enrichAtlantis(g);
+  // Extra AI starting units based on difficulty (v12.17)
+  const diffMod = DIFFICULTY_MODS[difficulty];
+  if (diffMod.extraWarriors > 0 || diffMod.extraWorkers > 0 || diffMod.extraSettlers > 0) {
+    for (const cid of CIV_IDS) {
+      if (cid === playerCiv) continue;
+      const anchor = g.units.find((u) => u.owner === cid && u.type === "settler") ?? g.units.find((u) => u.owner === cid);
+      if (!anchor) continue;
+      const spawnExtra = (type: string) => {
+        const spot = neighbors(anchor.q, anchor.r).find(([nq, nr]) => {
+          const t = g.tiles[idx(nq, nr)];
+          return t && !t.naturalWonder && !TERRAINS[t.terrain].water && !TERRAINS[t.terrain].impassable && !g.units.some((u) => u.q === nq && u.r === nr) && !(g.naturalWonders ?? []).some((nw) => hexDist(nw.q, nw.r, nq, nr) <= 3);
+        });
+        if (spot) g.units.push(createUnit(type, cid, spot[0], spot[1], g.civs[cid], undefined, g));
+      };
+      for (let k = 0; k < diffMod.extraWarriors; k++) spawnExtra("warrior");
+      for (let k = 0; k < diffMod.extraWorkers; k++) spawnExtra("worker");
+      for (let k = 0; k < diffMod.extraSettlers; k++) spawnExtra("settler");
+    }
+  }
   return g;
 }
 
@@ -3401,7 +3472,7 @@ export function makeFounder(s: SetupFlow): FounderProfile | null {
   const title = f.titles[s.answers[0]] + " — " + chosen[0].trait + ", " + chosen[1].trait + " et " + chosen[2].trait;
   return { name: s.name.trim().slice(0, 32), title, answers: [...s.answers], effects };
 }
-export function startFounderGame(s: SetupFlow, options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string; speed?: GameSpeed; mapSize?: MapSize }): GameState | null {
+export function startFounderGame(s: SetupFlow, options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string; speed?: GameSpeed; mapSize?: MapSize; difficulty?: Difficulty }): GameState | null {
   const founder = makeFounder(s);
   return founder ? initGame(s.civ, "founder", founder, options) : null;
 }
@@ -3444,12 +3515,60 @@ export function knownTechCount(civ: CivState): number {
 export function ownsBuilding(g: GameState, cid: CivId, id: string): boolean {
   return g.cities.some((c) => c.owner === cid && c.buildings.includes(id));
 }
+export const TRADE_VICTORY_MIN_INCOME = 45;
+export const TRADE_VICTORY_MIN_SHARE = 0.60;
+export const TRADE_VICTORY_STREAK_NORMAL = 20;
+
+export function tradeVictoryStatus(g: GameState, cid: CivId): {
+  eraOk: boolean;
+  income: number;
+  incomeNeeded: number;
+  share: number;
+  shareNeeded: number;
+  partners: number;
+  partnersNeeded: number;
+  streak: number;
+  streakNeeded: number;
+  instantOk: boolean;
+  unlocked: boolean;
+} {
+  const civ = g.civs[cid];
+  const eraOk = getCivEra(civ) >= 4;
+  const routes = computeTradeRoutes(g, cid);
+  const t = worldTradeShare(g, cid);
+  const partnerSet = new Set<CivId>();
+  for (const r of routes.routes) {
+    if (r.international) {
+      if (r.a.owner !== cid) partnerSet.add(r.a.owner);
+      if (r.b.owner !== cid) partnerSet.add(r.b.owner);
+    }
+  }
+  const aliveOthers = CIV_IDS.filter((o) => o !== cid && g.civs[o].alive).length;
+  const partnersNeeded = Math.min(3, Math.max(1, aliveOthers));
+  const incomeNeeded = TRADE_VICTORY_MIN_INCOME;
+  const shareNeeded = TRADE_VICTORY_MIN_SHARE;
+  const streakNeeded = turnSpan(g, TRADE_VICTORY_STREAK_NORMAL);
+  const partners = partnerSet.size;
+  const instantOk = eraOk && routes.totalGold >= incomeNeeded && t.total > 0 && t.share >= shareNeeded && partners >= partnersNeeded;
+  const streak = civ.tradeVictoryStreak ?? 0;
+  return {
+    eraOk,
+    income: routes.totalGold,
+    incomeNeeded,
+    share: t.share,
+    shareNeeded,
+    partners,
+    partnersNeeded,
+    streak,
+    streakNeeded,
+    instantOk,
+    unlocked: instantOk && streak >= streakNeeded,
+  };
+}
+
 export function victoryWonderUnlocked(g: GameState, cid: CivId, id: string): boolean {
   if (id === "w_victory_science") return knownTechCount(g.civs[cid]) === TECHS.length && TECHS.length === 48;
-  if (id === "w_victory_trade") {
-    const t = worldTradeShare(g, cid);
-    return t.total > 0 && t.share >= 0.8;
-  }
+  if (id === "w_victory_trade") return tradeVictoryStatus(g, cid).unlocked;
   return false;
 }
 export function canBuildVictoryWonder(g: GameState, cid: CivId, id: string, cityId?: string): boolean {
@@ -3477,8 +3596,8 @@ export function victoryProgress(g: GameState): VictoryProgress[] {
   const atlPop = atl.reduce((m, c) => Math.max(m, c.pop), 0);
   const techs = knownTechCount(civ);
   const sciWonder = ownsBuilding(g, cid, "w_victory_science");
-  const trade = worldTradeShare(g, cid);
-  const tradeOk = trade.total > 0 && trade.share >= 0.8;
+  const tradeSt = tradeVictoryStatus(g, cid);
+  const tradeOk = tradeSt.unlocked;
   const tradeWonder = ownsBuilding(g, cid, "w_victory_trade");
   const wonderStatus = (id: string, unlocked: boolean): string => {
     if (ownsBuilding(g, cid, id)) return "achevée";
@@ -3491,7 +3610,7 @@ export function victoryProgress(g: GameState): VictoryProgress[] {
     { id: "military", name: "⚔ Victoire Militaire", short: "Conquérir toutes les villes du monde.", desc: "Possédez au moins une ville et prenez toutes les villes des autres civilisations, y compris celles du Royaume Vandale. Aucun Colon adverse ne doit survivre pour fonder une nouvelle ville.", detail: mine.length + " ville(s) à vous · " + enemyCities + " ville(s) adverse(s) · " + enemySettlers + " Colon(s) adverse(s)", pct: military ? 1 : mine.length / Math.max(1, g.cities.length + enemySettlers), won: military },
     { id: "atlantis", name: "🏝 Victoire de l'Atlantide", short: "Découvrir l'Atlantide et y fonder une ville de 30 habitants.", desc: "Découvrez l'Atlantide, fondez-y une ville avec un Colon et faites-la grandir jusqu'à 30 de population.", detail: (discovered ? "Atlantide découverte" : "Atlantide non découverte") + " · " + (atl.length ? atl[0].name + " : " + atlPop + " / 30 habitants" : "aucune ville fondée en Atlantide"), pct: (discovered ? 0.1 : 0) + (atl.length ? 0.1 : 0) + 0.8 * Math.min(1, atlPop / 30), won: discovered && atlPop >= 30 },
     { id: "science", name: "🔬 Victoire Scientifique", short: "Découvrir les 48 technologies et construire la Merveille Scientifique.", desc: "Découvrez les 48 technologies, puis construisez le Grand Observatoire Universel (Merveille Scientifique). Cette merveille spéciale ne compte pas parmi les 24 Merveilles mondiales.", detail: techs + " / 48 technologies · Merveille Scientifique " + wonderStatus("w_victory_science", techs === 48), pct: 0.85 * techs / 48 + (sciWonder ? 0.15 : 0), won: techs === 48 && sciWonder },
-    { id: "trade", name: "🪙 Victoire Commerciale", short: "Générer 80 % du commerce mondial et construire la Merveille du Commerce.", desc: "Générez au moins 80 % des revenus mondiaux des routes commerciales, puis construisez le Grand Emporium du Monde (Merveille du Commerce). Elle n'est constructible que tant que vous atteignez ce seuil et ne compte pas parmi les 24 Merveilles mondiales.", detail: pctText(trade.share) + " du commerce mondial (" + trade.mine + " / " + trade.total + " Or par tour) · seuil 80 % · Merveille du Commerce " + wonderStatus("w_victory_trade", tradeOk), pct: 0.85 * Math.min(1, trade.share / 0.8) + (tradeWonder ? 0.15 : 0), won: tradeOk && tradeWonder },
+    { id: "trade", name: "🪙 Victoire Commerciale", short: "Atteindre l'Ère 4, dominer le commerce mondial durablement et bâtir le Grand Emporium.", desc: "Atteignez l'Ère 4, maintenez au moins 45 Or/tour de routes commerciales, 60 % du commerce mondial et des routes internationales avec 3 civilisations pendant 20 tours (10 en Rapide), puis construisez le Grand Emporium du Monde.", detail: "Ère " + getCivEra(civ) + "/4 · " + tradeSt.income + "/" + tradeSt.incomeNeeded + " Or/t · " + pctText(tradeSt.share) + " (seuil 60 %) · " + tradeSt.partners + "/" + tradeSt.partnersNeeded + " partenaires · série " + tradeSt.streak + "/" + tradeSt.streakNeeded + " t. · Emporium " + wonderStatus("w_victory_trade", tradeOk), pct: 0.2 * Math.min(1, (getCivEra(civ) - 1) / 3) + 0.2 * Math.min(1, tradeSt.income / tradeSt.incomeNeeded) + 0.2 * Math.min(1, tradeSt.share / tradeSt.shareNeeded) + 0.15 * Math.min(1, tradeSt.partners / tradeSt.partnersNeeded) + 0.1 * Math.min(1, tradeSt.streak / tradeSt.streakNeeded) + (tradeWonder ? 0.15 : 0), won: tradeOk && tradeWonder },
   ];
 }
 export function checkVictory(g: GameState): void {
@@ -3526,8 +3645,10 @@ export function ruleParagraphs(tab: RuleTab): string[] {
       return ["Les cinq conditions sont vérifiées à la fin de chaque tour. La première que vous remplissez vous donne la victoire. Vous perdez si vous n'avez plus aucune ville ni aucun Colon.", DARK_AGE_RULE, INVASION_RULE];
     case "cities":
       return [
+        "😊 Humeur culturelle : chaque ville a un besoin culturel de ceil(Population / 3) par tour. Satisfaction = Culture/tour ÷ Besoin. À ≥ 150 % (😊 Heureuse) : +10 % Production & Science et +1 Loyauté/tour. Entre 100 % et 149 % (😐 Neutre). En dessous de 100 % (😠 Mécontente) : malus proportionnel jusqu'à -30 % en Production & Science et perte de Loyauté. Construisez Monument (+3), Temple (+3), Amphithéâtre (+4) et Merveilles !",
+        "⚔ Difficulté de l'IA : choisissez Facile (sans bonus), Normal (+20 % Prod, +15 % Sci/Or, +1 Guerrier), Difficile (+35 % Prod, +30 % Sci/Or) ou Empereur (+50 % Prod, +45 % Sci/Or, +1 Colon gratuit).",
         "Sélectionnez un Colon et fondez une ville sur une terre libre. Une nouvelle ville doit être à au moins 3 cases de toute autre ville et ne peut pas être fondée sur le territoire d'une autre civilisation. Recruter un Colon coûte 1 point de population ; la ville doit avoir au moins 2 habitants.",
-        "Une ville nouvellement fondée ne contrôle que son centre et le premier anneau (7 cases). La culture étend ensuite les frontières : 1 Culture/tour, +1 pour la capitale, plus les bâtiments culturels (Monument +2, Temple +2, Amphithéâtre +3, Bibliothèque +1…), +3 par merveille mondiale, +1 par merveille nationale et +1 par merveille naturelle exploitée. La case suivante coûte 8 + 3 × n^1,15 Culture (n = cases déjà acquises), moitié moins en vitesse Rapide. Vous pouvez aussi acheter une case libre adjacente avec de l'Or dans l'onglet Citoyens ou sur la carte : 15 + 5 × cases acquises + 10 × (anneau − 1) Or, moitié moins en Rapide. Les cases d'une autre ville ne sont jamais prises. Chaque ville peut exploiter jusqu'à 36 cases, dans un rayon de 3 cases autour de son centre. Chaque citoyen travaille une case ; les citoyens sans case deviennent des spécialistes et apportent chacun +1 Or et +1 Science. Si les zones de plusieurs villes se chevauchent, chaque case appartient à une seule ville : la première qui l'a acquise la conserve, sauf conquête de cette ville.",
+        "Une ville nouvellement fondée ne contrôle que son centre et le premier anneau (7 cases). La culture étend ensuite les frontières : 1 Culture/tour, +1 pour la capitale, plus les bâtiments culturels (Monument +2, Temple +2, Amphithéâtre +3, Bibliothèque +1…), +3 par merveille mondiale, +1 par merveille nationale et +1 par merveille naturelle exploitée. La case suivante coûte 8 + 3 × n^1,15 Culture (n = cases déjà acquises), moitié moins en vitesse Rapide. Vous pouvez aussi acheter une case libre adjacente avec de l'Or dans l'onglet Citoyens ou sur la carte : 55 + 22 × n + 4 × n² + 35 × (anneau − 1) Or, moitié moins en Rapide. Les cases d'une autre ville ne sont jamais prises. Chaque ville peut exploiter jusqu'à 36 cases, dans un rayon de 3 cases autour de son centre. Chaque citoyen travaille une case ; les citoyens sans case deviennent des spécialistes et apportent chacun +1 Or et +1 Science. Si les zones de plusieurs villes se chevauchent, chaque case appartient à une seule ville : la première qui l'a acquise la conserve, sauf conquête de cette ville.",
         "La nourriture excédentaire fait grandir la ville. Il faut 12 + 7 × population points de nourriture pour gagner un habitant. Les Ouvriers construisent fermes, mines, routes et autres aménagements.",
         "Ère 1 : les Barbares sont très présents et harcèlent toutes les civilisations, avec l'agressivité des anciennes hordes d'Âge sombre, après un court répit au début. Ils capturent les Colons et les Ouvriers non escortés (aucun soldat sur leur case ni à côté). Dès que la première civilisation entre dans l'Ère 2, les tribus barbares se dispersent : unités et campements disparaissent. Ils ne reviennent que lors des Invasions Barbares de l'Ère 4.",
         DARK_AGE_RULE,
@@ -4001,14 +4122,15 @@ export function updateCityLoyalty(g: GameState): void {
   syncCapitals(g);
   for (const c of [...g.cities]) {
     if (c.isCapital) { c.loyalty = 100; continue; }
+    const moodDelta = cityMood(c, g.tiles, g).loyaltyDelta;
     if (hasFortifiedGarrison(g, c)) {
-      c.loyalty = Math.min(100, cityLoyalty(c) + cityLoyaltyGain(c) * (gameSpeed(g) === "fast" ? 2 : 1));
+      c.loyalty = Math.max(0, Math.min(100, cityLoyalty(c) + cityLoyaltyGain(c) * (gameSpeed(g) === "fast" ? 2 : 1) + moodDelta));
     } else if (c.owner === "vandals") {
       // Le Royaume Vandale maintient ses propres villes rebelles.
       c.loyalty = cityLoyalty(c);
     } else {
       const beforeLoyalty = cityLoyalty(c);
-      c.loyalty = Math.max(0, beforeLoyalty - cityLoyaltyLoss(c) * (gameSpeed(g) === "fast" ? 2 : 1));
+      c.loyalty = Math.max(0, Math.min(100, beforeLoyalty - cityLoyaltyLoss(c) * (gameSpeed(g) === "fast" ? 2 : 1) + moodDelta));
       if (c.loyalty <= 0) rebelCity(g, c);
       else if (c.owner === g.playerCiv && ((beforeLoyalty > 50 && c.loyalty <= 50) || (beforeLoyalty > 20 && c.loyalty <= 20))) {
         g.log.unshift("⚠ " + c.name + " : loyauté " + c.loyalty + " %. Fortifiez une unité militaire dans cette ville pour éviter une rébellion.");
@@ -5455,6 +5577,7 @@ export function decodeSave(text: string): SaveData {
   migrateAtlantis(game);
   migrateDiplomacy(game);
   migrateV1216(game);
+  if (game.difficulty !== "easy" && game.difficulty !== "hard" && game.difficulty !== "emperor") game.difficulty = "normal";
   normalizeNaturalWonderCitizens(game);
   for (const c of game.cities) {
     if (c.prod?.kind === "project" && !CITY_PROJECTS[c.prod.id]) c.prod = null;
@@ -6220,7 +6343,10 @@ export function runEndTurn(prev: GameState): GameState {
       const up = militaryUpkeep(g, cid);
       const income = g.cities.filter((x) => x.owner === cid).reduce((a, x) => a + cityYields(x, g.tiles, ai).gold, 0) + computeTradeRoutes(g, cid).totalGold - civBuildingUpkeep(g, cid);
       const queuedMilitary = g.cities.filter((x) => x.owner === cid && x.prod?.kind === "unit" && !UNITS[x.prod.id].civil).length;
-      const desiredArmy = Math.max(1, up.cap);
+      const diffB = aiDifficultyBonus(g);
+      const atWar = CIV_IDS.some((o) => o !== cid && ai.diplo[o]?.status === "war");
+      const desiredArmy = Math.max(1, Math.round(up.cap * (atWar ? 1.15 : 0.95)));
+      const aiUnitCost = (id: string) => Math.max(1, Math.round(effectiveProdCost("unit", id, ai) * diffB.unitCost));
       const canRecruit = myUnits + queuedMilitary < desiredArmy && (ai.gold >= 20 || up.total < income);
       const hygieneBuilding = c.pop >= cityHygiene(c) - 1 ? Object.values(BUILDINGS).find((b) => (b.hygiene ?? 0) > 0 && !buildingRequirementIssue(c, b, g.tiles, ai) && !b.wonder && (!b.civ || b.civ === cid) && (!b.tech || ai.techs.includes(b.tech)) && !c.buildings.includes(b.id)) : undefined;
       const wonder = myUnits >= 1 && c.isCapital ? Object.values(BUILDINGS).find((b) => b.wonder && b.wonder !== "victory" && (!b.civ || b.civ === cid)
@@ -6233,24 +6359,35 @@ export function runEndTurn(prev: GameState): GameState {
       const fiscalBuilding = Object.values(BUILDINGS).find((x) => !x.wonder && (!x.civ || x.civ === cid) && (!x.tech || ai.techs.includes(x.tech))
         && (!x.coastal || isCityCoastal(c, g.tiles)) && !buildingRequirementIssue(c, x, g.tiles, ai) && !c.buildings.includes(x.id) && (x.gold ?? 0) > buildingUpkeep(x));
       const needsGarrison = !c.isCapital && !hasFortifiedGarrison(g, c) && !g.units.some((u) => u.owner === cid && u.q === c.q && u.r === c.r && isMilitary(u));
+      const aiBestUnit = () => cid === "vandals" ? "vandal_raider" : ai.techs.includes("iron") ? aiDef.uniqueUnit : ai.techs.includes("bronze") ? "spearman" : "warrior";
       if (needsGarrison && cityLoyalty(c) <= 70) {
-        c.prod = { kind: "unit", id: "warrior", progress: 0, cost: effectiveProdCost("unit", "warrior", ai) };
+        const uid = aiBestUnit();
+        c.prod = { kind: "unit", id: uid, progress: 0, cost: aiUnitCost(uid) };
       } else if (strained && !(hygieneBuilding && c.pop > cityHygiene(c))) {
         if (fiscalBuilding) c.prod = { kind: "bldg", id: fiscalBuilding.id, progress: 0, cost: effectiveProdCost("bldg", fiscalBuilding.id, ai, c) };
-        else if (needsGarrison) c.prod = { kind: "unit", id: "warrior", progress: 0, cost: effectiveProdCost("unit", "warrior", ai) };
+        else if (needsGarrison) { const uid = aiBestUnit(); c.prod = { kind: "unit", id: uid, progress: 0, cost: aiUnitCost(uid) }; }
         else c.prod = { kind: "project", id: "project_fair", progress: 0, cost: projectCost("project_fair", ai) };
       } else if (hygieneBuilding) {
         c.prod = { kind: "bldg", id: hygieneBuilding.id, progress: 0, cost: effectiveProdCost("bldg", hygieneBuilding.id, ai, c) };
+      } else if (!c.buildings.includes("monument") && BUILDINGS.monument && !buildingRequirementIssue(c, BUILDINGS.monument, g.tiles, ai)) {
+        c.prod = { kind: "bldg", id: "monument", progress: 0, cost: effectiveProdCost("bldg", "monument", ai, c) };
+      } else if (cityMood(c, g.tiles, g).kind === "unhappy" && Object.values(BUILDINGS).some((b) => !b.wonder && (CULTURE_BUILDINGS[b.id] ?? 0) > 0 && (!b.civ || b.civ === cid) && (!b.tech || ai.techs.includes(b.tech)) && !buildingRequirementIssue(c, b, g.tiles, ai) && !c.buildings.includes(b.id))) {
+        const cb = Object.values(BUILDINGS).find((b) => !b.wonder && (CULTURE_BUILDINGS[b.id] ?? 0) > 0 && (!b.civ || b.civ === cid) && (!b.tech || ai.techs.includes(b.tech)) && !buildingRequirementIssue(c, b, g.tiles, ai) && !c.buildings.includes(b.id))!;
+        c.prod = { kind: "bldg", id: cb.id, progress: 0, cost: effectiveProdCost("bldg", cb.id, ai, c) };
+      } else if (atWar && canRecruit) {
+        const uid = aiBestUnit();
+        c.prod = { kind: "unit", id: uid, progress: 0, cost: aiUnitCost(uid) };
+      } else if (c.pop >= 2 && g.cities.filter((x) => x.owner === cid).length < diffB.maxCities && !g.units.some((x) => x.owner === cid && x.type === "settler") && !g.cities.some((x) => x.owner === cid && x.prod?.kind === "unit" && x.prod.id === "settler")) {
+        c.prod = { kind: "unit", id: "settler", progress: 0, cost: Math.max(1, Math.round(30 * (ai.pace ?? NORMAL_PACE) * diffB.unitCost)) };
+      } else if (!c.buildings.includes("granary") && ai.techs.includes("agriculture")) {
+        c.prod = { kind: "bldg", id: "granary", progress: 0, cost: effectiveProdCost("bldg", "granary", ai, c) };
+      } else if (!c.buildings.includes("library") && ai.techs.includes("writing")) {
+        c.prod = { kind: "bldg", id: "library", progress: 0, cost: effectiveProdCost("bldg", "library", ai, c) };
       } else if (wonder && (g.turn % 3 === 0)) {
         c.prod = { kind: "bldg", id: wonder.id, progress: 0, cost: effectiveProdCost("bldg", wonder.id, ai, c) };
       } else if (canRecruit) {
-        const advanced = cid === "vandals" ? "vandal_raider" : ai.techs.includes("iron") ? aiDef.uniqueUnit : ai.techs.includes("bronze") ? "spearman" : "warrior";
-        const uid = ai.gold >= 60 && up.total + 1 < income * 0.5 ? advanced : "warrior";
-        c.prod = { kind: "unit", id: uid, progress: 0, cost: effectiveProdCost("unit", uid, ai) };
-      } else if (!c.buildings.includes("granary") && ai.techs.includes("agriculture")) {
-        c.prod = { kind: "bldg", id: "granary", progress: 0, cost: effectiveProdCost("bldg", "granary", ai, c) };
-      } else if (c.pop >= 3 && g.cities.filter((x) => x.owner === cid).length < 4 && !g.units.some((x) => x.owner === cid && x.type === "settler") && !g.cities.some((x) => x.owner === cid && x.prod?.kind === "unit" && x.prod.id === "settler")) {
-        c.prod = { kind: "unit", id: "settler", progress: 0, cost: Math.max(1, Math.round(30 * (ai.pace ?? NORMAL_PACE))) };
+        const uid = ai.gold >= 40 && up.total + 1 < income * 0.6 ? aiBestUnit() : "warrior";
+        c.prod = { kind: "unit", id: uid, progress: 0, cost: aiUnitCost(uid) };
       } else {
         const options = Object.values(BUILDINGS).filter((x) => !x.wonder && (!x.civ || x.civ === cid) && (!x.tech || ai.techs.includes(x.tech)) && !buildingRequirementIssue(c, x, g.tiles, ai) && !c.buildings.includes(x.id));
         const oldOptions = options.filter((x) => !x.v11);
@@ -6589,6 +6726,12 @@ export function runEndTurn(prev: GameState): GameState {
   if (!g.humanCivs?.length) discoverNaturalWonders(g);
   else discoverMultiplayerNaturalWonders(g);
   syncNaturalWonders(g);
+  // Update trade victory sustained streak (v12.17)
+  for (const cid of CIV_IDS) {
+    if (!g.civs[cid].alive) continue;
+    const st = tradeVictoryStatus(g, cid);
+    g.civs[cid].tradeVictoryStreak = st.instantOk ? Math.min(st.streakNeeded + 5, (g.civs[cid].tradeVictoryStreak ?? 0) + 1) : 0;
+  }
   if (!g.victory) checkVictory(g);
   checkMeetings(g);
   updateDarkAge(g, darkTurn);
@@ -7005,6 +7148,34 @@ export function recordHistory(g: GameState): void {
 // ─── V12.8 : VITESSE DE PARTIE & MAIRE ──────────────────────────────────────
 
 export type GameSpeed = "normal" | "fast";
+export type Difficulty = "easy" | "normal" | "hard" | "emperor";
+export const DIFFICULTIES: Difficulty[] = ["easy", "normal", "hard", "emperor"];
+export interface DifficultyBonus {
+  id: Difficulty;
+  nameFr: string;
+  nameEn: string;
+  prod: number;
+  sci: number;
+  gold: number;
+  unitCost: number;
+  extraWarriors: number;
+  extraWorkers: number;
+  extraSettlers: number;
+  maxCities: number;
+}
+export const DIFFICULTY_MODS: Record<Difficulty, DifficultyBonus> = {
+  easy:    { id: "easy",    nameFr: "Facile",    nameEn: "Easy",    prod: 1.00, sci: 1.00, gold: 1.00, unitCost: 1.00, extraWarriors: 0, extraWorkers: 0, extraSettlers: 0, maxCities: 4 },
+  normal:  { id: "normal",  nameFr: "Normal",    nameEn: "Normal",  prod: 1.20, sci: 1.15, gold: 1.15, unitCost: 0.85, extraWarriors: 1, extraWorkers: 0, extraSettlers: 0, maxCities: 5 },
+  hard:    { id: "hard",    nameFr: "Difficile", nameEn: "Hard",    prod: 1.35, sci: 1.30, gold: 1.30, unitCost: 0.75, extraWarriors: 2, extraWorkers: 1, extraSettlers: 0, maxCities: 6 },
+  emperor: { id: "emperor", nameFr: "Empereur",  nameEn: "Emperor", prod: 1.50, sci: 1.45, gold: 1.45, unitCost: 0.65, extraWarriors: 2, extraWorkers: 1, extraSettlers: 1, maxCities: 7 },
+};
+export function gameDifficulty(g: GameState | null | undefined): Difficulty {
+  const d = g?.difficulty;
+  return d === "easy" || d === "hard" || d === "emperor" ? d : "normal";
+}
+export function aiDifficultyBonus(g: GameState | null | undefined): DifficultyBonus {
+  return DIFFICULTY_MODS[gameDifficulty(g)];
+}
 export type MayorGoal = "growth" | "production" | "science" | "gold" | "defense" | "hygiene";
 
 /**
@@ -7015,8 +7186,8 @@ export type MayorGoal = "growth" | "production" | "science" | "gold" | "defense"
  */
 export const NORMAL_PACE = 1.5;
 /** Facteur appliqué uniquement au coût des technologies, pour viser ~400 tours (Normal) et ~200 (Rapide). */
-export const TECH_COST_SCALE = 0.75;
-export const FAST_TECH_COST_SCALE = 0.67;
+export const TECH_COST_SCALE = 0.78;
+export const FAST_TECH_COST_SCALE = 0.80;
 
 export function migrateSpeed(g: GameState): void {
   if (g.speed !== "fast") g.speed = "normal";
@@ -7131,10 +7302,25 @@ export function mayorManagesBuildings(city: City): boolean {
 }
 
 export function chooseMayorProduction(g: GameState, city: City): void {
+  if (cityMood(city, g.tiles, g).kind === "unhappy") {
+    const civ = g.civs[city.owner];
+    const cb = Object.values(BUILDINGS).find((b) => !b.wonder && (CULTURE_BUILDINGS[b.id] ?? 0) > 0 && (!b.civ || b.civ === city.owner) && (!b.tech || civ.techs.includes(b.tech)) && (!b.coastal || isCityCoastal(city, g.tiles)) && !buildingRequirementIssue(city, b, g.tiles, civ) && !city.buildings.includes(b.id));
+    if (cb) {
+      city.prod = { kind: "bldg", id: cb.id, progress: 0, cost: effectiveProdCost("bldg", cb.id, civ, city) };
+      return;
+    }
+  }
   const goals = city.mayor?.goals ?? [];
   if (!goals.length || city.prod || city.mayor?.manageBuildings === false) return;
   const civ = g.civs[city.owner];
   const buildings = Object.values(BUILDINGS).filter((b) => mayorCanBuild(g, city, b, civ));
+  if (cityMood(city, g.tiles, g).kind === "unhappy") {
+    const culBldg = buildings.find((b) => (CULTURE_BUILDINGS[b.id] ?? 0) > 0);
+    if (culBldg) {
+      city.prod = { kind: "bldg", id: culBldg.id, progress: 0, cost: effectiveProdCost("bldg", culBldg.id, civ, city) };
+      return;
+    }
+  }
   buildings.sort((a, b) => mayorBuildingScore(b, goals, city) - mayorBuildingScore(a, goals, city));
 
   const myUnits = g.units.filter((u) => u.owner === city.owner && !UNITS[u.type].civil).length;
@@ -7328,7 +7514,7 @@ export function checkMeetingsForCiv(g: GameState, cid: CivId, fog: FogState[]): 
 
 export function initMultiplayerGame(
   players: { civ: CivId; name: string; founder?: FounderProfile }[],
-  options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string; speed?: GameSpeed; mapSize?: MapSize }
+  options?: { mapType?: MapType; mapSeed?: number; mapPresetId?: string; speed?: GameSpeed; mapSize?: MapSize; difficulty?: Difficulty }
 ): { game: GameState; fogByCiv: Partial<Record<CivId, FogState[]>> } {
   const ordered = [...players].sort((a, b) => CIV_IDS.indexOf(a.civ) - CIV_IDS.indexOf(b.civ));
   const first = ordered[0];

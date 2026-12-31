@@ -1,4 +1,4 @@
-import type { CivId, FounderProfile, GameSpeed, GameState, MapType, MapSize } from "./engine";
+import type { CivId, FounderProfile, Difficulty, GameSpeed, GameState, MapType, MapSize } from "./engine";
 import type { TreatyKind, TradeOffer } from "./engine";
 
 export type DiploProposalKind = "peace" | "road_pact" | "tribute" | "war" | "treaty" | "trade" | "break_treaty";
@@ -54,6 +54,7 @@ export interface RoomStatePayload {
   mapType?: MapType;
   mapSize?: MapSize;
   speed?: GameSpeed;
+  difficulty?: Difficulty;
   turnLimitSec?: number;
   turnDeadline?: number | null;
   activeLastActionAt?: number | null;
@@ -67,9 +68,10 @@ export type ClientMessage =
   | { type: "set_map_type"; mapType: MapType }
   | { type: "set_map_size"; mapSize: MapSize }
   | { type: "set_speed"; speed: GameSpeed }
+  | { type: "set_difficulty"; difficulty: Difficulty }
   | { type: "set_turn_timer"; seconds: number }
   | { type: "turn_timeout" }
-  | { type: "start_game"; mapType?: MapType; speed?: GameSpeed; mapSize?: MapSize }
+  | { type: "start_game"; mapType?: MapType; speed?: GameSpeed; mapSize?: MapSize; difficulty?: Difficulty }
   | { type: "end_turn"; game: GameState }
   | { type: "sync_state"; game: GameState }
   | { type: "chat_send"; text: string }
