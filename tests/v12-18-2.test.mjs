@@ -128,6 +128,9 @@ test("v12.18.2: Greek buildings and great people give less stacking science but 
     const m = b.desc.match(/[+]([0-9]+) Sci/);
     assert.equal(m ? Number(m[1]) : 0, b.sci ?? 0, b.id);
     if (b.descEn) {
+      const goldFr = b.desc.match(/[+]([0-9]+) Or/g) ?? [];
+      const goldEn = b.descEn.match(/[+]([0-9]+) Gold/g) ?? [];
+      assert.equal(goldFr.map((x) => parseInt(x.slice(1), 10)).join(","), goldEn.map((x) => parseInt(x.slice(1), 10)).join(","), b.id + " gold translation");
       const n = b.descEn.match(/[+]([0-9]+) Sci/);
       assert.equal(n ? Number(n[1]) : 0, b.sci ?? 0, b.id + " en");
     }
