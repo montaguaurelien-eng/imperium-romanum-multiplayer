@@ -302,7 +302,7 @@ export const CIVS: Record<CivId, CivDef> = {
     uniqueUnit: "hoplite", uniqueBldg: "acropolis", start: [58, 27],
     cities: ["Athènes","Sparte","Corinthe","Thèbes","Argos","Delphes","Thessalonique","Rhodes","Cnossos","Milet"],
     leaders: [
-      { id: "pericles",  name: "Périclès",  title: "Stratège d'Athènes", bonus: "+2 Sci par ville, frontières +rapides" },
+      { id: "pericles",  name: "Périclès",  title: "Stratège d'Athènes", bonus: "+1 Sci dans la capitale, +1 Or par ville" },
       { id: "alexander", name: "Alexandre", title: "Conquérant",         bonus: "+1 ATT & +1 MOUV Hoplite et Cavalerie" },
     ],
   },
@@ -377,10 +377,10 @@ export const BUILDINGS: Record<string, BldgDef> = {
   nat_gaul_2:     { id: "nat_gaul_2",     name: "Forge d'Alésia",        icon: "👑", cost: 48, civ: "gaul",     wonder: "national", era: 2, prod: 5, def: 2, desc: "Merveille nat. Gaule (Ère 2) : +5 Prod, +2 DÉF" },
   nat_gaul_3:     { id: "nat_gaul_3",     name: "Conseil des Tribus",    icon: "👑", cost: 64, civ: "gaul",     wonder: "national", era: 3, prod: 4, gold: 4, sci: 3, desc: "Merveille nat. Gaule (Ère 3) : +4 Prod, +4 Or, +3 Sci" },
   nat_gaul_4:     { id: "nat_gaul_4",     name: "Rempart de Bibracte",   icon: "👑", cost: 80, civ: "gaul",     wonder: "national", era: 4, def: 7, prod: 5, desc: "Merveille nat. Gaule (Ère 4) : +7 DÉF, +5 Prod" },
-  nat_greece_1:   { id: "nat_greece_1",   name: "Oracle de Delphes",     icon: "👑", cost: 34, civ: "greece",   wonder: "national", era: 1, sci: 4, gold: 2, desc: "Merveille nat. Grèce (Ère 1) : +4 Sci, +2 Or" },
-  nat_greece_2:   { id: "nat_greece_2",   name: "Lycée d'Athènes",       icon: "👑", cost: 48, civ: "greece",   wonder: "national", era: 2, sci: 6, desc: "Merveille nat. Grèce (Ère 2) : +6 Sci" },
-  nat_greece_3:   { id: "nat_greece_3",   name: "Ligue de Délos",        icon: "👑", cost: 64, civ: "greece",   wonder: "national", era: 3, gold: 6, sci: 4, desc: "Merveille nat. Grèce (Ère 3) : +6 Or, +4 Sci" },
-  nat_greece_4:   { id: "nat_greece_4",   name: "Parthénon",             icon: "👑", cost: 80, civ: "greece",   wonder: "national", era: 4, sci: 7, gold: 5, desc: "Merveille nat. Grèce (Ère 4) : +7 Sci, +5 Or" },
+  nat_greece_1:   { id: "nat_greece_1",   name: "Oracle de Delphes",     icon: "👑", cost: 34, civ: "greece",   wonder: "national", era: 1, sci: 2, gold: 3, desc: "Merveille nat. Grèce (Ère 1) : +2 Sci, +3 Or" },
+  nat_greece_2:   { id: "nat_greece_2",   name: "Lycée d'Athènes",       icon: "👑", cost: 48, civ: "greece",   wonder: "national", era: 2, sci: 2, gold: 2, prod: 1, desc: "Merveille nat. Grèce (Ère 2) : +2 Sci, +2 Or, +1 Prod" },
+  nat_greece_3:   { id: "nat_greece_3",   name: "Ligue de Délos",        icon: "👑", cost: 64, civ: "greece",   wonder: "national", era: 3, gold: 7, prod: 1, desc: "Merveille nat. Grèce (Ère 3) : +7 Or, +1 Prod" },
+  nat_greece_4:   { id: "nat_greece_4",   name: "Parthénon",             icon: "👑", cost: 80, civ: "greece",   wonder: "national", era: 4, sci: 3, gold: 6, prod: 1, desc: "Merveille nat. Grèce (Ère 4) : +3 Sci, +6 Or, +1 Prod" },
   nat_egypt_1:    { id: "nat_egypt_1",    name: "Greniers du Nil",       icon: "👑", cost: 34, civ: "egypt",    wonder: "national", era: 1, food: 5, gold: 2, desc: "Merveille nat. Égypte (Ère 1) : +5 Nourr, +2 Or" },
   nat_egypt_2:    { id: "nat_egypt_2",    name: "Temple de Karnak",      icon: "👑", cost: 48, civ: "egypt",    wonder: "national", era: 2, sci: 4, gold: 4, desc: "Merveille nat. Égypte (Ère 2) : +4 Sci, +4 Or" },
   nat_egypt_3:    { id: "nat_egypt_3",    name: "Canal des Pharaons",    icon: "👑", cost: 64, civ: "egypt",    wonder: "national", era: 3, food: 5, gold: 6, desc: "Merveille nat. Égypte (Ère 3) : +5 Nourr, +6 Or" },
@@ -397,10 +397,10 @@ export const BUILDINGS: Record<string, BldgDef> = {
   nat_gaul_2_ill: { id: "nat_gaul_2_ill", name: "Néméton de Lutèce", icon: "⭐", cost: 44, civ: "gaul", wonder: "national", era: 2, food: 1, prod: 3, gold: 0, sci: 1, greatPersonId: "gp_gaul_2", desc: "Merveille Illustre Gaule (Ère 2) : +1 Nourr, +3 Prod, +1 Sci + invoque Ambiorix" },
   nat_gaul_3_ill: { id: "nat_gaul_3_ill", name: "Atelier de Gergovie", icon: "⭐", cost: 58, civ: "gaul", wonder: "national", era: 3, food: 1, prod: 3, gold: 0, sci: 1, greatPersonId: "gp_gaul_3", desc: "Merveille Illustre Gaule (Ère 3) : +1 Nourr, +3 Prod, +1 Sci + invoque Dumnorix" },
   nat_gaul_4_ill: { id: "nat_gaul_4_ill", name: "Salle des Bardes", icon: "⭐", cost: 72, civ: "gaul", wonder: "national", era: 4, food: 1, prod: 4, gold: 0, sci: 1, greatPersonId: "gp_gaul_4", desc: "Merveille Illustre Gaule (Ère 4) : +1 Nourr, +4 Prod, +1 Sci + invoque Lucterius" },
-  nat_greece_1_ill: { id: "nat_greece_1_ill", name: "Temple d'Héra", icon: "⭐", cost: 32, civ: "greece", wonder: "national", era: 1, food: 1, prod: 1, gold: 0, sci: 2, greatPersonId: "gp_greece_1", desc: "Merveille Illustre Grèce (Ère 1) : +1 Nourr, +1 Prod, +2 Sci + invoque Hésiode" },
-  nat_greece_2_ill: { id: "nat_greece_2_ill", name: "Agora d'Athènes", icon: "⭐", cost: 44, civ: "greece", wonder: "national", era: 2, food: 1, prod: 1, gold: 0, sci: 3, greatPersonId: "gp_greece_2", desc: "Merveille Illustre Grèce (Ère 2) : +1 Nourr, +1 Prod, +3 Sci + invoque Sappho" },
-  nat_greece_3_ill: { id: "nat_greece_3_ill", name: "Stade d'Olympie", icon: "⭐", cost: 58, civ: "greece", wonder: "national", era: 3, food: 1, prod: 1, gold: 0, sci: 3, greatPersonId: "gp_greece_3", desc: "Merveille Illustre Grèce (Ère 3) : +1 Nourr, +1 Prod, +3 Sci + invoque Socrate" },
-  nat_greece_4_ill: { id: "nat_greece_4_ill", name: "Stoa Poikilè", icon: "⭐", cost: 72, civ: "greece", wonder: "national", era: 4, food: 1, prod: 1, gold: 0, sci: 4, greatPersonId: "gp_greece_4", desc: "Merveille Illustre Grèce (Ère 4) : +1 Nourr, +1 Prod, +4 Sci + invoque Platon" },
+  nat_greece_1_ill: { id: "nat_greece_1_ill", name: "Temple d'Héra", icon: "⭐", cost: 32, civ: "greece", wonder: "national", era: 1, food: 1, prod: 1, gold: 0, sci: 1, greatPersonId: "gp_greece_1", desc: "Merveille Illustre Grèce (Ère 1) : +1 Nourr, +1 Prod, +1 Sci + invoque Hésiode" },
+  nat_greece_2_ill: { id: "nat_greece_2_ill", name: "Agora d'Athènes", icon: "⭐", cost: 44, civ: "greece", wonder: "national", era: 2, food: 1, prod: 1, gold: 1, sci: 1, greatPersonId: "gp_greece_2", desc: "Merveille Illustre Grèce (Ère 2) : +1 Nourr, +1 Prod, +1 Or, +1 Sci + invoque Sappho" },
+  nat_greece_3_ill: { id: "nat_greece_3_ill", name: "Stade d'Olympie", icon: "⭐", cost: 58, civ: "greece", wonder: "national", era: 3, food: 1, prod: 1, gold: 0, sci: 1, culture: 2, greatPersonId: "gp_greece_3", desc: "Merveille Illustre Grèce (Ère 3) : +1 Nourr, +1 Prod, +1 Sci, +2 Culture + invoque Socrate" },
+  nat_greece_4_ill: { id: "nat_greece_4_ill", name: "Stoa Poikilè", icon: "⭐", cost: 72, civ: "greece", wonder: "national", era: 4, food: 1, prod: 2, gold: 0, sci: 2, greatPersonId: "gp_greece_4", desc: "Merveille Illustre Grèce (Ère 4) : +1 Nourr, +2 Prod, +2 Sci + invoque Platon" },
   nat_egypt_1_ill: { id: "nat_egypt_1_ill", name: "Temple d'Héliopolis", icon: "⭐", cost: 32, civ: "egypt", wonder: "national", era: 1, food: 2, prod: 1, gold: 0, sci: 1, greatPersonId: "gp_egypt_1", desc: "Merveille Illustre Égypte (Ère 1) : +2 Nourr, +1 Prod, +1 Sci + invoque Imhotep" },
   nat_egypt_2_ill: { id: "nat_egypt_2_ill", name: "Salle des Scribes", icon: "⭐", cost: 44, civ: "egypt", wonder: "national", era: 2, food: 3, prod: 1, gold: 0, sci: 1, greatPersonId: "gp_egypt_2", desc: "Merveille Illustre Égypte (Ère 2) : +3 Nourr, +1 Prod, +1 Sci + invoque Néfertiti" },
   nat_egypt_3_ill: { id: "nat_egypt_3_ill", name: "Observatoire de Thèbes", icon: "⭐", cost: 58, civ: "egypt", wonder: "national", era: 3, food: 3, prod: 1, gold: 0, sci: 1, greatPersonId: "gp_egypt_3", desc: "Merveille Illustre Égypte (Ère 3) : +3 Nourr, +1 Prod, +1 Sci + invoque Manéthon" },
@@ -499,10 +499,10 @@ export const GREAT_PEOPLE: Record<string, GreatPerson> = {
   gp_gaul_2: { id: "gp_gaul_2", name: "Ambiorix", food: 3, prod: 0, gold: 0, sci: 0, atk: 1, def: 3, trade: 0, canMergeArmy: true, army: { atk: 3, def: 2, mov: 1, hp: 0 } },
   gp_gaul_3: { id: "gp_gaul_3", name: "Dumnorix", food: 4, prod: 0, gold: 0, sci: 0, atk: 1, def: 4, trade: 0, canMergeArmy: true, army: { atk: 3, def: 1, mov: 1, hp: 5 } },
   gp_gaul_4: { id: "gp_gaul_4", name: "Lucterius", food: 5, prod: 0, gold: 0, sci: 0, atk: 1, def: 5, trade: 0, canMergeArmy: true, army: { atk: 4, def: 0, mov: 0, hp: 20 } },
-  gp_greece_1: { id: "gp_greece_1", name: "Hésiode", food: 0, prod: 0, gold: 1, sci: 3, atk: 0, def: 0, trade: 0 },
-  gp_greece_2: { id: "gp_greece_2", name: "Sappho", food: 0, prod: 0, gold: 1, sci: 4, atk: 0, def: 0, trade: 0 },
-  gp_greece_3: { id: "gp_greece_3", name: "Socrate", food: 0, prod: 0, gold: 1, sci: 5, atk: 0, def: 0, trade: 0, hygiene: 3 },
-  gp_greece_4: { id: "gp_greece_4", name: "Platon", food: 0, prod: 0, gold: 1, sci: 6, atk: 0, def: 0, trade: 0, hygiene: 3 },
+  gp_greece_1: { id: "gp_greece_1", name: "Hésiode", food: 1, prod: 0, gold: 1, sci: 1, atk: 0, def: 0, trade: 0 },
+  gp_greece_2: { id: "gp_greece_2", name: "Sappho", food: 0, prod: 1, gold: 2, sci: 1, atk: 0, def: 0, trade: 0 },
+  gp_greece_3: { id: "gp_greece_3", name: "Socrate", food: 0, prod: 1, gold: 2, sci: 2, atk: 0, def: 0, trade: 0, hygiene: 3 },
+  gp_greece_4: { id: "gp_greece_4", name: "Platon", food: 0, prod: 2, gold: 2, sci: 2, atk: 0, def: 0, trade: 0, hygiene: 3 },
   gp_egypt_1: { id: "gp_egypt_1", name: "Imhotep", food: 3, prod: 0, gold: 1, sci: 0, atk: 0, def: 0, trade: 0, hygiene: 5 },
   gp_egypt_2: { id: "gp_egypt_2", name: "Néfertiti", food: 4, prod: 0, gold: 2, sci: 0, atk: 0, def: 0, trade: 0, canMergeArmy: true, army: { atk: 2, def: 2, mov: 0, hp: 10 } },
   gp_egypt_3: { id: "gp_egypt_3", name: "Manéthon", food: 5, prod: 0, gold: 2, sci: 0, atk: 0, def: 0, trade: 0, hygiene: 3 },
@@ -1047,7 +1047,7 @@ export function cityScienceBreakdown(city: City, tiles: Tile[], civ: CivState): 
   for (const bid of city.buildings) bldgSci += BUILDINGS[bid]?.sci ?? 0;
   let bonuses = 0;
   if (civ.techs.includes("philosophy")) bonuses += 2;
-  if (civ.leaderId === "pericles") bonuses += 2;
+  if (civ.leaderId === "pericles" && city.isCapital) bonuses += 1;
   if (civ.leaderId === "cleopatra" && city.isCapital) bonuses += 2;
   for (const id of city.greatPeople ?? []) bonuses += GREAT_PEOPLE[id]?.sci ?? 0;
   for (const id of civ.techs) bonuses += TECH_MAP[id]?.bonus?.[3] ?? 0;
@@ -1223,7 +1223,7 @@ export function cityYields(city: City, tiles: Tile[], civ: CivState, g?: GameSta
     if (isCityCoastal(city, tiles)) gold += 3;
     if (city.buildings.includes("market") || city.buildings.includes("cothon") || city.buildings.includes("harbor")) gold += 2;
   }
-  if (civ.leaderId === "pericles") sci += 2;
+  if (civ.leaderId === "pericles") { if (city.isCapital) sci += 1; gold += 1; }
   if (civ.leaderId === "cleopatra") {
     if (city.isCapital) sci += 2;
     if (city.buildings.includes("market") || city.buildings.includes("forum")) gold += 3;
@@ -1465,8 +1465,28 @@ function convertUnitPreservingHealth(u: Unit, type: string): void {
 }
 
 /** Corrige les unités et chantiers issus des anciennes sauvegardes ou d'un état multijoueur. */
+export function greekFounderEffects(answers: number[]): Partial<Record<FounderEffect, number>> | null {
+  if (!Array.isArray(answers) || answers.length !== 3) return null;
+  const effects: Partial<Record<FounderEffect, number>> = {};
+  for (let i = 0; i < 3; i++) {
+    const a = FOUNDING.greece.q[i]?.a[answers[i]];
+    if (!a) return null;
+    for (const k of Object.keys(a.effects) as FounderEffect[]) effects[k] = (effects[k] ?? 0) + (a.effects[k] ?? 0);
+  }
+  return effects;
+}
+
+function normalizeGreekFounder(civ: CivState): void {
+  if (civ?.id !== "greece" || !civ.founder) return;
+  const effects = greekFounderEffects(civ.founder.answers);
+  if (effects && JSON.stringify(effects) !== JSON.stringify(civ.founder.effects)) {
+    civ.founder = { ...civ.founder, effects };
+  }
+}
+
 export function migrateV12181(g: GameState): void {
   if (!g || !Array.isArray(g.units) || !g.civs) return;
+  normalizeGreekFounder(g.civs.greece);
   const era = worldEra(g);
   for (const u of g.units) {
     const d = UNITS[u.type];
@@ -2808,11 +2828,9 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
     units.push(createUnit("settler", cid, sq, sr, civs[cid]));
     units.push(createUnit("warrior", cid, nb[0], nb[1], civs[cid]));
   }
-  let initialBarbCamp = 0;
   for (const t of tiles) {
     if (t.poi === "barb_camp" && !units.some((u) => u.q === t.q && u.r === t.r)) {
-      // Seul un camp sur deux est occupé au début de l'Ère 1.
-      if (initialBarbCamp++ % 2 === 0) units.push({ id: nextId("b"), type: "barb_warrior", owner: "barbarian", q: t.q, r: t.r, hp: 10, maxHp: 10, moves: 1, maxMoves: 1, atkBonus: 0, kills: 0, ruinsFound: 0, loyalty: 100 });
+      units.push({ id: nextId("b"), type: "barb_warrior", owner: "barbarian", q: t.q, r: t.r, hp: 10, maxHp: 10, moves: 1, maxMoves: 1, atkBonus: 0, kills: 0, ruinsFound: 0, loyalty: 100 });
     }
   }
   const g: GameState = {
@@ -2829,6 +2847,7 @@ export function initGame(playerCiv: CivId, playerLeader: string, founder?: Found
     mapType, mapSeed, mapPresetId, atlantisTiles, mapSize, territoryVersion: 3, diplomacy: initialDiplomacy(), espionage: initialEspionage(), congress: initialCongress(), culturalStats: { flips: 0, warnings: 0 }, difficulty,
   };
   g.log.unshift("🗺 Carte : " + mapLabelFr + ".");
+  if (founder) normalizeGreekFounder(g.civs[playerCiv]);
   if (founder) g.log.unshift("👑 " + founder.name + ", " + founder.title + ", prend la tête de " + CIVS[playerCiv].name + ".");
   placeNaturalWonders(g);
   g.fog = recomputeFog(g);
@@ -3316,9 +3335,9 @@ export const FOUNDING: Record<string, FoundingDef> = {
       "text": "Pour questionner : toute cité progresse par le savoir.",
       "trait": "Philosophe",
       "effects": {
-       "sci": 2,
-       "sciPct": 10
-      }
+        "sci": 1,
+        "gold": 1
+       }
      },
      {
       "text": "Pour servir sa cité lorsque le danger approche.",
@@ -3381,8 +3400,9 @@ export const FOUNDING: Record<string, FoundingDef> = {
       "text": "La sagesse, en apprenant de toutes les cités.",
       "trait": "Savant",
       "effects": {
-       "sciPct": 20
-      }
+        "prod": 1,
+        "trade": 15
+       }
      },
      {
       "text": "Les deux, en faisant prospérer nos ateliers.",
@@ -3790,7 +3810,7 @@ export function ruleParagraphs(tab: RuleTab): string[] {
       ];
     case "barbarians":
       return [
-        "Sur une carte Normale, il y a au départ jusqu'à 39 campements barbares, dont la moitié environ avec un guerrier, et 44 ruines antiques dont les 3 de l'Atlantide. Explorer une ruine offre au hasard : une Carte de la région (30 %, révèle 6 cases), une petite somme d'Or (23,3 %), des points de Science (23,3 %) ou +5 XP pour l'unité (23,3 %, paliers +1/+2/+3 ATT à 10/30/100 XP). Détruire un campement rapporte 35 Or et +5 XP.",
+        "Sur une carte Normale, il y a au départ jusqu'à 39 campements barbares, avec un guerrier dans chaque campement libre, et 44 ruines antiques dont les 3 de l'Atlantide. Explorer une ruine offre au hasard : une Carte de la région (30 %, révèle 6 cases), une petite somme d'Or (23,3 %), des points de Science (23,3 %) ou +5 XP pour l'unité (23,3 %, paliers +1/+2/+3 ATT à 10/30/100 XP). Détruire un campement rapporte 35 Or et +5 XP.",
         DARK_AGE_RULE,
         INVASION_RULE,
         "Les Barbares attaquent les unités proches et, à partir du tour 8, les villes voisines. Les soldats rebelles non payés rejoignent les Barbares.",
@@ -4775,11 +4795,11 @@ export const CHOICE_EVENTS: ChoiceEvent[] = [
   ] },
   { id: "greece_games", family: "civ", civ: "greece", icon: "🏅", title: "Jeux panhelléniques", text: "Les cités grecques annoncent les Jeux panhelléniques. Les athlètes de {city} rêvent de remporter la couronne d'olivier.", choices: [
     { label: "Financer les athlètes", effect: { gold: -35, allLoyalty: 10, diplo: -10 } },
-    { label: "Envoyer une délégation de savants", effect: { gold: -15, sci: 20 } },
+    { label: "Envoyer une délégation de savants", effect: { gold: -15, sci: 10 } },
     { label: "Ne pas participer", effect: { gold: 10 } },
   ] },
   { id: "greece_agora", family: "civ", civ: "greece", icon: "🗣", title: "Débat de l'Agora", text: "Sur l'Agora de {city}, les citoyens débattent de l'éducation et de la répartition des richesses.", choices: [
-    { label: "Financer les écoles publiques", effect: { gold: -30, sci: 25 } },
+    { label: "Financer les écoles publiques", effect: { gold: -30, sci: 12 } },
     { label: "Distribuer des vivres", effect: { food: -8, loyalty: 20 } },
     { label: "Écouter sans intervenir", effect: { sci: 6 } },
   ] },
@@ -5148,7 +5168,12 @@ export function resolveChoiceEvent(prev: GameState, choiceIndex: number): GameSt
 export const DARK_AGE_DURATION = 10;
 export const DARK_AGE_BARB_CAP = 100;
 export const NORMAL_BARB_CAP = 45;
-export const EARLY_BARB_CAP = 22;
+export const EARLY_BARB_CAP = 52;
+export const ERA1_DARK_AGE_BARB_CAP = 70;
+
+function barbSpawnInterval(g: GameState, turns: number): number {
+  return gameSpeed(g) === "fast" ? Math.max(1, Math.round(turns / 2)) : turns;
+}
 export const ERA1_DARK_AGE_TECHS = 8;
 
 export function initialDarkAge(): DarkAgeState {
@@ -5179,7 +5204,7 @@ export function trimEarlyBarbarians(g: GameState): void {
 
 export function spawnDarkAgeHorde(g: GameState, early = false): void {
   if (worldEra(g) >= 2) return;
-  const cap = early ? EARLY_BARB_CAP : DARK_AGE_BARB_CAP;
+  const cap = early ? EARLY_BARB_CAP : isDarkAge(g) ? ERA1_DARK_AGE_BARB_CAP : DARK_AGE_BARB_CAP;
   let count = g.units.filter((u) => u.owner === "barbarian").length;
   if (count >= scaledCount(cap, early ? 3 : 4)) return;
   const occupied = new Set<number>(g.units.map((u) => idx(u.q, u.r)));
@@ -5193,7 +5218,7 @@ export function spawnDarkAgeHorde(g: GameState, early = false): void {
   };
   const camps = g.tiles.filter((t) => t.poi === "barb_camp");
   let spawned = 0;
-  const wave = early ? scaledCount(2, 1) : scaledCount(3, 1);
+  const wave = Math.max(scaledCount(3, 1), mapAreaScale() < 0.5 ? 2 : 1);
   while (spawned < wave && count < scaledCount(cap, early ? 3 : 4)) {
     let spot: [number, number] | null = null;
     if (camps.length > 0) {
@@ -5235,6 +5260,10 @@ export function spawnDarkAgeHorde(g: GameState, early = false): void {
 
 export function spawnDarkAgeInvasion(g: GameState): number {
   if (worldEra(g) >= 2) return 0;
+  // Une vague modérée au-dessus de la présence barbare habituelle, adaptée à la taille de la carte.
+  const current = g.units.filter((u) => u.owner === "barbarian").length;
+  const target = scaledCount(ERA1_DARK_AGE_BARB_CAP, 6);
+  const darkAmount = Math.max(0, target - current);
   const occupied = new Set<number>(g.units.map((u) => idx(u.q, u.r)));
   const regions: Tile[][] = Array.from({ length: 40 }, () => []);
   for (const t of g.tiles) {
@@ -5246,7 +5275,7 @@ export function spawnDarkAgeInvasion(g: GameState): number {
     regions[cy * 8 + cx].push(t);
   }
   let spawned = 0;
-  while (spawned < 50) {
+  while (spawned < darkAmount) {
     const active = regions.filter((r) => r.length > 0);
     if (!active.length) break;
     for (let i = active.length - 1; i > 0; i--) {
@@ -5254,7 +5283,7 @@ export function spawnDarkAgeInvasion(g: GameState): number {
       [active[i], active[j]] = [active[j], active[i]];
     }
     for (const region of active) {
-      if (spawned >= 50) break;
+      if (spawned >= darkAmount) break;
       const j = Math.floor(Math.random() * region.length);
       const t = region[j];
       region[j] = region[region.length - 1];
@@ -6656,8 +6685,8 @@ export function runEndTurn(prev: GameState): GameState {
   // 3b. Barbarian camps spawn & patrol/attack
   const barbUnits = g.units.filter((u) => u.owner === "barbarian");
   const earlyBarb = worldEra(g) < 2 && !darkTurn && !isInvasion(g);
-  const barbCap = scaledCount(isInvasion(g) ? INVASION_BARB_CAP : darkTurn ? DARK_AGE_BARB_CAP : earlyBarb ? EARLY_BARB_CAP : NORMAL_BARB_CAP, earlyBarb ? 3 : 4);
-  if (worldEra(g) < 2 && g.turn >= barbarianGrace(g) && (earlyBarb ? g.turn % 30 === 3 : g.turn % 15 === 3) && barbUnits.length < barbCap) {
+  const barbCap = scaledCount(isInvasion(g) ? INVASION_BARB_CAP : darkTurn ? ERA1_DARK_AGE_BARB_CAP : earlyBarb ? EARLY_BARB_CAP : NORMAL_BARB_CAP, earlyBarb ? 3 : 4);
+  if (worldEra(g) < 2 && g.turn >= barbarianGrace(g) && (earlyBarb ? g.turn % barbSpawnInterval(g, 15) === 3 % barbSpawnInterval(g, 15) : g.turn % 15 === 3) && barbUnits.length < barbCap) {
     let campSpawns = 0;
     const camps = g.tiles.filter((t) => t.poi === "barb_camp");
     for (let i = camps.length - 1; i > 0; i--) {
@@ -6665,7 +6694,6 @@ export function runEndTurn(prev: GameState): GameState {
       [camps[i], camps[j]] = [camps[j], camps[i]];
     }
     for (const camp of camps) {
-      if (earlyBarb && campSpawns >= scaledCount(3, 1)) break;
       if (g.units.filter((u) => u.owner === "barbarian").length >= barbCap) break;
       const spot = neighbors(camp.q, camp.r).find(([nq, nr]) => {
         const td = TERRAINS[g.tiles[idx(nq, nr)].terrain];
@@ -6679,8 +6707,8 @@ export function runEndTurn(prev: GameState): GameState {
   }
   if (worldEra(g) < 2 && g.turn >= barbarianGrace(g)) {
     if (earlyBarb) {
-      if (g.turn % 4 === 0) spawnDarkAgeHorde(g, true);
-    } else if (g.turn % 2 === 0) spawnDarkAgeHorde(g);
+      if (gameSpeed(g) === "fast" ? g.turn % 3 !== 0 : g.turn % 2 === 0) spawnDarkAgeHorde(g, true);
+    } else if (g.turn % barbSpawnInterval(g, 2) === 0) spawnDarkAgeHorde(g);
   }
   const barbSiegeDamage = new Map<string, number>();
   let eliteOccupied: Set<number> | null = null;
@@ -6689,7 +6717,7 @@ export function runEndTurn(prev: GameState): GameState {
     const siege = g.cities.find((c) => hexDist(bu.q, bu.r, c.q, c.r) <= 1);
     if (siege && g.turn >= 8) {
       const rawDmg = Math.max(3, Math.round(unitStats(bu, g).atk * 1.5 - cityYields(siege, g.tiles, g.civs[siege.owner]).def * 0.35));
-      const siegeLimit = isEliteBarbarian(bu) ? 14 : g.turn < 30 ? 6 : 9;
+      const siegeLimit = isEliteBarbarian(bu) ? 14 : worldEra(g) === 1 ? (g.turn < turnSpan(g, 30) ? 3 : 4) : g.turn < 30 ? 6 : 9;
       const dmg = Math.min(rawDmg, Math.max(0, siegeLimit - (barbSiegeDamage.get(siege.id) ?? 0)));
       if (dmg === 0) continue;
       barbSiegeDamage.set(siege.id, (barbSiegeDamage.get(siege.id) ?? 0) + dmg);
@@ -7667,6 +7695,7 @@ export function initMultiplayerGame(
     if (p.founder) {
       civ.leaderId = "founder";
       civ.founder = p.founder;
+      normalizeGreekFounder(civ);
     }
     // Re-apply founder bonuses to starting units of non-first human players
     if (p.civ !== first.civ && p.founder) {
